@@ -89,6 +89,7 @@ model Project {
   archivedAt  DateTime?
 
   memories    Memory[]
+  contextThreads ContextThread[]
 }
 
 /// A document pinned to a project. Small enough to inline into the prompt;
@@ -151,6 +152,30 @@ model AutomationHistory {
   @@index([automationId, ranAt])
 }
 
+/// User-defined autonomous agents with custom instructions and purposes.
+model CustomAgent {
+  id           String   @id @default(uuid())
+  name         String
+  purpose      String
+  instructions String
+  status       String   @default("active")
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+}
+
+/// User-defined tools that can execute either terminal commands or HTTP requests.
+model CustomTool {
+  id              String   @id @default(uuid())
+  name            String
+  description     String
+  schema          String   // JSON string representing the parameters schema
+  executionType   String   // "terminal" or "http"
+  executionConfig String   // JSON string (e.g., command template or HTTP endpoint details)
+  status          String   @default("active")
+  createdAt       DateTime @default(now())
+  updatedAt       DateTime @updatedAt
+}
+
 model VoiceHistory {
   id         String   @id @default(uuid())
   transcript String
@@ -160,4 +185,62 @@ model VoiceHistory {
   createdAt  DateTime @default(now())
 
   @@index([createdAt])
+}
+
+/// A side conversation about one selected passage of an assistant reply.
+///
+/// Deliberately NOT `Message` rows on the parent `Conversation`: these are
+/// asked *about* the conversation rather than *in* it, and folding them into
+/// the transcript would rewrite the history the user actually had — and feed
+/// it back as context on the next ordinary turn.
+model ContextThread {
+  id             String   @id @default(uuid())
+  /// The conversation whose reply was selected. Not a foreign key: the main
+  /// thread's message ids are assigned client-side and a conversation row may
+  /// not exist yet when the first selection is made.
+  conversationId String
+  /// Scopes the thread to a project. NULL is the global workspace, and the two
+  /// are never mixed — see the isolation check in routes.
+  projectId      String?
+  project        Project? @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  /// Which reply the passage came from.
+  sourceMessageId String
+  /// The passage itself, verbatim.
+  selectedText   String
+  /// The reply it was taken from, so the model can see what surrounded it.
+  sourceMessage  String
+  messages       ContextMessage[]
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@index([conversationId, updatedAt])
+  @@index([projectId])
+  @@index([sourceMessageId])
+}
+
+model ContextMessage {
+  id        String        @id @default(uuid())
+  threadId  String
+  thread    ContextThread @relation(fields: [threadId], references: [id], onDelete: Cascade)
+  role      String // user | assistant
+  content   String
+  provider  String?
+  model     String?
+  createdAt DateTime      @default(now())
+
+  @@index([threadId, createdAt])
+}
+
+model Book {
+  id         String   @id @default(uuid())
+  title      String
+  author     String
+  category   String   @default("General")
+  progress   Int      @default(0)
+  rating     Int      @default(0)
+  coverColor String   @default("linear-gradient(135deg, #1f4037 0%, #2c5364 100%)")
+  summary    String
+  pages      Int      @default(300)
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
 }

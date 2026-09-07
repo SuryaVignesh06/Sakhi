@@ -1,6 +1,6 @@
 import type { WebSocket } from 'ws';
 import type { ServerResponse } from 'http';
-import { makeEvent, type AppEvent, type EventType, type PayloadOf } from './protocol.js';
+import { makeEvent, MAIN_CHANNEL, type AppEvent, type EventType, type PayloadOf } from './protocol.js';
 
 /**
  * The event hub. Every visual the frontend shows originates here.
@@ -74,10 +74,17 @@ class EventHub {
     const c = this.clients.get(id);
     if (!c) return 0;
 
-    // Find where the most recent turn began.
+    /* Only the main channel is replayed. A contextual turn lives in a panel
+       that may not even be open on the reconnecting client, and replaying one
+       into the main thread would put an answer about a text selection in the
+       middle of the conversation. */
+    const isMain = (e: AppEvent) => (e.channel ?? MAIN_CHANNEL) === MAIN_CHANNEL;
+
+    // Find where the most recent main-channel turn began.
     let start = -1;
     for (let i = this.buffer.length - 1; i >= 0; i--) {
-      if (this.buffer[i].event.type === 'conversation.started') {
+      const e = this.buffer[i].event;
+      if (isMain(e) && e.type === 'conversation.started') {
         start = i;
         break;
       }
@@ -86,15 +93,25 @@ class EventHub {
 
     // If that turn already ended, there is nothing in flight to catch up on.
     for (let i = start; i < this.buffer.length; i++) {
-      if (this.buffer[i].event.type === 'response.completed') return 0;
+      const e = this.buffer[i].event;
+      if (isMain(e) && e.type === 'response.completed') return 0;
     }
 
-    for (let i = start; i < this.buffer.length; i++) this.write(c, this.buffer[i].event);
-    return this.buffer.length - start;
+    let replayed = 0;
+    for (let i = start; i < this.buffer.length; i++) {
+      if (!isMain(this.buffer[i].event)) continue;
+      this.write(c, this.buffer[i].event);
+      replayed++;
+    }
+    return replayed;
   }
 
-  emit<T extends EventType>(type: T, payload: PayloadOf<T>): AppEvent {
-    const event = makeEvent(type, payload);
+  emit<T extends EventType>(
+    type: T,
+    payload: PayloadOf<T>,
+    channel: string = MAIN_CHANNEL
+  ): AppEvent {
+    const event = makeEvent(type, payload, channel);
     this.seq += 1;
     this.buffer.push({ seq: this.seq, event });
     if (this.buffer.length > REPLAY_LIMIT) this.buffer.shift();

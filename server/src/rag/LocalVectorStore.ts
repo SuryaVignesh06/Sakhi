@@ -6,6 +6,9 @@ export interface Chunk {
   url: string;
   text: string;
   vector: number[];
+  projectId?: string;
+  bookId?: string;
+  namespace?: 'project' | 'book';
 }
 
 const STORE_PATH = path.join(process.cwd(), '.data', 'rag_store.json');
@@ -52,16 +55,50 @@ export async function addChunks(chunks: Omit<Chunk, 'id'>[]) {
   await saveStore();
 }
 
-export async function search(queryVector: number[], limit: number = 5): Promise<Chunk[]> {
+/**
+ * The similarity below which a chunk is noise rather than context.
+ *
+ * Without a floor this function returned the top N chunks no matter how
+ * unrelated they were — the store is never empty, so there was always an
+ * "answer". Asked to explain a passage about SQLite it returned cached pages
+ * about Krishna and YouTube, which then went into the prompt labelled as
+ * reference material and were duly summarised. Retrieving nothing is a valid
+ * and common result; returning the least-bad chunk in the cache is not.
+ *
+ * Tuned for all-MiniLM-L6-v2 with normalised vectors, where genuinely related
+ * text lands around 0.45+ and unrelated text sits near 0.1.
+ */
+const MIN_RELEVANCE = 0.35;
+
+export async function search(
+  queryVector: number[],
+  limit: number = 5,
+  projectId?: string,
+  minScore: number = MIN_RELEVANCE,
+  namespace?: 'project' | 'book',
+  bookId?: string
+): Promise<Chunk[]> {
   const currentStore = await loadStore();
-  
-  const scored = currentStore.map(chunk => ({
+
+  const filteredStore = currentStore.filter(c => {
+    if (namespace && c.namespace !== namespace) return false;
+    if (namespace === 'book' && bookId && c.bookId !== bookId) return false;
+    if (namespace === 'project' && projectId && c.projectId !== projectId) return false;
+    // Default to the original logic if no namespace is provided (backwards compatibility)
+    if (!namespace) return projectId ? c.projectId === projectId : !c.projectId;
+    return true;
+  });
+
+  const scored = filteredStore.map(chunk => ({
     chunk,
     score: cosineSimilarity(queryVector, chunk.vector)
   }));
-  
+
   scored.sort((a, b) => b.score - a.score);
-  return scored.slice(0, limit).map(s => s.chunk);
+  return scored
+    .filter(s => s.score >= minScore)
+    .slice(0, limit)
+    .map(s => s.chunk);
 }
 
 export async function getTotalChunks(): Promise<number> {

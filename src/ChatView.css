@@ -26,7 +26,7 @@
   inset: 0;
   overflow-y: auto;
   overflow-x: hidden;
-  padding-bottom: var(--cv-composer-space, 132px);
+  padding-bottom: var(--cv-composer-space, 100px);
   scrollbar-gutter: stable;
   scrollbar-width: thin;
   scrollbar-color: rgba(var(--ink), 0.14) transparent;
@@ -193,6 +193,7 @@
   -webkit-backdrop-filter: blur(32px) saturate(200%) !important;
   color: #F3F4F6 !important;
   border-radius: 20px !important;
+  border-bottom-left-radius: 4px !important;
   border: 1px solid rgba(255, 255, 255, 0.14) !important;
   padding: 18px 22px !important;
   flex: 1 !important;
@@ -216,6 +217,15 @@
 /* The markdown renderer's own spacing, tightened for the thread. */
 .cv-msg-text .as-md > *:first-child { margin-top: 0; }
 .cv-msg-text .as-md > *:last-child { margin-bottom: 0; }
+
+.cv-msg-text .as-md h1,
+.cv-msg-text .as-md h2,
+.cv-msg-text .as-md h3,
+.cv-msg-text .as-md h4,
+.cv-msg-text .as-md h5,
+.cv-msg-text .as-md h6 {
+  font-family: 'Mirava Sans', sans-serif !important;
+}
 
 .message-demo-lists ol,
 .message-demo-lists ul {
@@ -275,7 +285,7 @@
   display: flex;
   align-items: center;
   gap: 2px;
-  opacity: 0;
+  opacity: 0.8;
   transition: opacity 160ms ease;
 }
 
@@ -447,7 +457,7 @@
   border-color: rgba(239, 68, 68, 0.35);
 }
 
-.cv-perm.is-allowed { border-color: rgba(16, 163, 127, 0.4); }
+.cv-perm.is-allowed { border-color: rgba(226, 232, 240, 0.4); }
 
 .cv-perm-icon {
   width: 32px;
@@ -456,7 +466,7 @@
   display: grid;
   place-items: center;
   border-radius: 8px;
-  background: rgba(16, 163, 127, 0.14);
+  background: rgba(226, 232, 240, 0.14);
   color: var(--accent);
 }
 
@@ -540,7 +550,7 @@
   animation: cv-rise 240ms ease both;
 }
 
-.cv-tool--running { border-color: rgba(16, 163, 127, 0.4); }
+.cv-tool--running { border-color: rgba(226, 232, 240, 0.4); }
 .cv-tool--failed { border-color: rgba(239, 68, 68, 0.35); }
 
 .cv-tool-head {
@@ -570,7 +580,7 @@
   color: var(--text-secondary);
 }
 
-.cv-tool--running .cv-tool-icon { background: rgba(16, 163, 127, 0.16); color: var(--accent); }
+.cv-tool--running .cv-tool-icon { background: rgba(226, 232, 240, 0.16); color: var(--accent); }
 .cv-tool--completed .cv-tool-icon { background: rgba(34, 197, 94, 0.14); color: var(--color-success); }
 .cv-tool--failed .cv-tool-icon { background: rgba(239, 68, 68, 0.14); color: #FCA5A5; }
 
@@ -1349,4 +1359,96 @@
   color: var(--text-faint);
   white-space: nowrap;
   flex-shrink: 0;
+}
+
+/* --- PROJECT CHAT LAYOUT ------------------------------------------ */
+.cv-project-root {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  width: 100%;
+  min-height: 0;
+  position: relative;
+  z-index: 5;
+}
+
+.cv-project-header {
+  padding: 16px 24px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-card);
+}
+
+.cv-project-header h2 {
+  font-size: 18px;
+  font-weight: 600;
+  color: var(--text-primary);
+  margin: 0;
+}
+
+.cv-project-header span {
+  font-size: 13px;
+  color: var(--text-muted);
+  margin-top: 4px;
+  display: block;
+}
+
+.cv-project-body {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.cv-project-sidebar {
+  width: 320px;
+  background: var(--bg-card);
+  border-left: 1px solid var(--border-subtle);
+  padding: 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 20px;
+  overflow-y: auto;
+}
+
+.cv-project-sidebar h3 {
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--text-primary);
+  margin: 0;
+}
+
+.cv-project-sidebar p {
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--text-muted);
+  margin: 0;
+  word-break: break-all;
+}
+
+.cv-project-instructions h4 {
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--text-secondary);
+  margin: 0 0 8px 0;
+}
+
+.cv-project-instructions p {
+  background: var(--bg-hover);
+  padding: 12px;
+  border-radius: var(--r-md);
+  border: 1px solid var(--border-subtle);
+  font-family: var(--font-mono);
+  white-space: pre-wrap;
+}
+
+.cv-project-rag {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--accent);
+  padding: 10px 14px;
+  background: var(--accent-soft);
+  border-radius: var(--r-md);
+  border: 1px solid var(--accent);
 }

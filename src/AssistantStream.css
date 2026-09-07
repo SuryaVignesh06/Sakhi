@@ -234,7 +234,7 @@
   margin: 0 0 10px;
   padding: 9px 13px;
   border-left: 3px solid var(--accent);
-  background: rgba(16, 163, 127, 0.08);
+  background: rgba(226, 232, 240, 0.08);
   border-radius: 0 var(--r-sm) var(--r-sm) 0;
   color: var(--text-primary);
 }
@@ -246,7 +246,7 @@
   border-radius: 4px;
   background: #2A2A2A;
   border: 1px solid rgba(255, 255, 255, 0.08);
-  color: #10A37F;
+  color: #E2E8F0;
 }
 
 .as-code {

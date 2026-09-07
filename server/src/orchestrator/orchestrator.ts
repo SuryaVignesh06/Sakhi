@@ -1,5 +1,5 @@
 import { hub } from '../events/emitter.js';
-import type { EventType, PayloadOf } from '../events/protocol.js';
+import { MAIN_CHANNEL, type EventType, type PayloadOf } from '../events/protocol.js';
 
 /**
  * Owns the lifecycle of a single user request.
@@ -23,6 +23,14 @@ export interface RequestHandle {
   id: string;
   state: RequestState;
   startedAt: number;
+  /**
+   * The stream this request's events belong to.
+   *
+   * Stamped onto every emit, so nothing downstream has to remember to pass it.
+   * A contextual turn sets `ctx:<threadId>` and its stages, tool cards and
+   * response chunks reach only the panel that asked for them.
+   */
+  channel: string;
   /** Milliseconds, set on completion. */
   durationMs?: number;
   signal: AbortSignal;
@@ -39,22 +47,28 @@ class Orchestrator {
    */
   async run<T>(
     work: (h: RequestHandle) => Promise<T>,
-    opts?: { onFinish?: (h: RequestHandle) => void | Promise<void> }
+    opts?: {
+      onFinish?: (h: RequestHandle) => void | Promise<void>;
+      /** Defaults to the main conversation. */
+      channel?: string;
+    }
   ): Promise<{ handle: RequestHandle; result?: T; error?: Error }> {
     const abort = new AbortController();
     const id = crypto.randomUUID();
     const startedAt = Date.now();
+    const channel = opts?.channel ?? MAIN_CHANNEL;
 
     const handle: RequestHandle = {
       id,
       state: 'running',
       startedAt,
+      channel,
       signal: abort.signal,
       // Routed through the hub so ordering is single-writer, and so a late
       // emit from a cancelled request is dropped rather than confusing the UI.
       emit: (type, payload) => {
         if (handle.state !== 'running') return;
-        hub.emit(type, payload);
+        hub.emit(type, payload, channel);
       },
       cancel: () => {
         if (handle.state !== 'running') return;

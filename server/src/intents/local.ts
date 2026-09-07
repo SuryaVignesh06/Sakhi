@@ -199,6 +199,7 @@ export async function tryLocalIntent(message: string): Promise<LocalIntentResult
     try {
       return { text: await rule.run(m), intent: rule.name };
     } catch (e) {
+      if ((e as Error).message === 'FALLTHROUGH') return null;
       /* The machine refused. Say so rather than silently falling through to a
          model that will cheerfully claim it worked. */
       return {

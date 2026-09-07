@@ -11,6 +11,7 @@ import { useMicLevel } from './useMicLevel';
 import { Response } from './components/ui/response';
 import { TextAnimate } from './components/ui/text-animate';
 import { Notice as NoticeType, ToolCall, SessionState, emptySession, reduce, CrawlState, PlannerStage } from './events';
+import type { Project } from './api';
 
 import { SearchTrace } from './components/search-trace/SearchTrace';
 import { SourceHistoryPanel } from './components/search-trace/SourceHistoryPanel';
@@ -44,20 +45,8 @@ export interface ChatMessageItem {
 
 /* ─── ICONS ───────────────────────────────────────────────────────── */
 
-const TOOL_ICON: Record<string, typeof Wrench> = {
-  browser: Globe,
-  desktop: Monitor,
-  terminal: TerminalSquare,
-  clipboard: Clipboard,
-  files: FolderOpen,
-  memory: HardDrive,
-  coding: Code2,
-  research: Search,
-  vision: Eye,
-  automation: Zap,
-  planner: Sparkles,
-};
-const iconFor = (name: string) => TOOL_ICON[name] ?? Wrench;
+/* The tool-icon map lives with the permission prompt that first needed it. */
+import { iconFor, PermissionCard } from './PermissionCard';
 
 /* ─── ACTIVITY LABEL ──────────────────────────────────────────────── */
 
@@ -139,53 +128,10 @@ function Elapsed({ since }: { since: number }) {
 
 /* ─── PERMISSION ──────────────────────────────────────────────────── */
 
-export const PermissionCard = memo(function PermissionCard({
-  ask, onAnswer,
-}: {
-  ask: { id: string; permission: string; reason: string };
-  onAnswer: (id: string, granted: boolean, remember: boolean) => void;
-}) {
-  const [remember, setRemember] = useState(false);
-  const [sent, setSent] = useState<null | boolean>(null);
-  const Icon = iconFor(ask.permission);
-
-  return (
-    <div className={`cv-perm ${sent === null ? '' : sent ? 'is-allowed' : 'is-denied'}`}>
-      <span className="cv-perm-icon"><Icon size={16} /></span>
-      <div className="cv-perm-body">
-        <div className="cv-perm-title">
-          <Shield size={13} />
-          Allow <b>{ask.permission}</b> to run on your computer?
-        </div>
-        <div className="cv-perm-reason">{ask.reason}</div>
-        {sent === null ? (
-          <>
-            <label className="cv-perm-remember">
-              <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
-              Don't ask again this session
-            </label>
-            <div className="cv-perm-actions">
-              <button
-                className="cv-btn cv-btn--ghost"
-                onClick={() => { setSent(false); onAnswer(ask.id, false, false); }}
-              >
-                Deny
-              </button>
-              <button
-                className="cv-btn cv-btn--primary"
-                onClick={() => { setSent(true); onAnswer(ask.id, true, remember); }}
-              >
-                <Check size={13} /> Allow
-              </button>
-            </div>
-          </>
-        ) : (
-          <div className="cv-perm-done">{sent ? 'Allowed — running now.' : 'Denied. Nothing was run.'}</div>
-        )}
-      </div>
-    </div>
-  );
-});
+/* PermissionCard moved to ./PermissionCard so the contextual panel can render
+   the same prompt without importing this module — see that file for why. It is
+   re-exported here because callers already import it from ChatView. */
+export { PermissionCard };
 
 /* ─── URL FAVICONS HELPER ─────────────────────────────────────────── */
 
@@ -315,7 +261,14 @@ const AssistantMessage = memo(function AssistantMessage({
   };
 
   return (
-    <div className={`message-demo-lists w-full flex-shrink-0 ${m.error ? 'is-error' : ''}`} key={m.id}>
+    /* The id a text selection is resolved against. Selecting inside a reply
+       has to answer "which reply?", and walking up to this attribute is the
+       only link between a DOM Range and a message in state. */
+    <div
+      className={`message-demo-lists cv-msg w-full flex-shrink-0 ${m.error ? 'is-error' : ''}`}
+      key={m.id}
+      data-assistant-message-id={m.id}
+    >
       <Message from="assistant">
         <MessageAvatar src={logoSrc} fallback="SK" />
         <MessageContent variant="flat" from="assistant">
@@ -456,22 +409,25 @@ function Composer({
         dictation.recording ? 'composer--recording' : ''
       }`}
     >
+      {/* Dictation transcript above the input/footer */}
+      {dictation.recording && !voiceActive && (
+        <div className="cv-dictation-top" style={{ padding: '8px 12px 0 12px', color: dictation.recording ? 'rgba(255, 255, 255, 0.6)' : '#FFF', fontSize: '14px', lineHeight: '1.5', whiteSpace: 'pre-wrap', wordBreak: 'break-word', transition: 'color 0.3s ease' }}>
+          {value ? (
+            <span>{value}</span>
+          ) : (
+            <span style={{ opacity: 0.5, fontStyle: 'italic' }}>Listening...</span>
+          )}
+        </div>
+      )}
+
       {voiceActive ? (
         <div className="composer-input flex flex-col justify-center min-h-[44px] py-2 px-3">
-          <LiveWaveform active={!busy} processing={busy} level={level} height={26} barColor="var(--accent)" historySize={64} />
+          <LiveWaveform active={!busy} processing={busy} level={level} height={26} barColor="var(--waveform-color, #FFF)" historySize={64} />
           {value && <div className="text-xs text-center text-muted-foreground mt-1 truncate">{value}</div>}
         </div>
       ) : (
         <div className="cv-input-stack">
-          {dictation.recording ? (
-            <div className="composer-input cv-dictation-transcript" style={{ minHeight: '36px', padding: '6px 12px', color: 'rgba(255, 255, 255, 0.6)', opacity: 0.8, fontSize: '14px', lineHeight: '1.5', whiteSpace: 'pre-wrap', wordBreak: 'break-word', transition: 'all 0.2s ease' }}>
-              {value ? (
-                <span>{value}</span>
-              ) : (
-                <span style={{ opacity: 0.5, fontStyle: 'italic' }}>Listening...</span>
-              )}
-            </div>
-          ) : (
+          {!dictation.recording && (
             <textarea
               ref={ta}
               className="composer-input"
@@ -482,7 +438,7 @@ function Composer({
               onKeyDown={(e) => {
                 if (e.key === 'Enter' && !e.shiftKey) {
                   e.preventDefault();
-                  if (ready) onSend();
+                  if (ready && !busy) onSend();
                 }
               }}
               onFocus={() => setFocused(true)}
@@ -521,7 +477,7 @@ function Composer({
               sensitivity={4}
               fadeEdges={false}
               mode="static"
-              barColor="var(--text-primary)"
+              barColor="var(--waveform-color, var(--text-primary))"
             />
           </div>
         )}
@@ -608,6 +564,7 @@ const SUGGESTIONS = [
 ];
 
 import { LiquidGlassCard } from './components/ui/liquid-glass';
+import { SelectionAssistant } from './selection/SelectionAssistant';
 
 export default function ChatView({
   messages, session, busy, startedAt, connected,
@@ -615,6 +572,10 @@ export default function ChatView({
   logoSrc, textareaRef, composerFocused, setComposerFocused,
   voiceActive, onToggleVoice, onAttach, webSearch, onToggleWebSearch, onOpenSettings,
   offlineMode = false,
+  activeProject,
+  conversationId,
+  model,
+  provider,
 }: {
   offlineMode?: boolean;
   messages: ChatMessageItem[];
@@ -638,7 +599,18 @@ export default function ChatView({
   webSearch: boolean;
   onToggleWebSearch: (b: boolean) => void;
   onOpenSettings?: () => void;
+  activeProject?: Project | null;
+  /** Which conversation a text selection belongs to. */
+  conversationId?: string;
+  /** Passed through so a contextual turn runs on the model the user picked. */
+  model?: string;
+  /** The backend provider id for that model. Without it the server falls back
+      to its default, which is rarely the model the user is looking at. */
+  provider?: string;
 }) {
+  /* Whether the "Ask Sakhi" panel is docked. The chat column gives up width
+     rather than being covered, so this has to be known out here. */
+  const [ctxOpen, setCtxOpen] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const [pinned, setPinned] = useState(true);
@@ -671,8 +643,8 @@ export default function ChatView({
 
   const empty = messages.length === 0;
 
-  return (
-    <div className="cv-root">
+  const chatContent = (
+    <>
       <div className="cv-scroll" ref={scrollRef}>
         <div className="cv-thread">
           {/* An empty thread was rendering literally nothing — a full frame of
@@ -683,18 +655,35 @@ export default function ChatView({
           {empty && !busy && (
             <div className="cv-empty">
               <AgentMark src={logoSrc} active={false} size={40} />
-              <h2>What can I do for you?</h2>
-              <p>
-                Ask a question, or point me at something on this machine — I can browse,
-                run commands, read and write files, and remember what matters.
-              </p>
-              <div className="cv-suggest">
-                {SUGGESTIONS.map((s) => (
-                  <button key={s.label} type="button" onClick={() => onSend(s.prompt)}>
-                    {s.label}
-                  </button>
-                ))}
-              </div>
+              {activeProject ? (
+                <>
+                  <h2>What's on your mind for {activeProject.name}?</h2>
+                  <p>
+                    I am your dedicated Project Agent. I can help architect, build, debug, and plan this project.
+                  </p>
+                  <div className="cv-suggest">
+                    <button type="button" onClick={() => onSend('Review my architecture.')}>Review my architecture</button>
+                    <button type="button" onClick={() => onSend('What should I build next?')}>What should I build next?</button>
+                    <button type="button" onClick={() => onSend('Analyze the tech stack.')}>Analyze the tech stack</button>
+                    <button type="button" onClick={() => onSend('Research optimization strategies.')}>Research optimization strategies</button>
+                  </div>
+                </>
+              ) : (
+                <>
+                  <h2>What can I do for you?</h2>
+                  <p>
+                    Ask a question, or point me at something on this machine — I can browse,
+                    run commands, read and write files, and remember what matters.
+                  </p>
+                  <div className="cv-suggest">
+                    {SUGGESTIONS.map((s) => (
+                      <button key={s.label} type="button" onClick={() => onSend(s.prompt)}>
+                        {s.label}
+                      </button>
+                    ))}
+                  </div>
+                </>
+              )}
             </div>
           )}
 
@@ -805,6 +794,62 @@ export default function ChatView({
         onOpenSettings={onOpenSettings}
         offlineMode={offlineMode}
       />
-    </div>
+    </>
   );
+
+  /**
+   * The thread and the contextual panel, side by side.
+   *
+   * The thread keeps its own column even when the panel is closed, so opening
+   * one changes only the column's width — not what kind of box the composer
+   * and the scroll region live in. Making `.cv-root` itself the flex row would
+   * have turned the composer into a third column.
+   */
+  const body = (
+    <>
+      <div className="cv-chat-col">{chatContent}</div>
+      <SelectionAssistant
+        conversationId={conversationId ?? 'local'}
+        projectId={activeProject?.id ?? null}
+        model={model}
+        provider={provider}
+        onPermission={onPermission}
+        onOpenChange={setCtxOpen}
+      />
+    </>
+  );
+
+  if (activeProject) {
+    return (
+      <div className="cv-project-root">
+        <div className="cv-project-header">
+          <h2>{activeProject.name}</h2>
+          {activeProject.description && <span>{activeProject.description}</span>}
+        </div>
+        <div className="cv-project-body">
+          <div
+            className={`cv-root ${ctxOpen ? 'cv-root--ctx-open' : ''}`}
+            style={{ flex: 1 }}
+          >
+            {body}
+          </div>
+          <div className="cv-project-sidebar">
+            <h3>Project Details</h3>
+            <p><strong>Path:</strong> {activeProject.rootPath || 'None'}</p>
+            {activeProject.instructions && (
+              <div className="cv-project-instructions">
+                <h4>Instructions</h4>
+                <p>{activeProject.instructions}</p>
+              </div>
+            )}
+            <div className="cv-project-rag">
+              <HardDrive size={14} /> Memory Isolated
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  return <div className={`cv-root ${ctxOpen ? 'cv-root--ctx-open' : ''}`}>{body}</div>;
 }

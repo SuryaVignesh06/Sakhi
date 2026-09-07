@@ -1,46 +1,65 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import {
-  PcmRecorder, SAMPLE_RATE, speak as synthesise, stopSpeaking, transcribe,
-  type SttEngine,
-} from './speech';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { PcmRecorder, SAMPLE_RATE, transcribe, type SttEngine } from './speech';
+import { VoiceOutput } from './voice/output';
+import { Vad } from './voice/vad';
 
 /**
- * A hands-free voice conversation — a call, not a dictation box.
+ * A hands-free voice conversation.
  *
- *   listen ─► utterance ─► send to the SAME backend the chat uses
- *          ◄─ speak the reply ◄─ response.completed
+ *   listen ──► utterance ──► the SAME backend the chat uses
+ *          ◄── speak the reply, sentence by sentence, as it is written
  *
- * Now running on the project's own models rather than the browser's:
- * Parakeet TDT 0.6B for recognition online, Moonshine offline, Kokoro-82M for
- * speech in both. All of it goes through the backend, which holds the ONNX
- * sessions — see src/speech.ts for the wire format.
+ * Three things changed from the version that closed the microphone whenever
+ * it spoke:
  *
- * Design decisions worth knowing:
+ *   Barge-in       The microphone now stays OPEN through playback, so you can
+ *                  cut Sakhi off mid-sentence the way you would a person.
+ *                  Keeping it open is what made the old design transcribe its
+ *                  own voice; the answer is not to close it but to raise the
+ *                  bar — during playback only a clearly present voice counts,
+ *                  on top of the browser's echo cancellation.
  *
- *   - The microphone is CLOSED while the assistant speaks. Leaving it open
- *     makes the system transcribe its own voice and answer itself, which is
- *     the classic failure of a naive voice loop.
- *   - An utterance ends on measured silence, not on a fixed timer: these
- *     models transcribe a finished chunk rather than streaming partials, so
- *     something has to decide where the chunk ends, and loudness is the only
- *     honest signal available.
- *   - Speaking is skipped for an empty reply, so a failed turn does not leave
- *     the call sitting mute waiting for audio that never comes.
+ *   Streamed reply Speech starts at the model's first full sentence instead of
+ *                  after its last. The wait stops scaling with the length of
+ *                  the answer.
+ *
+ *   Live partials  What you are saying appears as you say it, transcribed on a
+ *                  rolling window by the local engine. Partials are always
+ *                  local — they are throwaway, so they should never cost a
+ *                  network round trip or an API call.
  */
 
-export type CallState = 'idle' | 'listening' | 'thinking' | 'speaking' | 'error';
+export type CallState =
+  | 'idle'
+  | 'listening'
+  | 'processing'
+  | 'thinking'
+  | 'planning'
+  | 'executing'
+  | 'waiting_permission'
+  | 'speaking'
+  | 'interrupted'
+  | 'error';
 
 interface Options {
   /** True while the call is open. */
   active: boolean;
-  /** Sends the utterance to the backend. Resolve when the turn has finished. */
+  /** Sends the utterance to the backend. Resolves when the turn has finished. */
   onUtterance: (text: string) => Promise<void>;
-  /** The assistant's reply to read out, set when the turn completes. */
-  speak?: string;
+  /** The assistant's answer, growing as it streams. */
+  reply?: string;
+  /** True once the answer is complete. */
+  replyDone?: boolean;
   /** True while the backend is still working on the current turn. */
   busy: boolean;
+  /** What the backend is doing, when it is more specific than "working". */
+  activity?: 'planning' | 'executing' | null;
   /** Offline picks Moonshine; online picks Parakeet. */
   engine?: SttEngine;
+  /** Let the user talk over the assistant. On by default. */
+  bargeIn?: boolean;
+  voice?: string;
+  speed?: number;
   /**
    * A pending permission the turn is blocked on. While one is open the next
    * thing said is read as an ANSWER rather than a new instruction — otherwise
@@ -56,27 +75,56 @@ interface Options {
 /* Deliberately conservative. Anything not clearly yes or no is treated as a
    normal instruction, because guessing consent is the one thing that must not
    be guessed. */
-const YES = /^(yes|yeah|yep|yup|sure|ok|okay|go ahead|proceed|do it|confirm|allow|please do)/i;
-const NO = /^(no|nope|nah|don't|do not|stop|cancel|deny|abort)/i;
+const YES = /^(yes|yeah|yep|yup|sure|ok|okay|go ahead|proceed|do it|confirm|allow|please do)\b/i;
+const NO = /^(no|nope|nah|don't|do not|stop|cancel|deny|abort)\b/i;
 
-/** Below this RMS the room counts as quiet. */
-const SILENCE_RMS = 0.012;
-/** Quiet for this long after speech ends the utterance. */
-const SILENCE_MS = 900;
-/** Ignore blips shorter than this — a cough is not a sentence. */
-const MIN_SPEECH_MS = 350;
-/** How often loudness is sampled. */
-const TICK_MS = 100;
+/** How often loudness is sampled. Short enough to feel immediate. */
+const TICK_MS = 60;
+const FRAME_SAMPLES = Math.round(SAMPLE_RATE * (TICK_MS / 1000));
 
-const rms = (pcm: Float32Array) => {
-  if (!pcm.length) return 0;
-  let sum = 0;
-  for (let i = 0; i < pcm.length; i++) sum += pcm[i] * pcm[i];
-  return Math.sqrt(sum / pcm.length);
-};
+/** Audio kept before speech is detected, so the first word is never clipped. */
+const PREROLL_MS = 420;
+const PREROLL_SAMPLES = Math.round(SAMPLE_RATE * (PREROLL_MS / 1000));
+
+/** Shorter than this and it was a noise, not a sentence. */
+const MIN_UTTERANCE_MS = 250;
+
+/** Don't bother with a partial until there is enough audio to be worth one. */
+const PARTIAL_AFTER_MS = 700;
+/** And no more often than this, so recognition never saturates the CPU. */
+const PARTIAL_EVERY_MS = 850;
+
+/**
+ * How much harder it is to trigger speech while the assistant is talking.
+ *
+ * Echo cancellation removes most of the loudspeaker, but not all of it on
+ * every machine. This is the second line of defence, and it is the number to
+ * raise if Sakhi ever interrupts herself.
+ */
+const BARGE_SENSITIVITY = 1.6;
+
+/**
+ * Extra quiet allowed when the sentence is obviously unfinished.
+ *
+ * The transcript "Okay, so we can use" is not a request; it is someone who
+ * paused. Where the words trail off mid-clause the turn is held open a little
+ * longer, and if speech resumes the utterance simply continues.
+ */
+const INCOMPLETE_GRACE_MS = 500;
+
+/** Words a sentence does not stop on. */
+const DANGLING =
+  /\b(?:and|or|but|so|because|if|when|while|the|a|an|to|of|for|with|without|about|from|in|on|at|that|which|is|are|was|were|be|been|do|does|did|my|your|our|their|its|it|i|we|they|he|she|you|can|could|would|should|will|shall|might|must|use|make|get|go|put|set|add|open|show|find|like|need|want|try)$/i;
+
+function looksIncomplete(text: string): boolean {
+  const t = text.trim().replace(/[.,!?…\s]+$/, '');
+  if (!t) return false;
+  return DANGLING.test(t);
+}
 
 export function useVoiceCall({
-  active, onUtterance, speak, busy, engine = 'moonshine',
+  active, onUtterance, reply, replyDone, busy, activity = null,
+  engine = 'moonshine', bargeIn = true, voice, speed,
   pendingPermissionId, onAnswerPermission, pendingPermissionPrompt,
 }: Options) {
   const [state, setState] = useState<CallState>('idle');
@@ -88,48 +136,97 @@ export function useVoiceCall({
 
   const rec = useRef<PcmRecorder | null>(null);
   const timer = useRef<number | null>(null);
-  const speaking = useRef(false);
-  const sending = useRef(false);
-  const spokenFor = useRef<string | undefined>(undefined);
+  const vad = useRef<Vad | null>(null);
+  const out = useRef<VoiceOutput | null>(null);
+
+  /* Turn bookkeeping, in refs because the tick reads them every 60ms and must
+     not be restarted when they change. */
+  const capturing = useRef(false);
+  const processing = useRef(false);
+  const speakingNow = useRef(false);
+  const utteranceMs = useRef(0);
+  const lastPartialAt = useRef(0);
+  const partialReq = useRef<AbortController | null>(null);
+  /** An utterance captured while the backend was busy, waiting its turn. */
+  const held = useRef<string | null>(null);
   const askedFor = useRef<string | undefined>(undefined);
+  /** The deferred end-of-turn. Cancelled if the user carries on talking. */
+  const flushTimer = useRef<number | null>(null);
+  /** The newest partial, read when deciding whether the sentence is finished. */
+  const partialRef = useRef('');
+  /** How much of the streaming reply has already been handed to the speaker. */
+  const spokenPrefix = useRef('');
 
-  /* Utterance bookkeeping, in refs because the polling loop reads them every
-     tick and must not restart when they change. */
-  const speechMs = useRef(0);
-  const quietMs = useRef(0);
-
+  const busyRef = useRef(busy);
+  busyRef.current = busy;
+  const activityRef = useRef(activity);
+  activityRef.current = activity;
+  const engineRef = useRef(engine);
+  engineRef.current = engine;
+  const bargeRef = useRef(bargeIn);
+  bargeRef.current = bargeIn;
   const onUtteranceRef = useRef(onUtterance);
   onUtteranceRef.current = onUtterance;
   const permRef = useRef<{ id?: string; answer?: (id: string, granted: boolean) => void }>({});
   permRef.current = { id: pendingPermissionId, answer: onAnswerPermission };
-  const engineRef = useRef(engine);
-  engineRef.current = engine;
 
-  const clearTimer = () => {
-    if (timer.current !== null) window.clearInterval(timer.current);
-    timer.current = null;
-  };
-
-  const closeMic = useCallback(() => {
-    clearTimer();
-    rec.current?.stop();
-    rec.current = null;
-    speechMs.current = 0;
-    quietMs.current = 0;
+  /**
+   * One place that decides what the call is doing.
+   *
+   * Every condition is checked in priority order against refs, so it cannot
+   * disagree with itself the way scattered `setState` calls did — the old
+   * version could sit on 'speaking' after playback had finished because two
+   * effects raced.
+   */
+  const sync = useCallback(() => {
+    setState(prev => {
+      if (prev === 'error') return prev;
+      if (permRef.current.id) return 'waiting_permission';
+      if (speakingNow.current) return 'speaking';
+      if (processing.current) return 'processing';
+      if (busyRef.current) return activityRef.current ?? 'thinking';
+      return 'listening';
+    });
   }, []);
+
+  /* ─── OUTPUT ────────────────────────────────────────────────────── */
+
+  const output = useMemo(() => new VoiceOutput({
+    voice,
+    speed,
+    onSpeakingChange: (on) => {
+      speakingNow.current = on;
+      /* Playback ending is the moment the floor is handed back, so the VAD
+         must forget the raised threshold it was using to ignore the echo. */
+      if (!on) vad.current?.reset();
+      sync();
+    },
+    onError: (e) => setNotice(e.message),
+  }), [voice, speed, sync]);
+
+  useEffect(() => {
+    out.current = output;
+    return () => { output.close(); };
+  }, [output]);
+
+  /* ─── CAPTURE ───────────────────────────────────────────────────── */
 
   /** Sends what was captured, if it was worth sending. */
   const flush = useCallback(async () => {
     const r = rec.current;
-    if (!r || sending.current) return;
+    if (!r || processing.current) return;
 
     const pcm = r.drain();
-    speechMs.current = 0;
-    quietMs.current = 0;
+    const ms = (pcm.length / SAMPLE_RATE) * 1000;
+    utteranceMs.current = 0;
+    if (ms < MIN_UTTERANCE_MS) return;
 
-    sending.current = true;
-    setState('thinking');
+    partialReq.current?.abort();
+    processing.current = true;
+    capturing.current = false;
     setPartial('');
+    partialRef.current = '';
+    sync();
 
     try {
       const t = await transcribe(pcm, engineRef.current);
@@ -138,22 +235,26 @@ export function useVoiceCall({
       /* Falling back is the designed behaviour when no NVIDIA key is set, not
          a failure — it is worth saying once, in passing, but painting it red
          on every utterance made a working call look broken. */
-      if (t?.fellBack) setNotice('Using offline recognition (Moonshine)');
-      else setNotice(null);
-
-      if (!said) {
-        sending.current = false;
-        return;
-      }
+      setNotice(t?.fellBack ? 'Using offline recognition (Moonshine)' : null);
+      if (!said) return;
 
       setHeard(said);
 
       /* A question is on screen: resolve it rather than starting a new turn. */
       const { id, answer } = permRef.current;
       if (id && answer) {
-        if (YES.test(said)) { answer(id, true); sending.current = false; return; }
-        if (NO.test(said)) { answer(id, false); sending.current = false; return; }
+        if (YES.test(said)) { answer(id, true); return; }
+        if (NO.test(said)) { answer(id, false); return; }
         // Anything ambiguous falls through and is sent as an instruction.
+      }
+
+      /* Speaking over the assistant starts a new turn. Speaking while the
+         backend is mid-flight does not — firing a second turn into a running
+         one is how a voice loop ends up answering the wrong question. It
+         waits, and goes as soon as the current turn lands. */
+      if (busyRef.current) {
+        held.current = said;
+        return;
       }
 
       await onUtteranceRef.current(said);
@@ -161,12 +262,39 @@ export function useVoiceCall({
       setError((e as Error).message);
       setState('error');
     } finally {
-      sending.current = false;
+      processing.current = false;
+      sync();
+    }
+  }, [sync]);
+
+  /** A throwaway transcript of the utterance so far, for live captions. */
+  const runPartial = useCallback(async () => {
+    const r = rec.current;
+    if (!r || processing.current) return;
+
+    partialReq.current?.abort();
+    const ac = new AbortController();
+    partialReq.current = ac;
+    lastPartialAt.current = Date.now();
+
+    try {
+      /* Always Moonshine, even in online mode: a partial is overwritten a
+         second later, so it must never cost a network hop or a metered call. */
+      const t = await transcribe(r.peek(), 'moonshine', ac.signal);
+      const text = t?.text?.trim();
+      if (text && !ac.signal.aborted && capturing.current) {
+        partialRef.current = text;
+        setPartial(text);
+      }
+    } catch {
+      /* A partial that fails is simply not shown. */
+    } finally {
+      if (partialReq.current === ac) partialReq.current = null;
     }
   }, []);
 
   const openMic = useCallback(async () => {
-    if (rec.current || speaking.current) return;
+    if (rec.current) return;
 
     const r = new PcmRecorder();
     try {
@@ -176,50 +304,104 @@ export function useVoiceCall({
       setState('error');
       return;
     }
-
     rec.current = r;
-    setState('listening');
-    setError(null);
-    speechMs.current = 0;
-    quietMs.current = 0;
 
-    /* One interval measures loudness on the tail of the buffer and decides
-       where the utterance ends. `peek` rather than `drain`, so the audio
-       stays intact for the transcriber. */
+    const detector = new Vad({ sampleRate: SAMPLE_RATE });
+    vad.current = detector;
+
+    detector.onSpeechStart = () => {
+      /* Speech again before the deferred flush ran: this is the same sentence
+         carrying on after a pause, so cancel the end and keep the buffer. */
+      if (flushTimer.current !== null) {
+        window.clearTimeout(flushTimer.current);
+        flushTimer.current = null;
+      }
+      capturing.current = true;
+
+      /* Talking over the assistant stops it dead. The buffer at this instant
+         is mostly loudspeaker echo, so it is cut back to a short pre-roll —
+         enough to keep the first syllable, not enough to transcribe Sakhi. */
+      if (speakingNow.current && bargeRef.current) {
+        out.current?.stop();
+        rec.current?.trimTo(Math.round(SAMPLE_RATE * 0.25));
+        setState('interrupted');
+        window.setTimeout(sync, 220);
+        return;
+      }
+      sync();
+    };
+
+    detector.onSpeechEnd = () => {
+      /* `capturing` deliberately stays true until the flush actually runs, so
+         the tick below does not trim away the audio during the grace window. */
+      const grace = looksIncomplete(partialRef.current) ? INCOMPLETE_GRACE_MS : 0;
+      if (flushTimer.current !== null) window.clearTimeout(flushTimer.current);
+      flushTimer.current = window.setTimeout(() => {
+        flushTimer.current = null;
+        void flush();
+      }, grace);
+    };
+
+    setError(null);
+    sync();
+
     timer.current = window.setInterval(() => {
       const cur = rec.current;
-      if (!cur || sending.current || speaking.current) return;
+      const v = vad.current;
+      if (!cur || !v || processing.current) return;
 
-      const all = cur.peek();
-      const tail = all.subarray(Math.max(0, all.length - SAMPLE_RATE * (TICK_MS / 1000) * 2));
-      const loud = rms(tail) > SILENCE_RMS;
+      /* Only a clearly present voice may interrupt playback. */
+      v.sensitivity = speakingNow.current && bargeRef.current ? BARGE_SENSITIVITY : 1;
 
-      if (loud) {
-        speechMs.current += TICK_MS;
-        quietMs.current = 0;
-        setPartial('…');
+      v.push(cur.tail(FRAME_SAMPLES), TICK_MS);
+
+      if (v.active || capturing.current) {
+        utteranceMs.current += TICK_MS;
+
+        /* Partials are for the user's own words. Running one over playback
+           would transcribe the echo and fight Kokoro for the CPU. */
+        if (
+          !speakingNow.current &&
+          utteranceMs.current >= PARTIAL_AFTER_MS &&
+          !partialReq.current &&
+          Date.now() - lastPartialAt.current >= PARTIAL_EVERY_MS
+        ) {
+          void runPartial();
+        }
         return;
       }
 
-      // Silence only counts once something has actually been said.
-      if (speechMs.current < MIN_SPEECH_MS) {
-        // Keep the buffer from growing without bound during a quiet room.
-        if (all.length > SAMPLE_RATE * 30) cur.drain();
-        return;
-      }
-
-      quietMs.current += TICK_MS;
-      if (quietMs.current >= SILENCE_MS) void flush();
+      /* Between utterances the buffer is held down to the pre-roll, so a call
+         left open in a quiet room does not grow without bound. */
+      if (cur.length > PREROLL_SAMPLES * 2) cur.trimTo(PREROLL_SAMPLES);
     }, TICK_MS);
-  }, [flush]);
+  }, [flush, runPartial, sync]);
 
-  /* Open and close the mic with the call itself. */
+  const closeMic = useCallback(() => {
+    if (timer.current !== null) window.clearInterval(timer.current);
+    timer.current = null;
+    if (flushTimer.current !== null) window.clearTimeout(flushTimer.current);
+    flushTimer.current = null;
+    partialReq.current?.abort();
+    partialReq.current = null;
+    rec.current?.stop();
+    rec.current = null;
+    vad.current = null;
+    capturing.current = false;
+    utteranceMs.current = 0;
+  }, []);
+
+  /* Open and close the microphone with the call itself. It stays open for the
+     whole call, playback included — that is what makes barge-in possible. */
   useEffect(() => {
     if (!active) {
       closeMic();
-      stopSpeaking();
-      speaking.current = false;
-      sending.current = false;
+      output.stop();
+      processing.current = false;
+      speakingNow.current = false;
+      held.current = null;
+      spokenPrefix.current = '';
+      askedFor.current = undefined;
       setState('idle');
       setPartial('');
       setHeard('');
@@ -227,89 +409,99 @@ export function useVoiceCall({
       setNotice(null);
       return;
     }
+    /* Playback is created outside a user gesture, so the context starts
+       suspended; the click that opened the call is the gesture that frees it. */
+    void output.unlock();
     void openMic();
     return closeMic;
-  }, [active, openMic, closeMic]);
+  }, [active, openMic, closeMic, output]);
 
-  /* Read the reply out, then listen again. The mic is shut for the whole of
-     playback so the model never hears itself. */
+  /* ─── SPEAKING THE REPLY ────────────────────────────────────────── */
+
+  /**
+   * Feed the answer to the speaker as it is written.
+   *
+   * The prefix check is what detects a new turn: while one answer grows, each
+   * render's text still starts with everything already spoken, so only the
+   * new suffix is pushed. When the backend resets for the next turn the text
+   * no longer extends what came before, and a fresh utterance begins.
+   */
   useEffect(() => {
-    if (!active || !speak || speak === spokenFor.current) return;
-    spokenFor.current = speak;
+    if (!active) return;
+    const text = reply ?? '';
 
-    let cancelled = false;
-    speaking.current = true;
-    closeMic();
-    setState('speaking');
+    if (!text) {
+      spokenPrefix.current = '';
+      return;
+    }
+    if (spokenPrefix.current === '') {
+      output.begin();
+    } else if (!text.startsWith(spokenPrefix.current)) {
+      output.begin();
+      spokenPrefix.current = '';
+    }
 
-    void synthesise(speak)
-      .catch((e) => {
-        if (!cancelled) setError((e as Error).message);
-      })
-      .finally(() => {
-        speaking.current = false;
-        if (cancelled || !active) return;
-        void openMic();
-      });
+    const delta = text.slice(spokenPrefix.current.length);
+    if (delta) {
+      spokenPrefix.current = text;
+      output.push(delta);
+    }
+  }, [reply, active, output]);
 
-    return () => {
-      cancelled = true;
-    };
-  }, [speak, active, openMic, closeMic]);
+  useEffect(() => {
+    if (!active || !replyDone) return;
+    output.finish();
+  }, [replyDone, active, output]);
 
   /**
    * Speak the permission question.
    *
    * Showing a card and waiting is fine when someone is at the keyboard; in a
    * hands-free call it just looks like the agent stopped. The question is
-   * asked out loud, then the mic reopens so the answer can be spoken.
+   * asked out loud, and because the microphone never closes, the answer can
+   * be spoken over it.
    */
   useEffect(() => {
     if (!active || !pendingPermissionId || !pendingPermissionPrompt) return;
     if (askedFor.current === pendingPermissionId) return;
     askedFor.current = pendingPermissionId;
 
-    let cancelled = false;
-    speaking.current = true;
-    closeMic();
-    setState('speaking');
+    output.begin();
+    output.push(pendingPermissionPrompt);
+    output.finish();
+  }, [active, pendingPermissionId, pendingPermissionPrompt, output]);
 
-    void synthesise(pendingPermissionPrompt)
-      .catch(() => {/* A silent prompt still has the on-screen card. */})
-      .finally(() => {
-        speaking.current = false;
-        if (cancelled || !active) return;
-        void openMic();
-      });
-
-    return () => { cancelled = true; };
-  }, [active, pendingPermissionId, pendingPermissionPrompt, openMic, closeMic]);
+  /* An utterance captured mid-turn goes as soon as the backend is free. */
+  useEffect(() => {
+    if (!active || busy || !held.current) return;
+    const text = held.current;
+    held.current = null;
+    void onUtteranceRef.current(text);
+  }, [busy, active]);
 
   /* Reflect backend work in the call state, so the overlay is never idle
      while a turn is genuinely running. */
-  useEffect(() => {
-    if (!active) return;
-    if (busy && !speaking.current) setState('thinking');
-  }, [busy, active]);
+  useEffect(() => { if (active) sync(); }, [busy, activity, pendingPermissionId, active, sync]);
 
-  useEffect(() => () => {
-    closeMic();
-    stopSpeaking();
-  }, [closeMic]);
+  useEffect(() => () => { closeMic(); }, [closeMic]);
 
   return {
     state,
     /** The last complete thing the user said. */
     heard,
-    /** Set while speech is being captured, before it has been transcribed. */
+    /** Live transcript of what is being said right now. */
     partial,
     error,
     notice,
+    /** True while audio is actually playing. */
+    speaking: state === 'speaking',
+    /** Drives the orb from the spoken audio rather than a timer. */
+    outputAnalyser: output.analyser,
     /** Interrupts the assistant mid-sentence and listens again. */
     interrupt: useCallback(() => {
-      stopSpeaking();
-      speaking.current = false;
-      void openMic();
-    }, [openMic]),
+      output.stop();
+      vad.current?.reset();
+      sync();
+    }, [output, sync]),
   };
 }

@@ -32,6 +32,16 @@ export interface RunOptions {
   baseSystem: string;
   /** Prior conversation, for the single-agent path. */
   history?: ChatMessage[];
+  /**
+   * Whether this model can issue tool calls.
+   *
+   * `provider.supportsTools` answers a coarser question — whether the wire
+   * protocol has a tools field. Ollama's does for every tag, including tags
+   * with no tool training that will happily answer "Copied!" without calling
+   * anything. When the Planner has established the per-model answer it is
+   * passed here; undefined means nobody knew, and the provider's answer stands.
+   */
+  toolsAllowed?: boolean;
 }
 
 export async function runAgent(
@@ -44,7 +54,8 @@ export async function runAgent(
 
   h.emit('agent.selected', { agent: agent.name });
 
-  const schemas = provider.supportsTools ? toolsFor(agent) : [];
+  const canUseTools = provider.supportsTools && opts.toolsAllowed !== false;
+  const schemas = canUseTools ? toolsFor(agent) : [];
 
   /* The objective is stated as an outcome and the agent decides how. Handing
      it a procedure would make the Supervisor the thing doing the work, which

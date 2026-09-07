@@ -1,4 +1,4 @@
-﻿import 'dotenv/config';
+import 'dotenv/config';
 import http from 'node:http';
 import express from 'express';
 import cors from 'cors';
@@ -52,6 +52,13 @@ server.listen(PORT, () => {
       const total = live.reduce((n, c) => n + c.tools.length, 0);
       console.log(`  apps    ${live.map((c) => c.label).join(', ')} (${total} actions)`);
     }
+  });
+
+  import('./tools/registry.js').then(({ tools }) => {
+    tools.loadCustomTools().catch(console.error);
+  });
+  import('./agents/registry.js').then(({ loadCustomAgents }) => {
+    loadCustomAgents().catch(console.error);
   });
 });
 

@@ -3,10 +3,12 @@ import ReactDOM from 'react-dom/client';
 import { App } from './App';
 import DesktopWidget from './DesktopWidget';
 import './index.css';
-/* Last, deliberately. Vite emits CSS in import order, so this is the sheet
-   that wins ties — which is what lets it undo the older `!important` rules in
-   ChatView.css that pinned answer text to white and broke light mode. */
 import './markdown.css';
+/* Last, deliberately. Vite emits CSS in import order, so this is the sheet
+   that wins ties — which is what lets it re-point the legacy tokens the older
+   sheets read from, and undo the `!important` rules in ChatView.css that
+   pinned answer text to white and broke light mode. */
+import './design-system.css';
 
 /**
  * One bundle, two windows.

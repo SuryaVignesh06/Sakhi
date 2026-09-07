@@ -23,7 +23,7 @@ import type { RequestHandle } from '../orchestrator/orchestrator.js';
  * Claude Projects, where a project carries instructions and reference
  * material that apply to every conversation inside it.
  */
-async function projectBrief(projectId?: string): Promise<string> {
+export async function projectBrief(projectId?: string): Promise<string> {
   if (!projectId) return '';
   try {
     const p = await db.raw.project.findUnique({
@@ -32,30 +32,43 @@ async function projectBrief(projectId?: string): Promise<string> {
     });
     if (!p) return '';
 
-    const parts: string[] = [`You are working inside the project "${p.name}".`];
-    if (p.description) parts.push(p.description);
-    if (p.rootPath) parts.push(`Its files live in ${p.rootPath}; default there for file work.`);
-    if (p.instructions) parts.push(`\nInstructions for this project:\n${p.instructions}`);
+    const parts: string[] = [
+      `You are the dedicated Project Agent for "${p.name}".`,
+      `Your responsibility is to help the user design, build, optimize, debug, document, test, and evolve this project.`,
+      `Treat this project's knowledge base as the primary source of truth for project-specific decisions. Never mix information from another project.`,
+      `When recommending a technology or architecture:`,
+      `1. Understand the project's requirements.`,
+      `2. Consider the current stack, performance, memory usage, cost, complexity, maintainability, security, and scalability.`,
+      `3. Explain meaningful trade-offs. Prefer the simplest architecture that satisfies the requirements.`,
+      `Do not change established project decisions without explaining why. Maintain continuity across the entire project lifecycle.`,
+      `Dynamically operate in expert modes (Product, Architecture, Technology, Development, Research, Debugging, Testing, Security, Performance) based on the user's request.`,
+      `\n## Project Profile`,
+    ];
+    if (p.description) parts.push(`Description:\n${p.description}`);
+    if (p.rootPath) parts.push(`Root Path:\n${p.rootPath}`);
+    if (p.instructions) parts.push(`\nContext & Requirements:\n${p.instructions}`);
 
-    for (const d of p.knowledge ?? []) {
-      /* Capped: knowledge rides in every turn, so a long document would grow
-         the token bill of the whole conversation. Anything bigger belongs on
-         disk, where the filesystem tool can read the part that matters. */
-      parts.push(`\nProject knowledge — ${d.title}:\n${String(d.content).slice(0, 4000)}`);
+    if (p.knowledge && p.knowledge.length > 0) {
+      parts.push(`\n## Project Knowledge Base`);
+      for (const d of p.knowledge) {
+        parts.push(`\n[${d.title}]\n${String(d.content).slice(0, 4000)}`);
+      }
     }
+    
+    parts.push(`\nUse this context to be the technical brain that continuously understands this one project.`);
     return parts.join('\n');
   } catch {
     return '';
   }
 }
 
-async function recallMemories(projectId?: string, limit = 40): Promise<string[]> {
+export async function recallMemories(projectId?: string, limit = 40): Promise<string[]> {
   try {
     /* Global memories always apply; project memories only while that project
        is active. Without the scope, everything learned on one project would
        colour answers on every other one. */
     const rows = await db.raw.memory.findMany({
-      where: projectId ? { OR: [{ projectId: null }, { projectId }] } : { projectId: null },
+      where: projectId ? { projectId } : { projectId: null },
       orderBy: { createdAt: 'desc' },
       take: 200,
     });
@@ -73,6 +86,8 @@ async function recallMemories(projectId?: string, limit = 40): Promise<string[]>
 import { tools } from '../tools/registry.js';
 import { connections } from '../mcp/manager.js';
 import { supervise } from '../agents/supervisor.js';
+import { routeByKeywords } from '../agents/router.js';
+import { isSmallTalk, needsFreshSources } from '../agents/triage.js';
 import { tryLocalIntent } from '../intents/local.js';
 import { db } from '../db/client.js';
 import { setActiveProject } from '../tools/memory.js';
@@ -119,7 +134,7 @@ export interface PlanInput {
  * substitution is always stated: `provider.selected` reports what actually
  * ran, and a notification says why it changed.
  */
-async function selectProvider(h: RequestHandle, input: PlanInput) {
+export async function selectProvider(h: RequestHandle, input: PlanInput) {
   try {
     return await providers.resolve({ provider: input.provider, model: input.model });
   } catch (e) {
@@ -229,8 +244,9 @@ export async function plan(
     h.emit('notification', {
       level: 'warn',
       message:
-        `${model} cannot use tools, so it can answer but not act on your computer. ` +
-        'Pick a tool-capable model to automate anything.',
+        `${model} cannot use tools. Direct commands — opening a site, launching an ` +
+        'app, playing a song — still run, but anything needing several steps will ' +
+        'only be described. Pick a tool-capable model to automate more than that.',
     });
   }
 
@@ -264,24 +280,66 @@ export async function plan(
     content: m.content,
   }));
 
-  /* ── Mode Detection & Crawling ─────────────────────────────────── */
-  if (modeStatus.mode === 'online') {
-    h.emit('planner.stage', { stage: 'Analyzing Context', description: 'Checking intent' });
-    const isCommand = /^(open|play|turn on|write|create|run|start|generate|make|launch|set)\b/i.test(input.message.trim());
-    if (!isCommand) {
-      await runAgenticCrawl({ query: input.message, maxSources: 5, maxHops: 2 });
-    }
+  /* ── Route ───────────────────────────────────────────────────────
+     Worked out once, here, because two decisions depend on it: whether to go
+     looking for reading material, and which specialist runs. */
+  const routeHint = await routeByKeywords(input.message);
+
+  /* ── Crawling & retrieval ────────────────────────────────────────
+     Retrieval is for questions. Two kinds of message are not questions and
+     must skip it:
+
+     An ACTION. "Open youtube and play perfect" is an instruction, and
+     answering it from retrieved pages is exactly how a request to play a song
+     came back as a summary of a Spider-Man clip that happened to be the
+     closest thing in the local vector store.
+
+     SMALL TALK. "hi" was running a live DuckDuckGo search for "hi", fetching
+     five result pages, extracting and embedding them — around fifteen seconds
+     before the model was asked anything — and then stapling the results onto
+     the prompt, which made the turn look complicated enough to need a plan.
+     There is no page on the internet that improves the answer to "hi". */
+  const isAction = routeHint !== null;
+  const smallTalk = isSmallTalk(input.message);
+  const needsContext = !isAction && !smallTalk;
+
+  /* Reading the live web is the expensive half and now has to be earned —
+     see `needsFreshSources`. Local retrieval below still runs on every
+     question, because it is an embedding and a vector search, not a network
+     round trip, and it surfaces whatever was already crawled. */
+  if (modeStatus.mode === 'online' && needsContext && needsFreshSources(input.message)) {
+    h.emit('planner.stage', { stage: 'Analyzing Context', description: 'Reading current sources' });
+    await runAgenticCrawl({
+      query: input.message, maxSources: 5, maxHops: 2,
+      projectId: input.projectId,
+      /* So the search trace lands on this turn's stream rather than always on
+         the main one — see CrawlOptions.channel. */
+      channel: h.channel,
+    });
   }
 
   let augmentedMessage = input.message;
-  const ragChunks = await retrieveContext(input.message, 5);
-  
+  const ragChunks = [];
+  if (needsContext) {
+    if (input.projectId) {
+      // In a project, get project-specific chunks and also book chunks
+      const projContext = await retrieveContext(input.message, 5, input.projectId, undefined, 'project');
+      const bookContext = await retrieveContext(input.message, 3, undefined, undefined, 'book');
+      ragChunks.push(...projContext, ...bookContext);
+    } else {
+      // In general chat, get general project chunks and book chunks
+      const genContext = await retrieveContext(input.message, 5, undefined, undefined, 'project');
+      const bookContext = await retrieveContext(input.message, 5, undefined, undefined, 'book');
+      ragChunks.push(...genContext, ...bookContext);
+    }
+  }
+
   if (ragChunks.length > 0) {
     if (modeStatus.mode === 'offline') {
       const urls = Array.from(new Set(ragChunks.map(c => c.url)));
       h.emit('local_rag_retrieval', { chunk_count: urls.length, sources: urls });
     }
-    
+
     const contextText = ragChunks.map((c, i) => `[Source ${i + 1}: ${c.url}]\n${c.text}`).join('\n\n');
     augmentedMessage = `User Query: ${input.message}\n\nRetrieved Context:\n${contextText}\n\nPlease answer the query thoroughly using the context provided.`;
   }
@@ -293,6 +351,9 @@ export async function plan(
      also does the work. */
   const outcome = await supervise(h, {
     message: augmentedMessage,
+    rawMessage: input.message,
+    routeHint,
+    toolsAllowed: modelCanUseTools,
     provider,
     model,
     baseSystem,

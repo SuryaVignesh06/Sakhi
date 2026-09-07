@@ -1,22 +1,91 @@
 import os from 'node:os';
 import express, { Router, type Request, type Response } from 'express';
-import { speak, ttsReady, voices, warmTts } from '../audio/tts.js';
-import { sttReady, transcribe, warmStt, type SttEngine } from '../audio/stt.js';
+import { speak, speakStream, toInt16, ttsDtype, ttsReady, voices, warmTts } from '../audio/tts.js';
+import {
+  bestOnlineEngine, deepgramSttReady, geminiSttReady, parakeetReady, sttReady, transcribe, useGeminiKey,
+  warmStt, type SttEngine,
+} from '../audio/stt.js';
 import { hub } from '../events/emitter.js';
 import { orchestrator } from '../orchestrator/orchestrator.js';
 import { plan } from '../planner/planner.js';
 import { providers } from '../providers/manager.js';
 import { tools } from '../tools/registry.js';
-import { answerPermission, isAutoApprove, listPending } from '../tools/permissions.js';
+import {
+  answerPermission, getAutonomy, isAutoApprove, listPending, setAutonomy,
+  type Autonomy,
+} from '../tools/permissions.js';
 import { db } from '../db/client.js';
-import { hasSecret, listKeyStatus, setKey, setSecret } from '../security/keystore.js';
+import { getKey, hasSecret, listKeyStatus, setKey, setSecret } from '../security/keystore.js';
 import { connections } from '../mcp/manager.js';
-import { listAgents } from '../agents/registry.js';
+import { listAgents, loadCustomAgents } from '../agents/registry.js';
 import { CATALOG, catalogEntry } from '../mcp/catalog.js';
 import type { ConnectionConfig } from '../mcp/types.js';
-import { ProviderUnavailable, type ProviderId } from '../providers/types.js';
+import { ProviderUnavailable, type ProviderId, type ChatMessage } from '../providers/types.js';
+import { askAboutSelection, contextStore } from '../context/contextual.js';
+import { searchBooks } from '../books/search.js';
+import { embedText } from '../rag/Embedder.js';
+import { addChunks } from '../rag/LocalVectorStore.js';
 
 export const api = Router();
+
+/* The online recogniser reuses the Gemini key this app already holds for chat,
+   so better-than-Moonshine transcription needs no extra setup. Wired here
+   rather than read inside the audio module, which must not know about the
+   keystore. */
+useGeminiKey(() => getKey('gemini' as ProviderId));
+
+/* ─── TASKS ───────────────────────────────────────────────────────── */
+
+api.get('/tasks', async (_req, res) => {
+  const tasks = await db.raw.task.findMany({ orderBy: { createdAt: 'desc' } });
+  res.json({ tasks });
+});
+
+/* ─── CUSTOM AGENTS & TOOLS ───────────────────────────────────────── */
+
+api.get('/agents/custom', async (_req, res) => {
+  const agents = await db.raw.customAgent.findMany({ orderBy: { createdAt: 'desc' } });
+  res.json({ agents });
+});
+
+api.post('/agents/custom', async (req, res) => {
+  const { name, purpose, instructions } = req.body;
+  if (!name || !purpose || !instructions) return res.status(400).json({ error: 'Missing fields' });
+  const agent = await db.raw.customAgent.create({
+    data: { name, purpose, instructions },
+  });
+  await loadCustomAgents();
+  res.json({ agent });
+});
+
+api.delete('/agents/custom/:id', async (req, res) => {
+  await db.raw.customAgent.delete({ where: { id: req.params.id } });
+  await loadCustomAgents();
+  res.json({ success: true });
+});
+
+api.get('/tools/custom', async (_req, res) => {
+  const toolsList = await db.raw.customTool.findMany({ orderBy: { createdAt: 'desc' } });
+  res.json({ tools: toolsList });
+});
+
+api.post('/tools/custom', async (req, res) => {
+  const { name, description, schema, executionType, executionConfig } = req.body;
+  if (!name || !description || !schema || !executionType || !executionConfig) {
+    return res.status(400).json({ error: 'Missing fields' });
+  }
+  const tool = await db.raw.customTool.create({
+    data: { name, description, schema, executionType, executionConfig },
+  });
+  await tools.loadCustomTools();
+  res.json({ tool });
+});
+
+api.delete('/tools/custom/:id', async (req, res) => {
+  await db.raw.customTool.delete({ where: { id: req.params.id } });
+  await tools.loadCustomTools();
+  res.json({ success: true });
+});
 
 /* ─── HEALTH ──────────────────────────────────────────────────────── */
 
@@ -117,6 +186,46 @@ api.post('/chat/cancel', (req, res) => {
   res.json({ cancelled });
 });
 
+/* ─── AUTONOMY ────────────────────────────────────────────────────── */
+
+/**
+ * How much Sakhi may do without stopping to ask.
+ *
+ *   manual      every state change asks
+ *   assisted    opening and reading run; writing asks          (default)
+ *   autonomous  writing runs too
+ *
+ * Deleting, moving and overwriting ask at EVERY level. That is not an
+ * oversight: "work autonomously" is a statement about convenience, not
+ * consent to lose data, and a level set last week is not a decision about
+ * this folder now.
+ */
+api.get('/autonomy', (_req, res) => {
+  res.json({
+    level: getAutonomy(),
+    levels: ['manual', 'assisted', 'autonomous'],
+    note: 'Deleting, moving and overwriting always ask, at every level.',
+  });
+});
+
+api.post('/autonomy', (req, res) => {
+  const level = req.body?.level as Autonomy;
+  if (!['manual', 'assisted', 'autonomous'].includes(level)) {
+    return res.status(400).json({ error: 'level must be manual, assisted or autonomous.' });
+  }
+  setAutonomy(level);
+  hub.emit('notification', {
+    level: 'info',
+    message:
+      level === 'autonomous'
+        ? 'Autonomous mode on — I will open, read and write without asking. Deleting still asks.'
+        : level === 'manual'
+        ? 'Manual mode on — I will ask before anything that changes your machine.'
+        : 'Assisted mode on — I will open and read freely, and ask before writing.',
+  });
+  res.json({ level: getAutonomy() });
+});
+
 /* ─── PERMISSIONS ─────────────────────────────────────────────────── */
 
 /**
@@ -127,10 +236,10 @@ api.post('/chat/cancel', (req, res) => {
 api.post('/chat/permission', (req, res) => {
   const { id, granted, remember } = req.body ?? {};
   if (typeof id !== 'string') return res.status(400).json({ error: 'An "id" string is required.' });
-  const ok = answerPermission(id, Boolean(granted), Boolean(remember));
-  // Announced so every connected client clears the prompt, not just the one
-  // that answered it.
-  if (ok) hub.emit('permission.resolved', { id, granted: Boolean(granted) });
+  const { ok, channel } = answerPermission(id, Boolean(granted), Boolean(remember));
+  // Announced on the stream that asked, so every client watching THAT
+  // conversation clears the prompt — not just the one that answered it.
+  if (ok) hub.emit('permission.resolved', { id, granted: Boolean(granted) }, channel);
   res.status(ok ? 200 : 404).json({ ok, pending: listPending() });
 });
 
@@ -219,7 +328,15 @@ api.post(
         ? new Float32Array(body.buffer, body.byteOffset, Math.floor(body.length / 4))
         : new Float32Array(new Uint8Array(body).buffer);
 
-    const engine: SttEngine = req.query.engine === 'parakeet' ? 'parakeet' : 'moonshine';
+    /* `online` asks for the best engine there is a key for, rather than naming
+       one. The client should not have to know which of Parakeet or Gemini this
+       machine is set up for — asking for `parakeet` without an NVIDIA key is
+       how every utterance ended up on the small local model in silence. */
+    const q = String(req.query.engine ?? '');
+    const engine: SttEngine =
+      q === 'online' ? bestOnlineEngine()
+      : q === 'deepgram' || q === 'parakeet' || q === 'gemini' || q === 'moonshine' ? q
+      : 'moonshine';
 
     try {
       const out = await transcribe(aligned, engine);
@@ -246,12 +363,78 @@ api.post('/tts', async (req, res) => {
   }
 });
 
+/**
+ * Streaming synthesis — NDJSON, one line per sentence.
+ *
+ *   {"i":0,"text":"Found it.","rate":24000,"pcm":"<base64 int16le>"}
+ *   {"done":true}
+ *
+ * NDJSON rather than a binary framing because the client can consume it with
+ * a plain text stream reader and no length-prefix parser, and the base64 cost
+ * is paid over loopback. The audio is int16 to halve that cost.
+ *
+ * Nothing is buffered: each line is flushed the moment its sentence is
+ * synthesised, which is the entire point of the route.
+ */
+api.post('/tts/stream', async (req, res) => {
+  const { text, voice, speed } = req.body ?? {};
+  if (typeof text !== 'string' || !text.trim()) {
+    return res.status(400).json({ error: 'A "text" string is required.' });
+  }
+
+  res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  /* Defeats proxy buffering, which would hold the early sentences back and
+     undo the streaming. */
+  res.setHeader('X-Accel-Buffering', 'no');
+  res.flushHeaders?.();
+
+  /* A client that hangs up mid-answer — barge-in, or the call ending — must
+     stop the generator rather than leaving it synthesising into a dead
+     socket, which on a small CPU would starve the next turn. */
+  const ac = new AbortController();
+  res.on('close', () => ac.abort());
+
+  try {
+    for await (const chunk of speakStream(text, { voice, speed }, ac.signal)) {
+      if (ac.signal.aborted) break;
+      const ok = res.write(
+        `${JSON.stringify({
+          i: chunk.index,
+          text: chunk.text,
+          rate: chunk.sampleRate,
+          pcm: toInt16(chunk.pcm).toString('base64'),
+        })}\n`
+      );
+      // Respect backpressure so a slow consumer cannot balloon the send buffer.
+      if (!ok) await new Promise<void>(resolve => res.once('drain', () => resolve()));
+    }
+    if (!ac.signal.aborted) res.write(`${JSON.stringify({ done: true })}\n`);
+  } catch (e) {
+    /* Headers are long gone by now, so a failure has to be reported inside
+       the stream rather than as a status code. */
+    if (!ac.signal.aborted) {
+      res.write(`${JSON.stringify({ error: (e as Error).message })}\n`);
+    }
+  } finally {
+    res.end();
+  }
+});
+
 api.get('/speech/status', async (_req, res) => {
   res.json({
-    tts: { engine: 'kokoro-82m', loaded: ttsReady(), voices: await voices() },
+    tts: { engine: 'kokoro-82m', dtype: ttsDtype(), loaded: ttsReady(), voices: await voices() },
     stt: {
       offline: { engine: 'moonshine', loaded: sttReady() },
-      online: { engine: 'parakeet-tdt-0.6b', configured: Boolean(process.env.NVIDIA_API_KEY) },
+      /* What `engine=online` would actually pick, so the UI can say which
+         recogniser is really running instead of naming one that has no key. */
+      online: {
+        engine: bestOnlineEngine(),
+        configured: deepgramSttReady() || parakeetReady() || geminiSttReady(),
+        deepgram: deepgramSttReady(),
+        parakeet: parakeetReady(),
+        gemini: geminiSttReady(),
+      },
     },
   });
 });
@@ -387,6 +570,51 @@ api.delete('/projects/:id', async (req, res) => {
     res.json({ ok: true });
   } catch (e) {
     res.status(404).json({ error: (e as Error).message });
+  }
+});
+
+/* ─── BOOKS ───────────────────────────────────────────────────────── */
+
+api.get('/books', async (_req, res) => {
+  try {
+    const books = await db.raw.book.findMany({ orderBy: { createdAt: 'desc' } });
+    res.json({ books });
+  } catch (e) {
+    res.status(500).json({ error: (e as Error).message });
+  }
+});
+
+api.post('/books', async (req, res) => {
+  const { title, author, summary, category, pages, coverColor } = req.body ?? {};
+  if (typeof title !== 'string' || !title.trim()) {
+    return res.status(400).json({ error: 'A book "title" is required.' });
+  }
+  try {
+    const row = await db.raw.book.create({
+      data: {
+        title: title.trim(),
+        author: author || 'Unknown author',
+        summary: summary || '',
+        category: category || 'General',
+        pages: Number(pages) || 300,
+        coverColor: coverColor || 'linear-gradient(135deg, #1f4037 0%, #2c5364 100%)'
+      },
+    });
+
+    const textToEmbed = `Title: ${row.title}\nAuthor: ${row.author}\nCategory: ${row.category}\nSummary: ${row.summary}`;
+    const vector = await embedText(textToEmbed);
+
+    await addChunks([{
+      url: `book:${row.id}`,
+      text: textToEmbed,
+      vector,
+      bookId: row.id,
+      namespace: 'book'
+    }]);
+
+    res.json({ book: row });
+  } catch (e) {
+    res.status(500).json({ error: (e as Error).message });
   }
 });
 
@@ -591,4 +819,218 @@ api.get('/conversations', async (_req, res) => {
 
 api.get('/conversations/:id/messages', async (req, res) => {
   res.json({ messages: await db.recentMessages(req.params.id, 100) });
+});
+
+
+/* ─── CONTEXTUAL THREADS ──────────────────────────────────────────────
+   "Ask Sakhi about this selection." A side conversation about one passage of
+   a reply, kept out of the main transcript on purpose — see the ContextThread
+   model for why.
+
+   `projectId` is load-bearing on every route here. A thread started inside a
+   project is only ever readable with that same project active, and a global
+   thread is only readable with none. The check is on the row, not on the id,
+   so guessing a thread id from another project returns 404 rather than its
+   contents. */
+
+/** Normalises the query/body form of a project id: '' and 'null' mean global. */
+function projectScope(v: unknown): string | undefined {
+  if (typeof v !== 'string') return undefined;
+  const t = v.trim();
+  return t && t !== 'null' && t !== 'undefined' ? t : undefined;
+}
+
+api.get('/context/threads', async (req, res) => {
+  const conversationId = typeof req.query.conversationId === 'string' ? req.query.conversationId : '';
+  if (!conversationId) return res.status(400).json({ error: 'conversationId is required.' });
+  const threads = await contextStore.list(conversationId, projectScope(req.query.projectId));
+  res.json({ threads });
+});
+
+api.get('/context/threads/:id', async (req, res) => {
+  const thread = await contextStore.get(req.params.id, projectScope(req.query.projectId));
+  if (!thread) return res.status(404).json({ error: 'No such thread in this workspace.' });
+  res.json({ thread });
+});
+
+api.delete('/context/threads/:id', async (req, res) => {
+  const thread = await contextStore.get(req.params.id, projectScope(req.query.projectId));
+  if (!thread) return res.status(404).json({ error: 'No such thread in this workspace.' });
+  await contextStore.remove(thread.id);
+  res.json({ ok: true });
+});
+
+/**
+ * Ask a question about a selected passage.
+ *
+ * Mirrors POST /chat: replies 202 with the ids immediately and streams the
+ * answer over the event channel, so the panel renders with the same
+ * infrastructure the main thread uses. The channel is private to the thread,
+ * which is what keeps the two streams from interleaving.
+ */
+api.post('/context/ask', async (req, res) => {
+  const {
+    threadId, question, selectedText, sourceMessage,
+    conversationId, sourceMessageId, provider, model, turnId,
+  } = req.body ?? {};
+
+  if (typeof question !== 'string' || !question.trim()) {
+    return res.status(400).json({ error: 'A non-empty "question" is required.' });
+  }
+  if (typeof conversationId !== 'string' || !conversationId.trim()) {
+    return res.status(400).json({ error: 'A "conversationId" is required.' });
+  }
+
+  const projectId = projectScope(req.body?.projectId);
+
+  /* Resolve the thread before replying, so the client is handed the id it
+     must subscribe to rather than having to guess it. */
+  let thread;
+  try {
+    if (typeof threadId === 'string' && threadId) {
+      thread = await contextStore.get(threadId, projectId);
+      if (!thread) return res.status(404).json({ error: 'No such thread in this workspace.' });
+    } else {
+      if (typeof selectedText !== 'string' || !selectedText.trim()) {
+        return res.status(400).json({ error: 'A "selectedText" is required to start a thread.' });
+      }
+      thread = await contextStore.findOrCreate({
+        conversationId,
+        projectId,
+        sourceMessageId: typeof sourceMessageId === 'string' ? sourceMessageId : 'unknown',
+        selectedText,
+        sourceMessage: typeof sourceMessage === 'string' ? sourceMessage : '',
+      });
+    }
+  } catch (e) {
+    return res.status(500).json({ error: `Could not open the thread: ${(e as Error).message}` });
+  }
+
+  /**
+   * One channel per turn, named by the CLIENT.
+   *
+   * The client cannot subscribe to `ctx:<threadId>` before it knows the thread
+   * id, and it only learns that from this response — by which time the first
+   * events have already been emitted. Letting it name the channel closes the
+   * race: it is listening before the request leaves the browser.
+   *
+   * Falls back to the thread id so the endpoint is still usable directly.
+   */
+  const channel =
+    typeof turnId === 'string' && /^[\w-]{1,64}$/.test(turnId)
+      ? `ctx:${turnId}`
+      : `ctx:${thread.id}`;
+  const history: ChatMessage[] = (thread.messages ?? []).map((m: any) => ({
+    role: m.role as ChatMessage['role'],
+    content: m.content,
+  }));
+
+  let handleId: string | null = null;
+
+  const done = orchestrator.run(
+    async (h) => {
+      handleId = h.id;
+      h.emit('conversation.started', {
+        conversationId: thread.id,
+        provider: provider ?? 'auto',
+        model: model ?? 'auto',
+      });
+      return askAboutSelection(h, {
+        threadId: thread.id,
+        question: question.trim(),
+        selectedText: thread.selectedText,
+        sourceMessage: thread.sourceMessage,
+        conversationId: thread.conversationId,
+        projectId: thread.projectId ?? undefined,
+        provider,
+        model,
+        history,
+      });
+    },
+    {
+      channel,
+      onFinish: async (h) => {
+        if (h.state === 'cancelled') {
+          hub.emit('notification', { level: 'info', message: 'Request cancelled.' }, channel);
+        }
+        hub.emit(
+          'response.completed',
+          { duration: Number(((h.durationMs ?? 0) / 1000).toFixed(2)) },
+          channel
+        );
+      },
+    }
+  );
+
+  await new Promise((r) => setImmediate(r));
+  res.status(202).json({ requestId: handleId, threadId: thread.id, channel, accepted: true });
+
+  /* Persisted after the fact so a failed turn does not leave a question in the
+     thread with no answer under it. The question is written first regardless,
+     because losing what the user asked is worse than a dangling row. */
+  await contextStore.addMessage(thread.id, 'user', question.trim());
+
+  const { handle, result, error } = await done;
+  if (error) {
+    hub.emit(
+      'notification',
+      { level: 'error', message: 'Something went wrong. Try again.' },
+      channel
+    );
+    await db.logAgent(null, 'planner', undefined, undefined, handle.durationMs, error.message);
+    return;
+  }
+  if (result?.text) {
+    await contextStore.addMessage(thread.id, 'assistant', result.text, {
+      provider: result.provider,
+      model: result.model,
+    });
+  }
+});
+
+
+/* ─── BOOKS ───────────────────────────────────────────────────────────
+   Searching the web catalogue from a topic or a plain-language prompt. The
+   user's own library is client-side; this is the "what else is out there"
+   half. See books/search.ts for why the source is a structured catalogue
+   rather than scraped retail pages. */
+
+api.post('/books/semantic_search', async (req, res) => {
+  const { query } = req.body ?? {};
+  if (typeof query !== 'string' || !query.trim()) {
+    return res.status(400).json({ error: 'A non-empty "query" is required.' });
+  }
+  try {
+    const { retrieveContext } = await import('../rag/Retriever.js');
+    const chunks = await retrieveContext(query, undefined, 'book');
+    const bookIds = [...new Set(chunks.filter(c => c.bookId).map(c => c.bookId as string))];
+    
+    if (bookIds.length === 0) {
+      return res.json({ books: [] });
+    }
+
+    const books = await db.raw.book.findMany({
+      where: {
+        id: { in: bookIds }
+      }
+    });
+    
+    // Sort books to match the order of bookIds (which are sorted by relevance)
+    const sortedBooks = bookIds.map(id => books.find(b => b.id === id)).filter(Boolean);
+    
+    res.json({ books: sortedBooks });
+  } catch (e) {
+    res.status(500).json({ error: (e as Error).message });
+  }
+});
+
+api.post('/books/search', async (req, res) => {
+  const { query, limit } = req.body ?? {};
+  if (typeof query !== 'string' || !query.trim()) {
+    return res.status(400).json({ error: 'A non-empty "query" is required.' });
+  }
+  const out = await searchBooks(query, typeof limit === 'number' ? limit : 12);
+  /* 200 with `offline: true` rather than an error status: being offline is a
+     state the page renders, not a failure of the request. */
+  res.json(out);
 });

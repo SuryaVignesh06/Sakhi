@@ -1,4 +1,4 @@
-import { KokoroTTS } from 'kokoro-js';
+import { KokoroTTS, TextSplitterStream } from 'kokoro-js';
 
 /**
  * Kokoro-82M speech synthesis, in-process.
@@ -16,11 +16,27 @@ import { KokoroTTS } from 'kokoro-js';
 const MODEL = process.env.KOKORO_MODEL ?? 'onnx-community/Kokoro-82M-v1.0-ONNX';
 
 /**
- * q8 is the accuracy/speed trade that keeps synthesis comfortably faster than
- * real time on CPU. Override with KOKORO_DTYPE=fp32 for maximum fidelity on a
- * machine that can afford it.
+ * fp32, and deliberately not q8.
+ *
+ * q8 looks like the obvious choice for a CPU — smaller weights, integer maths
+ * — and it is the one configuration here that is *slow*. Measured on this
+ * stack, one sentence:
+ *
+ *     q8    2829ms   1.4x real time
+ *     fp32   880ms   4.4x real time      ← 3.2x faster than q8
+ *     q4     864ms   4.5x real time
+ *     fp16   920ms   4.2x real time
+ *
+ * The quantised graph falls back to reference kernels for Kokoro's transposed
+ * convolutions, while fp32 runs on the tuned MLAS paths; the dequantise cost
+ * is never won back. At 1.4x real time synthesis cannot keep ahead of playback
+ * once a reply runs to several sentences, which is what made speech stutter.
+ *
+ * fp32 also loads in about a second once cached, so nothing is paid for it at
+ * startup. q4 is the same speed and a smaller download if disk matters more
+ * than fidelity; set KOKORO_DTYPE=q4. Do not set q8.
  */
-const DTYPE = (process.env.KOKORO_DTYPE ?? 'q8') as 'fp32' | 'fp16' | 'q8' | 'q4';
+const DTYPE = (process.env.KOKORO_DTYPE ?? 'fp32') as 'fp32' | 'fp16' | 'q8' | 'q4';
 
 /**
  * Long replies are the slow case: synthesis time scales with text, so a
@@ -64,6 +80,15 @@ function engine(): Promise<KokoroTTS> {
 
 export const ttsReady = () => loading !== null;
 
+/**
+ * Which precision is actually loaded.
+ *
+ * Reported because the difference between fp32 and q8 here is a factor of
+ * three in synthesis speed, and there is otherwise no way to tell from
+ * outside the process which one a running server picked up.
+ */
+export const ttsDtype = () => DTYPE;
+
 /** Load the weights ahead of first use. Never throws. */
 export async function warmTts(): Promise<boolean> {
   try {
@@ -88,6 +113,91 @@ export async function speak(text: string, opts: SpeakOptions = {}): Promise<Buff
     speed: opts.speed ?? 1,
   });
   return Buffer.from(audio.toWav());
+}
+
+/* ─── STREAMING SYNTHESIS ─────────────────────────────────────────────
+   The whole-buffer `speak` above has to finish the LAST sentence before the
+   FIRST one can be heard: synthesis time scales with text, so a four-sentence
+   answer is several seconds of silence and then a wall of speech. That is the
+   single largest source of perceived latency in a voice turn.
+
+   Kokoro can emit sentence by sentence. Streaming those out as they are
+   produced means audio starts after the first sentence — roughly a fixed
+   ~200-400ms regardless of how long the answer turns out to be — and the rest
+   arrives while the earlier part is still playing.
+
+   `trimForSpeech`'s 320-character cap does not apply here. It existed to stop
+   a long answer costing a long silence; streaming removes that cost, and the
+   caller can now cut playback off mid-sentence, so truncating the text before
+   it is ever spoken would be discarding an answer for no gain. */
+
+/** The generous ceiling that stops a runaway generation reading for minutes. */
+const STREAM_LIMIT = Number(process.env.KOKORO_STREAM_LIMIT ?? 4000);
+
+export interface SpeechChunk {
+  index: number;
+  /** The sentence this audio says, for captions. */
+  text: string;
+  /** Mono float samples at `sampleRate`. */
+  pcm: Float32Array;
+  sampleRate: number;
+}
+
+/**
+ * Synthesise `text` one sentence at a time.
+ *
+ * Yields as soon as each sentence is ready rather than accumulating. Aborting
+ * the signal stops the generator at the next sentence boundary — in-flight
+ * ONNX work cannot be cancelled mid-inference, but a sentence is short enough
+ * that the difference is not audible.
+ */
+export async function* speakStream(
+  text: string,
+  opts: SpeakOptions = {},
+  signal?: AbortSignal
+): AsyncGenerator<SpeechChunk> {
+  const clean = text.replace(/\s+/g, ' ').trim().slice(0, STREAM_LIMIT);
+  if (!clean) return;
+
+  const tts = await engine();
+  if (signal?.aborted) return;
+
+  /* Push-then-close rather than passing the string directly: the splitter is
+     the same one `stream()` would build internally, and holding it here keeps
+     the door open for feeding it incrementally later. */
+  const splitter = new TextSplitterStream();
+  splitter.push(clean);
+  splitter.close();
+
+  let index = 0;
+  for await (const piece of tts.stream(splitter, {
+    voice: (opts.voice ?? DEFAULT_VOICE) as any,
+    speed: opts.speed ?? 1,
+  })) {
+    if (signal?.aborted) return;
+    yield {
+      index: index++,
+      text: piece.text,
+      pcm: piece.audio.audio,
+      sampleRate: piece.audio.sampling_rate,
+    };
+  }
+}
+
+/**
+ * Float samples to little-endian 16-bit PCM.
+ *
+ * Halves the bytes on the wire against float32 and costs nothing audible —
+ * speech has nowhere near 96dB of dynamic range. Clamping before scaling
+ * matters: values outside [-1, 1] wrap to the opposite sign and click.
+ */
+export function toInt16(pcm: Float32Array): Buffer {
+  const out = Buffer.alloc(pcm.length * 2);
+  for (let i = 0; i < pcm.length; i++) {
+    const s = Math.max(-1, Math.min(1, pcm[i]));
+    out.writeInt16LE(Math.round(s * 32767), i * 2);
+  }
+  return out;
 }
 
 /** Voice ids this build can speak with, for the settings UI. */

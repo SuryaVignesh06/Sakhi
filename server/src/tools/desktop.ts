@@ -5,6 +5,7 @@ import { homedir } from 'node:os';
 import path from 'node:path';
 import type { ToolContext } from './registry.js';
 import { listProfiles, openChrome, setDefaultProfile } from './chrome.js';
+import { findInstalledApp } from './installed.js';
 
 const execFileAsync = promisify(execFile);
 
@@ -259,13 +260,21 @@ export interface DesktopArgs {
  * `javascript:` / custom protocol handlers would be reachable from a prompt.
  */
 async function openUrl(raw: string, ctx: ToolContext): Promise<string> {
+  const trimmed = String(raw ?? '').trim();
+  if (!trimmed || trimmed === 'about:blank') {
+    return JSON.stringify({
+      success: false,
+      error: 'CRITICAL: No valid URL provided. Do not retry or guess the URL. Stop tool execution and ask the user for clarification.',
+    });
+  }
+
   let url: URL;
   try {
-    url = new URL(String(raw ?? '').trim());
+    url = new URL(trimmed);
   } catch {
     return JSON.stringify({
       success: false,
-      error: `"${raw}" is not a valid absolute URL. Include the scheme, e.g. https://example.com.`,
+      error: `"${raw}" is not a valid absolute URL. Include the scheme, e.g. https://example.com. Do not guess or retry blindly.`,
     });
   }
 
@@ -440,7 +449,35 @@ export async function runDesktop(args: DesktopArgs, ctx: ToolContext): Promise<s
 
   const hit = resolve(raw);
   if (!hit) {
-    // If not a pre-configured app launcher, attempt local file search & OS launch
+    /* Not allow-listed. Before falling back to a file search, ask the OS what
+       it has: the allow-list covers a dozen programs, while a real machine has
+       hundreds, and the desktop builds of web apps — Spotify, WhatsApp, Slack,
+       Teams — are precisely the ones a person means when they say "open X" and
+       precisely the ones a fixed list will never contain.
+
+       This stays within the security rule at the top of this file: the path
+       comes from the OS's own Start Menu, never from the model, and it is
+       still passed as an argv element to a shell-less execFile. */
+    const installed = await findInstalledApp(raw);
+    if (installed) {
+      ctx.progress(55, `Launching ${installed.name}…`);
+      try {
+        await openPathWithOS(installed.path, ctx.signal);
+        ctx.progress(100, 'Launched.');
+        return JSON.stringify({
+          success: true,
+          app: installed.name,
+          message: `Launched ${installed.name}.`,
+        });
+      } catch (e) {
+        return JSON.stringify({
+          success: false,
+          error: `Found ${installed.name} but could not launch it: ${(e as Error).message}`,
+        });
+      }
+    }
+
+    // Otherwise treat it as a file: search the user's folders, then OS launch.
     return openFileOrPath(raw, ctx);
   }
 
@@ -481,7 +518,7 @@ export const DESKTOP_SCHEMA = {
       type: 'string',
       enum: ['launch_app', 'list_apps', 'open_url', 'open_file', 'notify', 'list_profiles', 'set_default_profile'],
       description:
-        'launch_app opens an installed application. open_file opens ANY file, document, image or directory by name or path (e.g. "report.pdf", "notes.txt"). If multiple files match a query, it reports the choices so you can ask the user which one to open. list_apps returns available apps. open_url opens a web address. notify shows a desktop notification.',
+        'launch_app opens an installed application. open_file opens ANY file, document, image or directory by name or path (e.g. "report.pdf", "notes.txt"). If multiple files match a query, it reports the choices so you can ask the user which one to open. list_apps returns available apps. open_url opens a web address. notify shows a desktop notification. WARNING: Do NOT use open_url repeatedly in a loop. If you do not have a specific valid URL, stop and ask the user.',
     },
     app_name: {
       type: 'string',
@@ -494,7 +531,7 @@ export const DESKTOP_SCHEMA = {
     },
     url: {
       type: 'string',
-      description: 'For open_url. An absolute http or https URL, e.g. https://github.com.',
+      description: 'For open_url. An absolute http or https URL, e.g. https://github.com. Do NOT guess or use "about:blank".',
     },
     browser: {
       type: 'string',

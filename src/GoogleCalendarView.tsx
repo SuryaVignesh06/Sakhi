@@ -29,7 +29,7 @@ export interface CalendarEvent {
 }
 
 const COLOR_SYSTEM: Record<string, { color: string; bg: string }> = {
-  Coding: { color: '#10A37F', bg: 'rgba(16, 163, 127, 0.18)' },
+  Coding: { color: '#E2E8F0', bg: 'rgba(226, 232, 240, 0.18)' },
   Study: { color: '#3B82F6', bg: 'rgba(59, 130, 246, 0.18)' },
   Meetings: { color: '#10B981', bg: 'rgba(16, 185, 129, 0.18)' },
   Health: { color: '#EF4444', bg: 'rgba(239, 68, 68, 0.18)' },
@@ -41,7 +41,7 @@ const COLOR_SYSTEM: Record<string, { color: string; bg: string }> = {
   Finance: { color: '#10B981', bg: 'rgba(16, 185, 129, 0.18)' },
   Shopping: { color: '#F97316', bg: 'rgba(249, 115, 22, 0.18)' },
   Entertainment: { color: '#EC4899', bg: 'rgba(236, 72, 153, 0.18)' },
-  Custom: { color: '#10A37F', bg: 'rgba(16, 163, 127, 0.18)' },
+  Custom: { color: '#E2E8F0', bg: 'rgba(226, 232, 240, 0.18)' },
 };
 
 const INITIAL_EVENTS: CalendarEvent[] = [
@@ -53,8 +53,8 @@ const INITIAL_EVENTS: CalendarEvent[] = [
     duration: '2 Hours',
     eventType: 'Task',
     category: 'Coding',
-    color: '#10A37F',
-    bgLight: 'rgba(16, 163, 127, 0.18)',
+    color: '#E2E8F0',
+    bgLight: 'rgba(226, 232, 240, 0.18)',
     priority: 'High',
     status: 'In Progress',
     reminder: '15 Minutes Before',

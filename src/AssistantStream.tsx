@@ -105,13 +105,18 @@ export const BackgroundProcessAccordion = memo(function BackgroundProcessAccordi
   s, logoSrc,
 }: { s: SessionState; logoSrc: string }) {
   const hasContent = Boolean(s.thinking || s.stages.length || s.toolOrder.length || s.tasks);
-  // Default open while actively running, collapse when finished
-  const [open, setOpen] = useState(() => s.active);
+  // Default open while actively running, collapse when finished or when response starts
+  const [open, setOpen] = useState(() => s.active && !s.response);
 
-  // Auto-expand when active turn starts
+  // Auto-expand when active turn starts, unless we already have a response
   useEffect(() => {
-    if (s.active) setOpen(true);
-  }, [s.active]);
+    if (s.active && !s.response) setOpen(true);
+  }, [s.active, Boolean(s.response)]);
+
+  // Auto-collapse as soon as the actual response starts streaming
+  useEffect(() => {
+    if (s.response && open) setOpen(false);
+  }, [Boolean(s.response)]);
 
   if (!hasContent) return null;
 

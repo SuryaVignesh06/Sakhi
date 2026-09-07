@@ -184,7 +184,7 @@ export default function PlusMenu({
         title="Add to conversation"
         type="button"
       >
-        <Plus size={17} strokeWidth={2.2} />
+        <Plus size={18} strokeWidth={1.5} />
       </button>
 
       {webSearch && (

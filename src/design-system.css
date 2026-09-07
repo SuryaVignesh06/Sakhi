@@ -1,0 +1,1337 @@
+/* ═══════════════════════════════════════════════════════════════════════
+   SAKHI UI SYSTEM — implementation of UIRULES.MD.
+
+   That file is the spec; this is the only place it is expressed in CSS.
+   Section numbers below map to section numbers there.
+
+   Two deviations, both recorded rather than silent:
+
+   1. Type family. Section 5 mandates General Sans and forbids Poppins;
+      line 722 of the same file says to use Poppins. Line 722 is the later
+      amendment, so Poppins wins and Section 5's family list does not.
+   2. Legacy bridge (Section 4b below). The spec assumes a Tailwind repo
+      built to it from scratch. This one has ~9k lines of older CSS, so the
+      old variable names are re-pointed at the spec's tokens instead of
+      being deleted — that is what makes untouched pages obey the system.
+   ═══════════════════════════════════════════════════════════════════════ */
+
+@import url('https://fonts.googleapis.com/css2?family=Poppins:wght@300;400;500;600;700&display=swap');
+
+/* ─── 2. TOKENS ───────────────────────────────────────────────────── */
+:root,
+:root[data-theme='dark'] {
+  /* Canvas. Section 10 forbids literal #000000, so this is as close to black
+     as the room is allowed to get — dark enough to read as black, with just
+     enough green left in it for the ambient light to have something to sit on. */
+  --bg-base: #030403;
+  --bg-sunken: #010201;
+
+  /* Surfaces — always alpha, always over the ambient glow */
+  --surface-1: rgba(255, 255, 255, 0.022);
+  --surface-2: rgba(255, 255, 255, 0.040);
+  --surface-3: rgba(255, 255, 255, 0.062);
+  --surface-inset: rgba(0, 0, 0, 0.28);
+
+  /* Accent */
+  --accent: #C6F24E;
+  --accent-soft: #A9D93B;
+  --accent-tint-08: rgba(198, 242, 78, 0.08);
+  --accent-tint-16: rgba(198, 242, 78, 0.16);
+  --accent-tint-40: rgba(198, 242, 78, 0.40);
+  --accent-glow: rgba(198, 242, 78, 0.22);
+
+  --grad-action: linear-gradient(135deg, #DCF25C 0%, #86DA6B 52%, #33C08C 100%);
+  --grad-user-bubble: linear-gradient(115deg,
+    rgba(198, 242, 78, 0.20) 0%,
+    rgba(150, 190, 60, 0.10) 60%,
+    rgba(120, 160, 50, 0.05) 100%);
+
+  /* Text */
+  --text-1: #F1F4EC;
+  --text-2: #A6AEA0;
+  --text-3: #6C7568;
+  --text-on-accent: #0B1005;
+
+  /* Border shine */
+  --shine-lit: rgba(198, 242, 78, 0.42);
+  --shine-lit-far: rgba(198, 242, 78, 0.20);
+  --shine-mid: rgba(255, 255, 255, 0.10);
+  --shine-fade: rgba(255, 255, 255, 0.035);
+  --shine-dark: rgba(255, 255, 255, 0.015);
+  --hairline: rgba(255, 255, 255, 0.07);
+
+  --scrim: rgba(4, 6, 4, 0.72);
+
+  /* Status — toasts, validation and dots only, never a surface fill */
+  --status-success: #5FCB7E;
+  --status-warning: #E0B341;
+  --status-error: #E2685E;
+}
+
+:root[data-theme='light'] {
+  --bg-base: #F4F6F0;
+  --bg-sunken: #ECEFE6;
+  --surface-1: rgba(255, 255, 255, 0.70);
+  --surface-2: rgba(255, 255, 255, 0.86);
+  --surface-3: rgba(255, 255, 255, 1.00);
+  --surface-inset: rgba(0, 0, 0, 0.035);
+  --text-1: #14180F;
+  --text-2: #56604F;
+  --text-3: #8B9384;
+  --shine-lit: rgba(140, 190, 40, 0.55);
+  --shine-lit-far: rgba(140, 190, 40, 0.28);
+  --shine-mid: rgba(0, 0, 0, 0.10);
+  --shine-fade: rgba(0, 0, 0, 0.05);
+  --shine-dark: rgba(0, 0, 0, 0.025);
+  --hairline: rgba(0, 0, 0, 0.08);
+  --accent: #7FB320;
+  --accent-soft: #6C9A18;
+  --text-on-accent: #0B1005;
+  --scrim: rgba(30, 38, 26, 0.55);
+}
+
+:root {
+  /* Radii — the only six allowed */
+  --r-panel: 24px;
+  --r-inner: 20px;
+  --r-item: 16px;
+  --r-chip: 12px;
+  --r-pill: 999px;
+
+  /* Spacing, 4px base */
+  --s-1: 4px;  --s-2: 8px;  --s-3: 12px; --s-4: 16px;
+  --s-5: 20px; --s-6: 24px; --s-8: 32px; --s-10: 40px; --s-12: 48px;
+
+  /* Motion */
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+  --dur-fast: 140ms;
+  --dur: 220ms;
+  --dur-slow: 380ms;
+
+  --font-ui: 'Poppins', ui-sans-serif, -apple-system, 'Segoe UI', sans-serif;
+
+  /* Shell geometry. Tighter than 7.1's 96px rail and --s-6 page padding: the
+     chrome was eating room the work needs, and the reference frames sit
+     closer to the edge than the recipe's numbers do. */
+  --rail-w: 72px;
+  --aside-w: 400px;
+}
+
+/* ─── 4b. LEGACY TOKEN BRIDGE ─────────────────────────────────────────
+   The older sheets read these names. Re-pointing them is what carries the
+   system onto pages this file never mentions. */
+:root,
+:root[data-theme='dark'],
+:root[data-theme='light'] {
+  --bg-page: var(--bg-base);
+  --bg-sidebar: var(--bg-base);
+  --bg-secondary: var(--surface-2);
+  --bg-card: var(--surface-1);
+  --bg-card-hover: var(--surface-2);
+  --bg-elevated: var(--surface-2);
+  --bg-menu: var(--surface-2);
+  --composer-bg: var(--surface-inset);
+  --bg-hover: var(--surface-2);
+  --bg-active: var(--surface-3);
+
+  --text-primary: var(--text-1);
+  --text-secondary: var(--text-2);
+  --text-muted: var(--text-2);
+  --text-faint: var(--text-3);
+  --text-disabled: var(--text-3);
+
+  --border-subtle: var(--hairline);
+  --border-strong: var(--shine-mid);
+  --border-hover: var(--accent-tint-40);
+
+  --accent-hover: var(--accent-soft);
+  --accent-mint: var(--accent);
+  --accent-mint-deep: var(--accent-soft);
+  --accent-mint-pale: var(--accent-tint-16);
+  --accent-blue: var(--text-2);
+  --accent-blue-deep: var(--text-2);
+  --accent-blue-pale: var(--surface-2);
+  --accent-soft-legacy: var(--accent-tint-16);
+  --accent-lime-pale: var(--accent-tint-08);
+  --status-online: var(--status-success);
+  --waveform-color: var(--text-1);
+
+  --glass-bg: var(--surface-2);
+  --glass-bg-hover: var(--surface-3);
+  --glass-border: var(--hairline);
+  --glass-shadow: none;
+
+  --r-sm: var(--r-chip);
+  --r-md: var(--r-chip);
+  --r-lg: var(--r-item);
+  --r-xl: var(--r-inner);
+
+  --color-success: var(--status-success);
+  --color-warning: var(--status-warning);
+  --color-danger: var(--status-error);
+
+  --focus-ring: 0 0 0 2px var(--accent-tint-40);
+}
+
+/* ─── 5. BASE TYPE ────────────────────────────────────────────────── */
+body {
+  font-family: var(--font-ui);
+  font-feature-settings: normal;
+  letter-spacing: 0;
+  background: var(--bg-base);
+  color: var(--text-1);
+  -webkit-font-smoothing: antialiased;
+}
+
+button, input, textarea, select { font-family: var(--font-ui); }
+
+/* 11.9 — every interactive element shows the same ring. */
+:focus-visible {
+  outline: 2px solid var(--accent-tint-40);
+  outline-offset: 2px;
+}
+
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--surface-3); border-radius: var(--r-pill); }
+
+/* ─── 3. THE AMBIENT LIGHT ────────────────────────────────────────────
+   Mounted once at the shell root. Components sit in this light; none of
+   them carries its own. */
+.app-shell {
+  position: relative;
+  min-height: 100dvh;
+  background: var(--bg-base);
+  isolation: isolate;
+}
+
+.app-shell::before {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -2;
+  pointer-events: none;
+  background:
+    radial-gradient(720px 620px at 4% 2%,
+      rgba(198, 242, 78, 0.16) 0%,
+      rgba(163, 200, 60, 0.09) 34%,
+      rgba(90, 120, 40, 0.035) 62%,
+      transparent 82%),
+    radial-gradient(900px 700px at 0% 46%,
+      rgba(140, 180, 60, 0.05) 0%,
+      transparent 70%);
+}
+
+:root[data-theme='light'] .app-shell::before {
+  background:
+    radial-gradient(720px 620px at 4% 2%,
+      rgba(160, 205, 55, 0.22) 0%,
+      rgba(163, 200, 60, 0.12) 34%,
+      rgba(120, 150, 60, 0.05) 62%,
+      transparent 82%),
+    radial-gradient(900px 700px at 0% 46%,
+      rgba(140, 180, 60, 0.07) 0%,
+      transparent 70%);
+}
+
+/* Grain. Kills gradient banding and gives the glass a material. */
+.app-shell::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  opacity: 0.030;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='140' height='140'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='3'/%3E%3C/filter%3E%3Crect width='140' height='140' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+/* ─── 4. THE BORDER SHINE ─────────────────────────────────────────────
+   A masked 1px gradient stroke, lit at the upper-left arc and gone at the
+   lower-right. Every panel, card, bubble, chip and icon button uses it. A
+   flat `border: 1px solid` on a container is a bug. */
+.shine {
+  position: relative;
+  border-radius: var(--r-panel);
+  background: var(--surface-1);
+  backdrop-filter: blur(20px) saturate(115%);
+  -webkit-backdrop-filter: blur(20px) saturate(115%);
+}
+
+.shine::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border-radius: inherit;
+  padding: 1px;
+  background: linear-gradient(148deg,
+    var(--shine-lit)  0%,
+    var(--shine-mid)  14%,
+    var(--shine-fade) 42%,
+    var(--shine-dark) 74%,
+    var(--shine-dark) 100%);
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+          mask-composite: exclude;
+  pointer-events: none;
+  transition: opacity var(--dur) var(--ease), filter var(--dur) var(--ease);
+}
+
+.shine-interactive::before { opacity: 0.88; }
+.shine-interactive:hover::before { opacity: 1; filter: brightness(1.45); }
+
+.shine--inner { border-radius: var(--r-inner); }
+.shine--item  { border-radius: var(--r-item); }
+.shine--chip  { border-radius: var(--r-chip); }
+.shine--pill  { border-radius: var(--r-pill); }
+
+/* Angle rule: the stroke says where the element sits relative to the light. */
+.shine--right::before {
+  background: linear-gradient(168deg,
+    var(--shine-lit-far) 0%,
+    var(--shine-mid)  14%,
+    var(--shine-fade) 42%,
+    var(--shine-dark) 74%,
+    var(--shine-dark) 100%);
+}
+.shine--circle::before {
+  background: linear-gradient(140deg,
+    var(--shine-lit)  0%,
+    var(--shine-mid)  14%,
+    var(--shine-fade) 42%,
+    var(--shine-dark) 74%,
+    var(--shine-dark) 100%);
+}
+/* Below the fold the light does not reach: white-only stroke, no lime. */
+.shine--far::before {
+  background: linear-gradient(148deg,
+    var(--shine-mid)  0%,
+    var(--shine-fade) 38%,
+    var(--shine-dark) 74%,
+    var(--shine-dark) 100%);
+}
+
+/* Current location and focus. Ring plus bloom, over the shine. */
+.ring-active::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  border: 1px solid var(--accent-tint-40);
+  box-shadow:
+    0 0 0 1px rgba(198, 242, 78, 0.06),
+    0 0 22px -6px var(--accent-glow),
+    inset 0 0 18px -10px var(--accent-glow);
+  pointer-events: none;
+}
+
+/* Section 10 forbids ALL CAPS labels, and 29 rules across the older sheets
+   set `text-transform: uppercase`. Enforcing it once here is the only way to
+   hold the rule without editing every one of them — and the only way it stays
+   held when someone adds the thirtieth. */
+.app-shell *,
+.settings-modal-overlay *,
+.lm-model-overlay * { text-transform: none !important; }
+
+/* The status data is stored lowercase, so it needs a capital to read as a
+   sentence-case word rather than as a typo. */
+.status-badge { text-transform: capitalize !important; }
+
+/* Section 6: strokeWidth 1.5, never 1, never 2. lucide writes it as a
+   presentation attribute, which CSS outranks — so this holds the rule for
+   every icon in the app, including the ones that never passed the prop. */
+.app-shell svg.lucide,
+.settings-modal-overlay svg.lucide,
+.lm-model-overlay svg.lucide { stroke-width: 1.5; }
+
+/* ─── 5. TYPE SCALE ───────────────────────────────────────────────── */
+.t-hero    { font-size: 34px;   line-height: 1.24; font-weight: 500; letter-spacing: -0.02em;  color: var(--text-1); }
+.t-title   { font-size: 22px;   line-height: 1.3;  font-weight: 500; letter-spacing: -0.015em; color: var(--text-1); }
+.t-nav     { font-size: 15px;   line-height: 1;    font-weight: 500; letter-spacing: -0.005em; color: var(--text-2); }
+.t-body    { font-size: 14.5px; line-height: 1.58; font-weight: 400; color: var(--text-1); }
+.t-body-2  { font-size: 14px;   line-height: 1.55; font-weight: 400; color: var(--text-2); }
+.t-row     { font-size: 14px;   line-height: 1.4;  font-weight: 400; color: var(--text-2); }
+.t-group   { font-size: 13px;   line-height: 1.3;  font-weight: 500; color: var(--text-3); }
+.t-chip    { font-size: 13.5px; line-height: 1;    font-weight: 500; color: var(--text-2); }
+.t-caption { font-size: 12px;   line-height: 1.4;  font-weight: 400; color: var(--text-3); }
+
+/* ─── 7.1 APP SHELL LAYOUT ────────────────────────────────────────── */
+.app-shell {
+  display: flex;
+  flex-direction: column;
+  width: 100vw;
+  height: 100vh;
+  padding: var(--s-3) var(--s-4) var(--s-4);
+  overflow: hidden;
+}
+
+.app-columns {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  gap: var(--s-3);
+}
+
+/* ─── 7.2 LOGO MARK — permitted accent element 1 of 3 ─────────────── */
+.logo-mark {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  flex-shrink: 0;
+  border-radius: var(--r-chip);
+  background: transparent;
+  border: 1.5px solid var(--accent);
+  box-shadow: 0 0 20px -6px var(--accent-glow);
+  color: var(--accent);
+}
+.logo-mark img { width: 20px; height: 20px; object-fit: contain; }
+
+/* ─── 7.3 HEADER + NAV PILL ───────────────────────────────────────── */
+.app-header {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  margin-bottom: var(--s-3);
+}
+
+.nav-pill {
+  display: flex;
+  align-items: center;
+  gap: var(--s-1);
+  height: 46px;
+  padding: 0 var(--s-1);
+  background: var(--surface-2);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+.nav-pill::-webkit-scrollbar { display: none; }
+
+.nav-pill-item {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+  padding: 8px 16px;
+  border: none;
+  border-radius: var(--r-pill);
+  background: transparent;
+  color: var(--text-2);
+  font-size: 14.5px;
+  line-height: 1;
+  font-weight: 500;
+  letter-spacing: -0.005em;
+  white-space: nowrap;
+  cursor: pointer;
+  transition: color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease);
+}
+.nav-pill-item:hover { background: var(--surface-2); color: var(--text-1); }
+/* Active is an outlined pill, never a filled one. */
+.nav-pill-item--active,
+.nav-pill-item--active:hover { background: transparent; color: var(--text-1); }
+
+.header-right {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+}
+
+/* ─── 7.10 THEME TOGGLE ───────────────────────────────────────────── */
+.theme-toggle,
+.header-cluster {
+  display: flex;
+  align-items: center;
+  gap: var(--s-1);
+  padding: var(--s-1);
+  background: var(--surface-2);
+}
+
+/* ─── 7.4 ICON BUTTON ─────────────────────────────────────────────── */
+.icon-btn {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  aspect-ratio: 1;
+  flex-shrink: 0;
+  border: none;
+  border-radius: var(--r-pill);
+  background: var(--surface-2);
+  color: var(--text-2);
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+}
+.icon-btn:hover { background: var(--surface-3); color: var(--text-1); }
+.icon-btn:active { opacity: 0.86; }
+.icon-btn:disabled { opacity: 0.38; cursor: not-allowed; }
+.icon-btn:disabled:hover { background: var(--surface-2); color: var(--text-2); }
+.icon-btn--40 { width: 40px; height: 40px; }
+.icon-btn--32 { width: 32px; height: 32px; }
+/* Accent on the icon is reserved for the current location. */
+.icon-btn--active { color: var(--accent); }
+/* A binary choice that is not a location — the theme pair. Reads as chosen
+   without spending one of the three accent slots. */
+.icon-btn--selected { background: var(--surface-3); color: var(--text-1); }
+
+/* ─── 7.4 LEFT RAIL — bare column, not a panel ────────────────────── */
+.app-shell .sidebar,
+.app-rail {
+  width: var(--rail-w) !important;
+  min-width: var(--rail-w) !important;
+  max-width: var(--rail-w) !important;
+  height: auto !important;
+  align-self: stretch !important;
+  flex-shrink: 0 !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  display: flex !important;
+  flex-direction: column !important;
+  align-items: center !important;
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  overflow: visible !important;
+  transition: none !important;
+}
+.app-shell .sidebar:hover { width: var(--rail-w) !important; }
+
+.rail-group {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--s-2);
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+.rail-group::-webkit-scrollbar { display: none; }
+.rail-group--top { flex: 1 1 auto; }
+.rail-group--foot { flex: 0 0 auto; margin-top: auto; padding-top: var(--s-3); }
+
+/* Rail buttons name themselves on hover — recipe 7.12 tooltip. */
+.icon-btn[data-label]::after {
+  content: attr(data-label);
+  position: absolute;
+  left: calc(100% + 10px);
+  top: 50%;
+  transform: translateY(-50%);
+  padding: 6px 10px;
+  border-radius: var(--r-chip);
+  background: var(--surface-3);
+  color: var(--text-1);
+  font-size: 12px;
+  line-height: 1.4;
+  font-weight: 400;
+  white-space: nowrap;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--dur-fast) var(--ease);
+  z-index: 60;
+}
+.icon-btn[data-label]:hover::after { opacity: 1; }
+
+/* ─── 7.1 PANELS ──────────────────────────────────────────────────── */
+.app-shell .main-col {
+  flex: 1;
+  min-width: 0;
+  height: auto;
+  display: flex;
+  flex-direction: column;
+  background: transparent;
+  overflow: hidden;
+}
+
+/* `border: none` because an unused legacy `.panel` rule still puts a flat 1px
+   stroke here, and Section 4 allows only the masked gradient. */
+.panel {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border: none;
+  overflow: hidden;
+}
+
+.panel-aside {
+  width: var(--aside-w);
+  flex-shrink: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border: none;
+  overflow: hidden;
+}
+
+/* ─── 7.5 PANEL HEADER ────────────────────────────────────────────── */
+.panel-head {
+  position: relative;
+  z-index: 2;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  padding: var(--s-4) var(--s-5) var(--s-3);
+}
+.panel-title {
+  font-size: 22px;
+  line-height: 1.3;
+  font-weight: 500;
+  letter-spacing: -0.015em;
+  color: var(--text-1);
+  margin: 0;
+}
+.panel-head-actions { margin-left: auto; display: flex; align-items: center; gap: var(--s-2); }
+
+/* The labelled pill action — "New chat". */
+.pill-action {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+  padding: 10px 18px;
+  border: none;
+  border-radius: var(--r-pill);
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: 13.5px;
+  line-height: 1;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+}
+.pill-action:hover { background: var(--surface-3); color: var(--text-1); }
+
+.app-shell .content-col {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  background: transparent;
+  padding: 0 var(--s-5) var(--s-5);
+}
+.app-shell .content-col--full { padding: 0; }
+
+/* The welcome screen is a composition, not a document: greeting and composer
+   sit together in the middle of the panel rather than falling to its floor. */
+.app-shell .content-col:has(.content-hero) {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+}
+
+/* ─── 7.9 LIST ROWS ───────────────────────────────────────────────── */
+.aside-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 0 var(--s-6) var(--s-6);
+}
+.group-label {
+  margin: var(--s-5) 0 var(--s-3);
+  font-size: 13px;
+  line-height: 1.3;
+  font-weight: 500;
+  color: var(--text-3);
+}
+.list-row {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  width: 100%;
+  margin-bottom: var(--s-2);
+  padding: 14px 16px;
+  border: none;
+  background: var(--surface-1);
+  color: var(--text-2);
+  font-size: 14px;
+  line-height: 1.4;
+  font-weight: 400;
+  text-align: left;
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+}
+.list-row:hover { background: var(--surface-2); color: var(--text-1); }
+.list-row--selected { background: var(--accent-tint-08); color: var(--text-1); }
+.list-row-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ─── 7.8 COMPOSER ────────────────────────────────────────────────── */
+/* `position` is set on the bare composer only. ChatView pins its own copy to
+   the bottom of the thread with `position: absolute`, and claiming the
+   property here floated it to the top of the panel instead. Absolute is just
+   as good a containing block for the shine, so the stroke still lands. */
+.composer:not(.cv-composer),
+.ds-composer { position: relative; }
+
+.composer,
+.ds-composer {
+  display: flex;
+  flex-direction: column;
+  min-height: 128px;
+  padding: var(--s-5);
+  border: none !important;
+  border-radius: var(--r-inner);
+  background: var(--surface-inset) !important;
+  box-shadow: none !important;
+  backdrop-filter: blur(20px) saturate(115%);
+  -webkit-backdrop-filter: blur(20px) saturate(115%);
+}
+.composer-hint {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  margin-bottom: var(--s-3);
+  font-size: 14px;
+  line-height: 1.55;
+  color: var(--text-2);
+}
+.composer-hint svg { color: var(--accent); flex-shrink: 0; }
+.composer-input {
+  width: 100%;
+  max-height: 200px;
+  border: none;
+  outline: none;
+  resize: none;
+  background: transparent;
+  color: var(--text-1) !important;
+  font-family: var(--font-ui);
+  font-size: 14.5px;
+  line-height: 1.58;
+}
+.composer-input::placeholder { color: var(--text-3); }
+.composer-footer {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  margin-top: var(--s-5);
+}
+.composer-footer-right { margin-left: auto; display: flex; align-items: center; gap: var(--s-2); }
+
+/* Mode chip */
+.mode-chip {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+  padding: 10px 18px;
+  border: none;
+  border-radius: var(--r-pill);
+  background: var(--surface-2);
+  color: var(--text-2);
+  font-size: 13.5px;
+  line-height: 1;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+}
+.mode-chip:hover { background: var(--surface-3); color: var(--text-1); }
+.mode-chip--on { background: var(--accent-tint-08); color: var(--text-1); }
+
+/* Send — permitted accent element 3 of 3. Solid, lit by itself, no shine. */
+.btn-send,
+.send-btn {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
+  border: none;
+  border-radius: var(--r-pill);
+  background: var(--grad-action);
+  color: var(--text-on-accent);
+  cursor: pointer;
+  box-shadow: 0 0 24px -8px var(--accent-glow);
+  transition: opacity var(--dur-fast) var(--ease);
+}
+.btn-send:active,
+.send-btn:active { opacity: 0.86; }
+.btn-send:disabled,
+.send-btn:disabled,
+.btn-send.is-hidden {
+  background: var(--surface-3);
+  color: var(--text-3);
+  box-shadow: none;
+  cursor: not-allowed;
+}
+
+/* ─── 7.6 CHAT BUBBLES ────────────────────────────────────────────── */
+.msg-row { display: flex; align-items: flex-start; gap: var(--s-3); margin-bottom: var(--s-5); }
+.msg-row--user { flex-direction: row-reverse; }
+.msg-bubble {
+  position: relative;
+  max-width: 72%;
+  padding: 14px 18px;
+  border-radius: var(--r-item);
+  background: var(--surface-2);
+  color: var(--text-1);
+  font-size: 14.5px;
+  line-height: 1.58;
+}
+.msg-bubble--assistant { border-top-left-radius: 6px; }
+.msg-bubble--user { background: var(--grad-user-bubble); border-top-right-radius: 6px; }
+
+/* 7.7 message action bar */
+.msg-actions {
+  display: flex;
+  gap: var(--s-2);
+  margin-top: var(--s-3);
+  opacity: 0.72;
+  transition: opacity var(--dur-fast) var(--ease);
+}
+.msg-row:hover .msg-actions { opacity: 1; }
+@media (hover: none) { .msg-actions { opacity: 1; } }
+
+/* The rail-era sheet stretched this to `width: 100%` with a border-top, which
+   in the header made the avatar a full-width bar instead of a button. */
+.app-shell .account-wrap {
+  width: auto !important;
+  display: flex !important;
+  flex-shrink: 0 !important;
+  padding: 0 !important;
+  margin: 0 !important;
+  border: none !important;
+  position: relative !important;
+}
+
+.avatar {
+  position: relative;
+  flex-shrink: 0;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--r-pill);
+  border: none;
+  background: var(--surface-3);
+  color: var(--text-1);
+  display: grid;
+  place-items: center;
+  font-size: 13px;
+  font-weight: 500;
+  overflow: hidden;
+  cursor: pointer;
+}
+.avatar--36 { width: 36px; height: 36px; }
+.avatar--orb {
+  width: 28px;
+  height: 28px;
+  color: var(--accent);
+  box-shadow: 0 0 18px -6px var(--accent-glow);
+}
+
+/* ─── 7.12 MODAL / DROPDOWN / TOOLTIP / TOAST ─────────────────────── */
+.profile-menu,
+.plus-menu,
+.ms-pop,
+.settings-modal-card,
+.lm-model-card {
+  border: none !important;
+  border-radius: var(--r-inner) !important;
+  background: var(--surface-2) !important;
+  box-shadow: none !important;
+  backdrop-filter: blur(28px) saturate(115%);
+  -webkit-backdrop-filter: blur(28px) saturate(115%);
+  color: var(--text-1);
+}
+.settings-modal-card,
+.lm-model-card { border-radius: var(--r-panel) !important; }
+.settings-modal-overlay,
+.lm-model-overlay {
+  background: var(--scrim);
+  backdrop-filter: blur(4px);
+  -webkit-backdrop-filter: blur(4px);
+}
+.profile-menu-item {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3);
+  width: 100%;
+  padding: 10px 12px;
+  border: none;
+  border-radius: var(--r-chip);
+  background: transparent;
+  color: var(--text-2);
+  font-size: 13.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+}
+.profile-menu-item:hover { background: var(--surface-2); color: var(--text-1); }
+.profile-menu-hint { margin-left: auto; font-size: 12px; color: var(--text-3); }
+.profile-menu-sep { height: 1px; background: var(--hairline); margin: var(--s-2) 0; }
+
+/* ─── LEGACY CLASS ADOPTION ───────────────────────────────────────────
+   Older pages get the recipes by name. Anything that was a card, a chip
+   or a button before now resolves to the same surfaces, radii and type. */
+
+/* Cards → 7.12 panel treatment at --r-item, shine applied via ::before. */
+.feature-glass-card,
+.pl-card,
+.pv-card,
+.lm-model-tile,
+.section-form,
+.section-empty {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  padding: var(--s-4);
+  border: none !important;
+  border-radius: var(--r-item);
+  background: var(--surface-1) !important;
+  box-shadow: none !important;
+  backdrop-filter: blur(20px) saturate(115%);
+  -webkit-backdrop-filter: blur(20px) saturate(115%);
+  transition: background var(--dur-fast) var(--ease);
+}
+.feature-glass-card::before,
+.pl-card::before,
+.pv-card::before,
+.lm-model-tile::before,
+.section-form::before,
+.section-empty::before,
+.list-row::before,
+.nav-pill::before,
+.nav-pill-item--active::before,
+.theme-toggle::before,
+.header-cluster::before,
+.icon-btn::before,
+.mode-chip::before,
+.pill-action::before,
+.avatar::before,
+.panel::before,
+.panel-aside::before,
+.composer::before,
+.msg-bubble::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border-radius: inherit;
+  padding: 1px;
+  background: linear-gradient(148deg,
+    var(--shine-lit)  0%,
+    var(--shine-mid)  14%,
+    var(--shine-fade) 42%,
+    var(--shine-dark) 74%,
+    var(--shine-dark) 100%);
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+          mask-composite: exclude;
+  pointer-events: none;
+  transition: filter var(--dur) var(--ease);
+}
+/* Circular controls read the light from a slightly different angle. */
+.icon-btn::before,
+.avatar::before,
+.send-btn::before {
+  background: linear-gradient(140deg,
+    var(--shine-lit)  0%,
+    var(--shine-mid)  14%,
+    var(--shine-fade) 42%,
+    var(--shine-dark) 74%,
+    var(--shine-dark) 100%);
+}
+/* The right column is farther from the light. */
+.panel-aside::before,
+.list-row::before,
+.msg-bubble--user::before {
+  background: linear-gradient(168deg,
+    var(--shine-lit-far) 0%,
+    var(--shine-mid)  14%,
+    var(--shine-fade) 42%,
+    var(--shine-dark) 74%,
+    var(--shine-dark) 100%);
+}
+/* Cards sit below the fold: white-only stroke, no lime. */
+.feature-glass-card::before,
+.pl-card::before,
+.pv-card::before,
+.lm-model-tile::before,
+.section-form::before,
+.section-empty::before {
+  background: linear-gradient(148deg,
+    var(--shine-mid)  0%,
+    var(--shine-fade) 38%,
+    var(--shine-dark) 74%,
+    var(--shine-dark) 100%);
+}
+.feature-glass-card:hover,
+.pl-card:hover,
+.pv-card:hover,
+.lm-model-tile:hover { background: var(--surface-2) !important; }
+.feature-glass-card:hover::before,
+.pl-card:hover::before,
+.pv-card:hover::before,
+.lm-model-tile:hover::before { filter: brightness(1.45); }
+.send-btn::before, .btn-send::before { display: none; }
+
+.card-top-row { display: flex; align-items: center; justify-content: space-between; gap: var(--s-2); }
+.card-title-text {
+  display: inline-flex; align-items: center; gap: var(--s-2);
+  font-size: 14.5px; line-height: 1.4; font-weight: 500; color: var(--text-1);
+}
+.card-desc-text { font-size: 14px; line-height: 1.55; color: var(--text-2); }
+.card-meta-text { font-size: 12px; line-height: 1.4; color: var(--text-3); }
+.card-bottom-actions {
+  display: flex; align-items: center; justify-content: space-between;
+  gap: var(--s-2); margin-top: auto; padding-top: var(--s-3);
+}
+
+/* Buttons. `btn-primary` is a page's single primary action. */
+.btn-primary,
+.cal-create,
+.cal-save {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s-2);
+  height: 40px;
+  padding: 0 var(--s-5);
+  border: none;
+  border-radius: var(--r-pill);
+  background: var(--grad-action);
+  color: var(--text-on-accent);
+  font-size: 13.5px;
+  line-height: 1;
+  font-weight: 500;
+  cursor: pointer;
+  box-shadow: 0 0 24px -8px var(--accent-glow);
+  transition: opacity var(--dur-fast) var(--ease);
+}
+.btn-primary:hover,
+.cal-create:hover,
+.cal-save:hover { background: var(--grad-action); opacity: 0.92; }
+.btn-primary:active { opacity: 0.86; }
+.btn-primary:disabled {
+  background: var(--surface-3);
+  color: var(--text-3);
+  box-shadow: none;
+  opacity: 0.38;
+  cursor: not-allowed;
+}
+
+.btn-secondary {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--s-2);
+  height: 40px;
+  padding: 0 var(--s-4);
+  border: none !important;
+  border-radius: var(--r-pill);
+  background: var(--surface-2) !important;
+  color: var(--text-2);
+  font-size: 13.5px;
+  line-height: 1;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+}
+.btn-secondary:hover { background: var(--surface-3) !important; color: var(--text-1); }
+
+.btn-mic {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  flex-shrink: 0;
+  border: none;
+  border-radius: var(--r-pill);
+  background: var(--surface-2);
+  color: var(--text-2);
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+}
+.btn-mic:hover { background: var(--surface-3); color: var(--text-1); }
+.btn-mic.active, .btn-mic.is-recording { background: var(--accent-tint-08); color: var(--text-1); }
+
+/* Chips and badges. None of these are accent — the budget is three. */
+/* Section 5: sentence case everywhere, and no monospace outside code blocks.
+   The older sheet shouted these and set them in JetBrains Mono. */
+.filter-pill,
+.route-chip,
+.card-chip,
+.calendar-date-badge,
+.status-badge,
+.lm-tile-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-1);
+  padding: 7px 14px;
+  border: none !important;
+  border-radius: var(--r-pill);
+  background: var(--surface-2) !important;
+  color: var(--text-2) !important;
+  font-family: var(--font-ui) !important;
+  font-size: 13.5px;
+  line-height: 1;
+  font-weight: 500;
+  letter-spacing: 0 !important;
+  text-transform: none !important;
+  white-space: nowrap;
+  /* Section 4 lists chips among the things that carry the stroke. It is also
+     the only thing separating a chip from the card behind it in light mode,
+     where surface-1 and surface-2 are both near-white. */
+  position: relative;
+}
+.filter-pill::before,
+.route-chip::before,
+.card-chip::before,
+.calendar-date-badge::before,
+.lm-tile-badge::before,
+/* The status badge spends its ::before on the status dot, so its stroke
+   goes on ::after instead of taking the dot's place. */
+.status-badge::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 1;
+  border-radius: inherit;
+  padding: 1px;
+  background: linear-gradient(148deg,
+    var(--shine-mid)  0%,
+    var(--shine-fade) 38%,
+    var(--shine-dark) 74%,
+    var(--shine-dark) 100%);
+  -webkit-mask:
+    linear-gradient(#000 0 0) content-box,
+    linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+          mask-composite: exclude;
+  pointer-events: none;
+}
+.route-chip, .card-chip, .calendar-date-badge, .status-badge, .lm-tile-badge {
+  font-size: 12px;
+  padding: 6px 12px;
+}
+/* After the chip block, which resets transform for the whole family. */
+.status-badge { text-transform: capitalize !important; }
+
+.filter-pill { cursor: pointer; transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease); }
+.filter-pill:hover { background: var(--surface-3) !important; color: var(--text-1) !important; }
+.filter-pill.active { background: var(--surface-3) !important; color: var(--text-1) !important; }
+.status-badge.running, .status-badge.active { color: var(--status-success) !important; }
+
+/* Section pages */
+.nav-section-wrapper { display: flex; flex-direction: column; height: 100%; min-height: 0; }
+.section-header-block {
+  display: flex; align-items: flex-start; gap: var(--s-4);
+  padding: 0 0 var(--s-4);
+}
+.section-header-title h2 {
+  margin: 0;
+  font-size: 22px; line-height: 1.3; font-weight: 500; letter-spacing: -0.015em;
+  color: var(--text-1);
+}
+.section-header-title p {
+  margin: var(--s-2) 0 0;
+  max-width: 72ch;
+  font-size: 14px; line-height: 1.55; color: var(--text-2);
+}
+.section-scroll { flex: 1; min-height: 0; overflow-y: auto; padding: var(--s-4) 0 var(--s-8); }
+.section-group-label {
+  margin: var(--s-5) 0 var(--s-3);
+  font-size: 13px; line-height: 1.3; font-weight: 500;
+  letter-spacing: 0; text-transform: none;
+  color: var(--text-3);
+}
+.section-toolbar { display: flex; align-items: center; gap: var(--s-3); flex-wrap: wrap; margin-bottom: var(--s-4); }
+.filter-pills-row { display: flex; gap: var(--s-2); flex-wrap: wrap; }
+.agent-grid, .tool-grid, .memory-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+  gap: var(--s-3);
+}
+.section-empty {
+  align-items: center; justify-content: center; text-align: center;
+  gap: var(--s-3); padding: var(--s-12) var(--s-6);
+  color: var(--text-3);
+}
+.section-empty-title { margin: 0; font-size: 22px; line-height: 1.3; font-weight: 500; color: var(--text-1); }
+.section-empty-note { margin: 0; max-width: 52ch; font-size: 14px; line-height: 1.55; color: var(--text-2); }
+
+/* Forms */
+.section-form-title { margin: 0; font-size: 15px; font-weight: 500; color: var(--text-1); }
+.form-row { display: grid; grid-template-columns: 1fr 1fr; gap: var(--s-3); }
+.form-field { display: flex; flex-direction: column; gap: var(--s-2); }
+.form-field label { font-size: 13px; font-weight: 500; color: var(--text-2); }
+.form-hint { margin: 0; font-size: 12px; line-height: 1.4; color: var(--text-3); }
+.form-actions { display: flex; gap: var(--s-2); }
+
+.form-field input,
+.form-field select,
+.form-field textarea,
+.setting-input-text,
+.setting-select,
+.search-input-box input {
+  width: 100%;
+  padding: 12px 16px;
+  border: none;
+  border-radius: var(--r-chip);
+  background: var(--surface-inset);
+  color: var(--text-1);
+  font-family: var(--font-ui);
+  font-size: 14.5px;
+  line-height: 1.5;
+  outline: none;
+}
+.form-field input::placeholder,
+.form-field textarea::placeholder,
+.search-input-box input::placeholder { color: var(--text-3); }
+
+.search-input-box {
+  position: relative;
+  display: flex; align-items: center; gap: var(--s-2);
+  flex: 1; min-width: 240px;
+  padding: 0 var(--s-4);
+  border: none !important;
+  border-radius: var(--r-pill);
+  background: var(--surface-inset) !important;
+  color: var(--text-3);
+}
+.search-input-box input { background: transparent; padding: 12px 0; }
+
+/* Hero (empty state) — one extra local glow behind the mark only. */
+.content-hero {
+  position: relative;
+  display: flex; flex-direction: column; align-items: center;
+  gap: var(--s-2); text-align: center;
+  padding: var(--s-12) 0 var(--s-8);
+}
+.content-hero::before {
+  content: "";
+  position: absolute;
+  left: 50%; top: 42%;
+  width: 280px; height: 280px;
+  transform: translate(-50%, -50%);
+  border-radius: var(--r-pill);
+  background: radial-gradient(closest-side, var(--accent-tint-08), transparent 70%);
+  pointer-events: none;
+  z-index: -1;
+}
+:root .greeting-line-1,
+:root .greeting-line-2,
+:root[data-theme='light'] .greeting-line-1,
+:root[data-theme='light'] .greeting-line-2 {
+  margin: 0;
+  font-family: var(--font-ui);
+  font-size: 34px;
+  line-height: 1.24;
+  font-weight: 500;
+  letter-spacing: -0.02em;
+  color: var(--text-1);
+  background: none;
+  -webkit-text-fill-color: currentColor;
+}
+.g-light { color: var(--text-2); font-weight: 400; }
+.g-bold { color: var(--text-1); font-weight: 500; }
+
+/* ─── SELECTED-CHIP CORRECTIONS ───────────────────────────────────────
+   These read `background: var(--accent-soft)` from a time when that token
+   was a translucent tint. Section 2 makes it a solid lime, so as written
+   they paint a filled green block with green text on it. They are also
+   selection states rather than the current location, which Section 9 says
+   must not be accent at all — so they resolve to a surface lift. */
+.books-filter.is-active,
+.pl-bucket.is-on,
+.book-card.is-selected,
+.cv-project-rag {
+  background: var(--surface-3) !important;
+  border-color: transparent !important;
+  color: var(--text-1) !important;
+}
+
+/* This one is a page's primary action, so it keeps the action gradient. */
+.books-ask-btn {
+  background: var(--grad-action) !important;
+  border: none !important;
+  color: var(--text-on-accent) !important;
+}
+
+/* ─── LIGHT-THEME CORRECTIONS ─────────────────────────────────────────
+   The older sheet carries `:root[data-theme='light']` blocks that reinstate
+   flat borders and card shadows. Both are Section 10 violations, and those
+   selectors outrank a bare class, so they are answered at equal weight. */
+:root[data-theme='light'] .composer,
+:root[data-theme='light'] .composer--focused,
+:root[data-theme='light'] .pl-card,
+:root[data-theme='light'] .pv-card,
+:root[data-theme='light'] .ms-pop,
+:root[data-theme='light'] .assistant-message-card,
+:root[data-theme='light'] .settings-modal-card,
+:root[data-theme='light'] .sidebar-liquid-inner,
+:root[data-theme='light'] .feature-glass-card {
+  border: none !important;
+  box-shadow: none !important;
+}
+:root[data-theme='light'] .composer,
+:root[data-theme='light'] .composer--focused {
+  background: var(--surface-inset) !important;
+}
+:root[data-theme='light'] .pl-card:hover,
+:root[data-theme='light'] .pv-card:hover { box-shadow: none !important; }
+
+/* ─── RETIRED CHROME ──────────────────────────────────────────────── */
+.app-shell .sidebar-header,
+.app-shell .sidebar-liquid-inner,
+.app-shell .nav-group-label,
+.app-shell .account-wrap .account-card,
+.app-shell .topbar,
+.app-shell .mobile-nav-btn,
+.app-shell .nav-text,
+.app-shell .sidebar-brand-name,
+.app-shell .app-global-blur-overlay,
+.app-shell .bg-noise-grain {
+  display: none !important;
+}
+
+/* ─── 8. MOTION ───────────────────────────────────────────────────── */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-property: color, background-color, border-color, opacity, filter !important;
+    transition-duration: var(--dur-fast) !important;
+  }
+}
+
+/* ─── 11.10 RESPONSIVE ────────────────────────────────────────────── */
+@media (max-width: 1439px) {
+  :root { --aside-w: 340px; }
+}
+@media (max-width: 1279px) {
+  .app-shell { padding: var(--s-4); }
+  .panel-aside { display: none; }
+}
+@media (max-width: 1023px) {
+  :root { --rail-w: 72px; }
+  .nav-pill-item { padding: 10px 14px; }
+  .nav-pill-item span { display: none; }
+  .form-row { grid-template-columns: 1fr; }
+}
+@media (max-width: 640px) {
+  .app-shell { padding: var(--s-3); }
+  .app-columns { flex-direction: column; }
+  /* The rail becomes a bottom bar. */
+  .app-shell .sidebar,
+  .app-rail {
+    order: 2;
+    width: 100% !important;
+    min-width: 0 !important;
+    max-width: none !important;
+    flex-direction: row !important;
+    align-self: auto !important;
+  }
+  .rail-group { flex-direction: row; overflow-x: auto; }
+  .rail-group--foot { margin-top: 0; margin-left: auto; padding-top: 0; }
+  :root .greeting-line-1,
+  :root .greeting-line-2 { font-size: 26px; }
+}

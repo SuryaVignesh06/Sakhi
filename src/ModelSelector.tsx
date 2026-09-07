@@ -172,7 +172,7 @@ export default function ModelSelector({
         onClick={(e) => e.stopPropagation()}
       >
         <div className="ms-head">
-          <Box size={20} strokeWidth={1.75} aria-hidden="true" />
+          <Box size={20} strokeWidth={1.5} aria-hidden="true" />
           <div>
             <div className="ms-head-title">Choose a model</div>
             <div className="ms-head-sub">
@@ -361,7 +361,7 @@ export default function ModelSelector({
         aria-expanded={open}
         title="Choose model"
       >
-        <Box size={18} className="selector-icon" strokeWidth={1.75} aria-hidden="true" />
+        <Box size={18} className="selector-icon" strokeWidth={1.5} aria-hidden="true" />
         <span className="selector-label">{current ? current.name : 'Select a model'}</span>
         <ChevronDown size={16} className={`selector-chevron ${open ? 'ms-flip' : ''}`} aria-hidden="true" />
       </button>

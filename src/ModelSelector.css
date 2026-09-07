@@ -321,7 +321,7 @@
 }
 .ms-item--on {
   background: var(--accent-mint-pale);
-  border-color: rgba(16, 163, 127, 0.4);
+  border-color: rgba(226, 232, 240, 0.4);
 }
 
 .ms-item-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }

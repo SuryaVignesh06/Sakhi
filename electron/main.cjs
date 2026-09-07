@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, screen, session, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, screen, session, shell, globalShortcut } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const http = require('http');
@@ -209,6 +209,41 @@ ipcMain.on('widget:update', (_e, state) => {
   if (widget && !widget.isDestroyed()) widget.webContents.send('widget:state', state);
 });
 
+/* ─── MAIN WINDOW CONTROL ─────────────────────────────────────────────
+   Sakhi has to get out of her own way. Asked to open YouTube she would
+   launch the browser BEHIND her own maximised window, so the thing the user
+   asked for was invisible and looked like it had not happened.
+
+   Standing down is not the same as closing: the floating widget takes over,
+   so she is still on screen, still listening, and still interruptible while
+   whatever she opened has the foreground. */
+
+/** The window that is not the widget — i.e. the app itself. */
+function mainWindow() {
+  return BrowserWindow.getAllWindows().find(
+    (w) => !w.isDestroyed() && (!widget || w.id !== widget.id)
+  );
+}
+
+ipcMain.handle('window:standDown', () => {
+  const win = mainWindow();
+  if (!win) return false;
+  // minimize() rather than hide(): the user can still find her in the taskbar.
+  if (!win.isMinimized()) win.minimize();
+  const w = createWidget();
+  if (!w.isVisible()) w.showInactive();
+  return true;
+});
+
+ipcMain.handle('window:restore', () => {
+  const win = mainWindow();
+  if (!win) return false;
+  if (win.isMinimized()) win.restore();
+  win.focus();
+  if (widget && !widget.isDestroyed()) widget.hide();
+  return true;
+});
+
 function createWindow(backendUp) {
   const win = new BrowserWindow({
     width: 1440,
@@ -299,6 +334,17 @@ app.whenReady().then(async () => {
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow(backendUp);
+  });
+
+  globalShortcut.register('CommandOrControl+Space', () => {
+    const win = mainWindow();
+    
+    // Toggle logic:
+    // If the widget is visible and active, or main window is up, start listening.
+    // We send a message to the main window to toggle voice mode.
+    if (win && !win.isDestroyed()) {
+      win.webContents.send('shortcut:toggle-voice');
+    }
   });
 });
 

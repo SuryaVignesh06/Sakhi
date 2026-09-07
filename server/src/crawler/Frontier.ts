@@ -10,12 +10,23 @@ export interface CrawlOptions {
   query: string;
   maxSources?: number;
   maxHops?: number;
+  projectId?: string;
+  /**
+   * The event stream this crawl's progress belongs to.
+   *
+   * Omitted means the main conversation. Without it every crawl reported into
+   * the main thread no matter who started it, so a contextual question that
+   * went to the web showed its search trace in the wrong place — or nowhere,
+   * if the panel was the only thing on screen.
+   */
+  channel?: string;
 }
 
 export async function runAgenticCrawl(options: CrawlOptions) {
   const maxSources = options.maxSources || 5;
   const maxHops = options.maxHops || 2;
   const query = options.query;
+  const channel = options.channel;
 
   let totalSourcesAdded = 0;
   let totalHops = 0;
@@ -24,7 +35,7 @@ export async function runAgenticCrawl(options: CrawlOptions) {
   const linkQueue: { url: string; depth: number }[] = [];
 
   // Step 1: Discover initial candidates
-  const candidates = await discoverLinks(query);
+  const candidates = await discoverLinks(query, 10, channel);
   for (const c of candidates) {
     if (!visitedUrls.has(c.url)) {
       linkQueue.push({ url: c.url, depth: 0 });
@@ -59,14 +70,14 @@ export async function runAgenticCrawl(options: CrawlOptions) {
         reasoning_provider: 'gemini',
         source: current.depth === 0 ? 'candidate_pool' : 'discovered_link',
         depth: current.depth
-      });
+      }, channel);
 
       hub.emit('source_fetch_start', {
         id: sourceId,
         url: current.url,
         domain,
         favicon_url: faviconUrl
-      });
+      }, channel);
 
       try {
         const page = await fetchAndExtract(current.url);
@@ -77,21 +88,21 @@ export async function runAgenticCrawl(options: CrawlOptions) {
           domain,
           favicon_url: faviconUrl,
           success: true
-        });
+        }, channel);
 
         // RAG ingestion - Embed chunks concurrently
-        hub.emit('embedding_start', {});
+        hub.emit('embedding_start', {}, channel);
         const chunks = chunkText(page.title + "\n\n" + page.textContent);
         
         const vectorChunks = await Promise.all(chunks.map(async (text) => {
           const vector = await embedText(text);
-          return { url: current.url, text, vector };
+          return { url: current.url, text, vector, projectId: options.projectId };
         }));
 
         await addChunks(vectorChunks);
         totalSourcesAdded++;
-        hub.emit('embedding_complete', { chunk_count: chunks.length });
-        hub.emit('rag_indexed', { chunk_count: chunks.length });
+        hub.emit('embedding_complete', { chunk_count: chunks.length }, channel);
+        hub.emit('rag_indexed', { chunk_count: chunks.length }, channel);
 
         // If we haven't reached max depth, consider outbound links
         if (current.depth < maxHops) {
@@ -110,7 +121,7 @@ export async function runAgenticCrawl(options: CrawlOptions) {
           domain,
           favicon_url: faviconUrl,
           success: false
-        });
+        }, channel);
       }
     }));
   }
@@ -118,5 +129,5 @@ export async function runAgenticCrawl(options: CrawlOptions) {
   hub.emit('search_trace_complete', {
     total_sources: totalSourcesAdded,
     total_hops: totalHops
-  });
+  }, channel);
 }

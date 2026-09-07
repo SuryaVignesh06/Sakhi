@@ -31,8 +31,12 @@ export default function ProjectsView({
   const [loading, setLoading] = useState(true);
   const [creating, setCreating] = useState(false);
   const [name, setName] = useState('');
+  const [purpose, setPurpose] = useState('');
   const [description, setDescription] = useState('');
   const [rootPath, setRootPath] = useState('');
+  const [techStack, setTechStack] = useState('');
+  const [goals, setGoals] = useState('');
+  const [constraints, setConstraints] = useState('');
 
   /** Which project's memory is expanded, and what it holds. */
   const [peek, setPeek] = useState<string | null>(null);
@@ -84,14 +88,29 @@ export default function ProjectsView({
   }, [peek]);
 
   const submit = async () => {
-    if (!name.trim()) return;
+    if (!name.trim() || !purpose.trim()) return;
+
+    const parts = [];
+    if (purpose.trim()) parts.push(`**Purpose:**\n${purpose.trim()}`);
+    if (techStack.trim()) parts.push(`**Tech Stack:**\n${techStack.trim()}`);
+    if (goals.trim()) parts.push(`**Goals:**\n${goals.trim()}`);
+    if (constraints.trim()) parts.push(`**Constraints:**\n${constraints.trim()}`);
+    
+    const combinedInstructions = parts.join('\n\n');
+
     const made = await createProject({
       name: name.trim(),
       description: description.trim() || undefined,
       rootPath: rootPath.trim() || undefined,
     });
+    
     if (made) {
-      setName(''); setDescription(''); setRootPath('');
+      if (combinedInstructions) {
+         await updateProject(made.id, { instructions: combinedInstructions });
+         made.instructions = combinedInstructions;
+      }
+      setName(''); setPurpose(''); setDescription(''); setRootPath('');
+      setTechStack(''); setGoals(''); setConstraints('');
       setCreating(false);
       await load();
       onOpen(made);
@@ -131,20 +150,40 @@ export default function ProjectsView({
             autoFocus
             value={name}
             onChange={(e) => setName(e.target.value)}
-            onKeyDown={(e) => e.key === 'Enter' && submit()}
-            placeholder="Project name"
+            placeholder="Project name (required)"
+          />
+          <input
+            value={purpose}
+            onChange={(e) => setPurpose(e.target.value)}
+            placeholder="Project Purpose, e.g. Desktop AI Assistant (required)"
           />
           <input
             value={description}
             onChange={(e) => setDescription(e.target.value)}
-            placeholder="What is it about? (optional)"
+            placeholder="Description (optional)"
+          />
+          <input
+            value={techStack}
+            onChange={(e) => setTechStack(e.target.value)}
+            placeholder="Tech Stack, e.g. React, Node.js (recommended)"
+          />
+          <input
+            value={goals}
+            onChange={(e) => setGoals(e.target.value)}
+            placeholder="Key Goals (recommended)"
+          />
+          <input
+            value={constraints}
+            onChange={(e) => setConstraints(e.target.value)}
+            onKeyDown={(e) => e.key === 'Enter' && submit()}
+            placeholder="Constraints, e.g. runs offline, 4GB RAM (recommended)"
           />
           <input
             value={rootPath}
             onChange={(e) => setRootPath(e.target.value)}
             placeholder="Folder this project lives in, e.g. Documents/thesis (optional)"
           />
-          <button className="pv-create" onClick={submit} disabled={!name.trim()}>Create</button>
+          <button className="pv-create" onClick={submit} disabled={!name.trim() || !purpose.trim()}>Create</button>
         </div>
       )}
 

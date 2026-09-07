@@ -411,3 +411,159 @@ export async function deleteKnowledge(id: string, docId: string): Promise<boolea
     return false;
   }
 }
+
+/* ─── CONTEXTUAL THREADS ──────────────────────────────────────────────
+   "Ask Sakhi about this selection." Every call carries the active project id,
+   because the server scopes threads by it — a thread started inside a project
+   is invisible without that project active, and vice versa. Passing it is not
+   optional politeness; omitting it silently addresses the global workspace. */
+
+export interface ContextMessage {
+  id: string;
+  role: 'user' | 'assistant';
+  content: string;
+  provider?: string | null;
+  model?: string | null;
+  createdAt: string;
+}
+
+export interface ContextThread {
+  id: string;
+  conversationId: string;
+  projectId: string | null;
+  sourceMessageId: string;
+  selectedText: string;
+  sourceMessage: string;
+  messages: ContextMessage[];
+  createdAt: string;
+  updatedAt: string;
+}
+
+/** '' and undefined both mean the global workspace, and must not differ. */
+const scopeQuery = (projectId?: string | null) =>
+  projectId ? `?projectId=${encodeURIComponent(projectId)}` : '';
+
+export async function askAboutSelection(body: {
+  question: string;
+  conversationId: string;
+  /** Omit to continue an existing thread; required to start one. */
+  selectedText?: string;
+  sourceMessage?: string;
+  sourceMessageId?: string;
+  threadId?: string;
+  projectId?: string | null;
+  provider?: string;
+  model?: string;
+  /** Names the event channel for this turn, so the caller can subscribe first. */
+  turnId?: string;
+}): Promise<{ ok: true; threadId: string; channel: string } | { ok: false; error: string }> {
+  try {
+    const r = await fetch(`${API_BASE}/api/context/ask`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) return { ok: false, error: j.error ?? `Backend returned ${r.status}.` };
+    return { ok: true, threadId: j.threadId, channel: j.channel };
+  } catch (e) {
+    return {
+      ok: false,
+      error: `Cannot reach the Sakhi backend. (${(e as Error).message})`,
+    };
+  }
+}
+
+export async function fetchContextThreads(
+  conversationId: string,
+  projectId?: string | null
+): Promise<ContextThread[]> {
+  try {
+    const q = new URLSearchParams({ conversationId });
+    if (projectId) q.set('projectId', projectId);
+    const r = await fetch(`${API_BASE}/api/context/threads?${q}`);
+    if (!r.ok) return [];
+    return (await r.json()).threads ?? [];
+  } catch {
+    return [];
+  }
+}
+
+export async function fetchContextThread(
+  id: string,
+  projectId?: string | null
+): Promise<ContextThread | null> {
+  try {
+    const r = await fetch(`${API_BASE}/api/context/threads/${id}${scopeQuery(projectId)}`);
+    if (!r.ok) return null;
+    return (await r.json()).thread ?? null;
+  } catch {
+    return null;
+  }
+}
+
+export async function deleteContextThread(
+  id: string,
+  projectId?: string | null
+): Promise<boolean> {
+  try {
+    const r = await fetch(`${API_BASE}/api/context/threads/${id}${scopeQuery(projectId)}`, {
+      method: 'DELETE',
+    });
+    return r.ok;
+  } catch {
+    return false;
+  }
+}
+
+/* ─── BOOK CATALOGUE SEARCH ───────────────────────────────────────────
+   The "what else is out there" half of the Books page. The user's own library
+   is local; this searches the live web catalogue. */
+
+export interface BookResult {
+  id: string;
+  title: string;
+  authors: string[];
+  intro: string;
+  url: string | null;
+  buyUrl: string | null;
+  /** Already formatted for display, or null when no price is published. */
+  price: string | null;
+  thumbnail: string | null;
+  publisher: string | null;
+  publishedYear: string | null;
+  pageCount: number | null;
+  categories: string[];
+  rating: number | null;
+}
+
+export interface BookSearchOutcome {
+  ok: boolean;
+  books: BookResult[];
+  error?: string;
+  offline?: boolean;
+}
+
+export async function searchBookCatalogue(
+  query: string,
+  limit = 12
+): Promise<BookSearchOutcome> {
+  try {
+    const r = await fetch(`${API_BASE}/api/books/search`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query, limit }),
+    });
+    const j = await r.json().catch(() => ({}));
+    if (!r.ok) {
+      return { ok: false, books: [], error: j.error ?? `Backend returned ${r.status}.` };
+    }
+    return j as BookSearchOutcome;
+  } catch (e) {
+    return {
+      ok: false,
+      books: [],
+      error: `Cannot reach the Sakhi backend. (${(e as Error).message})`,
+    };
+  }
+}

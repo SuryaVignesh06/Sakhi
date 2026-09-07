@@ -1,11 +1,12 @@
-import React, { useCallback, useState, useEffect, useRef } from 'react';
+import React, { useCallback, useState, useEffect, useMemo, useRef } from 'react';
 import {
   Home, MessageCircle, FolderGit2, Box, CheckCircle, Users, Zap, LayoutGrid, Layers, Settings,
-  ChevronDown, CheckSquare, Clock, TrendingUp, Circle, CheckCircle2,
+  Clock, TrendingUp, Circle, CheckCircle2,
   Paperclip, Mic, Globe, FileText, ArrowRight, ChevronRight, ChevronLeft, X,
   Brain, Cpu, HardDrive, Database, Calendar, Video, Search, Plus, Trash2, Edit3,
-  Sparkles, Activity, Check, Menu, PanelRight, Send, Volume2, VolumeX, AudioLines,
-  Copy, ThumbsUp, ThumbsDown, Share2, RotateCcw, Download, Square
+  Sparkles, Activity, Check, PanelRight, Send, Volume2, VolumeX, AudioLines,
+  Copy, ThumbsUp, ThumbsDown, Share2, RotateCcw, Download, Square, Sun, Moon, MoreVertical,
+  Settings2, SendHorizontal, Telescope, MessagesSquare, Library, ListTodo
 } from 'lucide-react';
 import logoImg from './logo.png';
 import orbImg from './orb.png';
@@ -14,7 +15,7 @@ import BackgroundShader from './components/BackgroundShader';
 import NoiseBackground from './components/NoiseBackground';
 import SettingsView from './SettingsView';
 import { GoogleCalendarView } from './GoogleCalendarView';
-import CalendarView from './CalendarView';
+import CalendarView, { type ViewMode as CalendarViewMode } from './CalendarView';
 import ModelSelector from './ModelSelector';
 import AssistantStream, { Markdown, cleanChatText } from './AssistantStream';
 import { useAssistantStream, useSessionFlags } from './useAssistantStream';
@@ -22,7 +23,7 @@ import ChatView, { type ChatMessageItem } from './ChatView';
 import ProjectsView from './ProjectsView';
 import PlannerView from './PlannerView';
 import BooksView from './BooksView';
-import { type TaskItem } from './TasksView';
+import { type TaskItem } from './taskTypes';
 import type { Project } from './api';
 import {
   answerPermission as postPermission, API_BASE, backendProvider, cancelChat,
@@ -36,14 +37,11 @@ import { LiveWaveform } from './components/ui/live-waveform';
 import { useWakeWord } from './useWakeWord';
 import { useVoiceCall } from './useVoiceCall';
 import PlusMenu, { type Attachment } from './PlusMenu';
-import { AnimatedThemeToggler } from './AnimatedThemeToggler';
 import { useTheme } from './theme';
-import { TasksView } from './TasksView';
 import ChatPage from './components/Chat/ChatPage';
 import { TextAnimate } from '@/registry/magicui/text-animate';
 import VoiceAgentOverlay from './components/VoiceAgentOverlay';
-import { LiquidGlassCard } from './components/ui/liquid-glass';
-import GradientWaves from './components/ui/GradientWaves';
+import { ConnectionsPanel } from './components/Connections/ConnectionsPanel';
 
 /* ─── DASHBOARD GRAPHIC SVGS ────────────────────────────────────────── */
 const CardMiniWave = () => (
@@ -57,7 +55,7 @@ const CardMiniWave = () => (
   </svg>
 );
 
-const GlowingSineWave = ({ color = "#10A37F" }: { color?: string }) => (
+const GlowingSineWave = ({ color = "#E2E8F0" }: { color?: string }) => (
   <svg width="100%" height="20" viewBox="0 0 110 22" preserveAspectRatio="none" fill="none" style={{ flex: 1, maxWidth: 70, minWidth: 35, marginLeft: 'auto' }}>
     <path
       d="M2 11 C14 3, 24 19, 36 11 C48 3, 58 19, 70 11 C80 4, 92 18, 104 11"
@@ -85,22 +83,22 @@ const BrainDotMatrix = () => (
         ))
       )}
       {/* Brain Silhouette with Neural Nodes */}
-      <g filter="drop-shadow(0 0 10px rgba(16, 163, 127, 0.35))">
+      <g filter="drop-shadow(0 0 10px rgba(226, 232, 240, 0.35))">
         <path
           d="M48 26 C40 20 30 24 28 34 C24 40 28 48 32 52 C28 58 32 68 40 70 C48 72 54 66 58 60 C62 66 68 72 76 70 C84 68 88 58 84 52 C88 48 92 40 88 34 C86 24 76 20 68 26 C62 20 54 20 48 26 Z"
-          fill="rgba(16, 163, 127, 0.08)"
-          stroke="#10A37F"
+          fill="rgba(226, 232, 240, 0.08)"
+          stroke="#E2E8F0"
           strokeWidth="1.4"
           strokeDasharray="3 2"
         />
-        <path d="M58 24 V 72" stroke="#10A37F" strokeWidth="1" strokeDasharray="2 2" opacity="0.6" />
+        <path d="M58 24 V 72" stroke="#E2E8F0" strokeWidth="1" strokeDasharray="2 2" opacity="0.6" />
         {/* Nodes */}
-        <circle cx="42" cy="38" r="2.5" fill="#10A37F" />
-        <circle cx="74" cy="38" r="2.5" fill="#10A37F" />
+        <circle cx="42" cy="38" r="2.5" fill="#E2E8F0" />
+        <circle cx="74" cy="38" r="2.5" fill="#E2E8F0" />
         <circle cx="50" cy="50" r="3" fill="#FFFFFF" />
         <circle cx="66" cy="50" r="3" fill="#FFFFFF" />
-        <circle cx="44" cy="62" r="2.5" fill="#10A37F" />
-        <circle cx="72" cy="62" r="2.5" fill="#10A37F" />
+        <circle cx="44" cy="62" r="2.5" fill="#E2E8F0" />
+        <circle cx="72" cy="62" r="2.5" fill="#E2E8F0" />
       </g>
     </svg>
   </div>
@@ -119,116 +117,98 @@ const BackgroundAnimation = ({ isDark = true }: { isDark?: boolean; paused?: boo
   );
 };
 
-/* ─── CUSTOM ICON COMPONENTS ─────────────────────────────────────── */
-interface CustomIconProps {
-  size?: number;
-  strokeWidth?: number;
-  className?: string;
-}
-
-const HomeCustomIcon = ({ size = 20, className = '' }: CustomIconProps) => (
-  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" className={className}>
-    <path
-      stroke="currentColor"
-      strokeLinecap="round"
-      strokeWidth="2"
-      d="M8.737 8.737a21.49 21.49 0 0 1 3.308-2.724m0 0c3.063-2.026 5.99-2.641 7.331-1.3 1.827 1.828.026 6.591-4.023 10.64-4.049 4.049-8.812 5.85-10.64 4.023-1.33-1.33-.736-4.218 1.249-7.253m6.083-6.11c-3.063-2.026-5.99-2.641-7.331-1.3-1.827 1.828-.026 6.591 4.023 10.64m3.308-9.34a21.497 21.497 0 0 1 3.308 2.724m2.775 3.386c1.985 3.035 2.579 5.923 1.248 7.253-1.336 1.337-4.245.732-7.295-1.275M14 12a2 2 0 1 1-4 0 2 2 0 0 1 4 0Z"
-    />
-  </svg>
-);
-
-const ProjectsCustomIcon = ({ size = 20, className = '' }: CustomIconProps) => (
-  <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" className={className}>
-    <path
-      fillRule="evenodd"
-      d="M3 6a2 2 0 0 1 2-2h5.532a2 2 0 0 1 1.536.72l1.9 2.28H3V6Zm0 3v10a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V9H3Z"
-      clipRule="evenodd"
-    />
-  </svg>
-);
-
-const PlannerCustomIcon = ({ size = 20, className = '' }: CustomIconProps) => (
-  <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" className={className}>
-    <path d="M9 6c0-1.65685 1.3431-3 3-3s3 1.34315 3 3-1.3431 3-3 3-3-1.34315-3-3Zm2 3.62992c-.1263-.04413-.25-.08799-.3721-.13131-1.33928-.47482-2.49256-.88372-4.77995-.8482C4.84875 8.66593 4 9.46413 4 10.5v7.2884c0 1.0878.91948 1.8747 1.92888 1.8616 1.283-.0168 2.04625.1322 2.79671.3587.29285.0883.57733.1863.90372.2987l.00249.0008c.11983.0413.24534.0845.379.1299.2989.1015.6242.2088.9892.3185V9.62992Zm2-.00374V20.7551c.5531-.1678 1.0379-.3374 1.4545-.4832.2956-.1034.5575-.1951.7846-.2653.7257-.2245 1.4655-.3734 2.7479-.3566.5019.0065.9806-.1791 1.3407-.4788.3618-.3011.6723-.781.6723-1.3828V10.5c0-.58114-.2923-1.05022-.6377-1.3503-.3441-.29904-.8047-.49168-1.2944-.49929-2.2667-.0352-3.386.36906-4.6847.83812-.1256.04539-.253.09138-.3832.13765Z" />
-  </svg>
-);
-
-const BooksCustomIcon = ({ size = 20, className = '' }: CustomIconProps) => (
-  <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" className={className}>
-    <path
-      fillRule="evenodd"
-      d="M6 2a2 2 0 0 0-2 2v15a3 3 0 0 0 3 3h12a1 1 0 1 0 0-2h-2v-2h2a1 1 0 0 0 1-1V4a2 2 0 0 0-2-2h-8v16h5v2H7a1 1 0 1 1 0-2h1V2H6Z"
-      clipRule="evenodd"
-    />
-  </svg>
-);
-
 /* ─── NAV DATA ───────────────────────────────────────────────────────
-   The rail listed four destinations and then ran out, leaving most of a
-   1000px column empty — while Tasks, Calendar, Memory, Agents, Automations,
-   Tools and Integrations were all fully built views below with no way to
-   reach them. Every entry here routes to a branch that already exists in the
-   content switch; nothing is a placeholder.
+   One rule decides what belongs here: the rail holds things you WORK with,
+   Settings holds things you CONFIGURE. Anything that appeared in both was
+   resolved to a single canonical home rather than hidden in one of them —
+   see TAB_ALIASES for where the retired destinations now land.
 
-   Grouping rather than one long list: twelve undifferentiated rows is a menu
-   to be read, three labelled runs of four is a shape to be recognised. */
-const NAV_GROUPS: {
-  id: string;
-  label: string;
-  items: { name: string; icon: React.ComponentType<any>; label?: string }[];
-}[] = [
-  {
-    id: 'work',
-    label: 'Workspace',
-    items: [
-      { name: 'Home',     icon: HomeCustomIcon },
-      { name: 'Chat',     icon: MessageCircle },
-      { name: 'Projects', icon: ProjectsCustomIcon },
-      { name: 'Books',    icon: BooksCustomIcon },
-    ],
-  },
-  {
-    id: 'plan',
-    label: 'Plan',
-    items: [
-      { name: 'Planner',  icon: PlannerCustomIcon },
-      { name: 'Tasks',    icon: CheckSquare },
-      { name: 'Calendar', icon: Calendar },
-    ],
-  },
-  {
-    id: 'system',
-    label: 'System',
-    items: [
-      { name: 'Memory',       icon: Brain },
-      { name: 'Agents',       icon: Users },
-      { name: 'Automations',  icon: Zap },
-      { name: 'Tools',        icon: LayoutGrid },
-      { name: 'Integrations', icon: Layers },
-    ],
-  },
+   Grouping rather than one long list: eleven undifferentiated rows is a menu
+   to be read, three labelled runs is a shape to be recognised. */
+type NavEntry = { name: string; icon: React.ComponentType<any>; label?: string };
+
+/**
+ * The four destinations that carry their names, in the top segment.
+ *
+ * These are the places you *work* — the ones worth a word rather than a
+ * glyph. Everything else is a place you *visit*, and lives in the rail.
+ */
+const PRIMARY_NAV: NavEntry[] = [
+  { name: 'Home',     icon: Home },
+  { name: 'Chat',     icon: MessagesSquare },
+  { name: 'Projects', icon: FolderGit2 },
+  { name: 'Books',    icon: Library },
 ];
+
+/** The icon rail. No labels: each button names itself on hover. */
+const RAIL_NAV: NavEntry[] = [
+  { name: 'Planner',      icon: ListTodo },
+  { name: 'Calendar',     icon: Calendar },
+  { name: 'Memory',       icon: Brain },
+  { name: 'Agents',       icon: Users },
+  { name: 'Automations',  icon: Zap },
+  { name: 'Integrations', icon: Layers },
+];
+
+/**
+ * Retired destinations and where they resolve to.
+ *
+ * Tools is not a place you go — it is what an agent is made of, so it became a
+ * tab inside Agents rather than a rail entry of its own. Connections and
+ * Plugins were two names for connecting an external service; Integrations is
+ * the one that survived. Tasks and Calendar were the same question asked
+ * twice — "what am I doing, and when" — so a task is now an item on the
+ * calendar rather than a page of its own. Nothing 404s: an old entry point
+ * still lands on the page that owns the feature now.
+ */
+const TAB_ALIASES: Record<string, string> = {
+  Tools: 'Agents',
+  Connections: 'Integrations',
+  Plugins: 'Integrations',
+  Tasks: 'Calendar',
+};
+
+/** The tab an alias should open on arrival, when it is a section of a page. */
+const TAB_ALIAS_SECTION: Record<string, string> = {
+  Tools: 'tools',
+  /* Someone who asked for Tasks wants the list, not the week grid. */
+  Tasks: 'Agenda',
+};
+
+const resolveTab = (name: string) => TAB_ALIASES[name] ?? name;
+
+/**
+ * Tabs that own the whole canvas.
+ *
+ * Everything else is prose and stays inside the centred measure. These render
+ * their own header band and scrolling body, so the content column's padding,
+ * width cap and bottom-alignment all work against them.
+ */
+const FULL_BLEED_TABS = new Set([
+  'Planner', 'Projects', 'Calendar', 'Chat', 'Books',
+  'Memory', 'Agents', 'Automations', 'Integrations',
+]);
 
 /* ─── SYSTEM PROCESSES BREAKDOWN DATA ────────────────────────────── */
 const SYSTEM_PROCESSES: Record<string, { name: string; usage: string; color: string }[]> = {
   cpu: [
     { name: 'Vite Dev Server', usage: '11.2%', color: '#F5F5F5' },
-    { name: 'Electron Main Engine', usage: '6.4%', color: '#10A37F' },
+    { name: 'Electron Main Engine', usage: '6.4%', color: '#E2E8F0' },
     { name: 'Kokoro TTS Inference', usage: '4.1%', color: '#22C55E' },
     { name: 'System Idle', usage: '78.3%', color: '#666666' },
   ],
   gpu: [
-    { name: 'Gemini 2.5 Pro Inference', usage: '8.5%', color: '#10A37F' },
+    { name: 'Gemini 2.5 Pro Inference', usage: '8.5%', color: '#E2E8F0' },
     { name: 'Ferrofluid WebGL Canvas', usage: '3.1%', color: '#F5F5F5' },
     { name: 'NVENC Video Pipeline', usage: '0.4%', color: '#22C55E' },
   ],
   ram: [
-    { name: 'Node.js Worker Runtime', usage: '1.4 GB', color: '#10A37F' },
+    { name: 'Node.js Worker Runtime', usage: '1.4 GB', color: '#E2E8F0' },
     { name: 'Electron App Renderer', usage: '820 MB', color: '#B4B4B4' },
     { name: 'OS System Services', usage: '4.1 GB', color: '#666666' },
   ],
   disk: [
-    { name: 'Sakhi Workspace', usage: '12.4 GB', color: '#10A37F' },
+    { name: 'Sakhi Workspace', usage: '12.4 GB', color: '#E2E8F0' },
     { name: 'Local Model Weights', usage: '8.2 GB', color: '#22C55E' },
     { name: 'Cache & Artifact Store', usage: '2.1 GB', color: '#B4B4B4' },
   ],
@@ -306,31 +286,6 @@ export interface MessageItem {
   text: string;
   timestamp: string;
 }
-
-/* ─── ACTION CARDS ────────────────────────────────────────────────── */
-const ACTION_CARDS = [
-  {
-    chip: 'Content Help',
-    chipClass: 'chip-mint',
-    body: 'Help with text, answers & explanations',
-    bloomColor: '#10A37F',
-    prompt: 'Help me analyze and draft my workspace project content.',
-  },
-  {
-    chip: 'Suggestions',
-    chipClass: 'chip-peach',
-    body: 'Ideas, plans & creative inspiration',
-    bloomColor: '#10A37F',
-    prompt: 'Give me creative ideas and feature suggestions for Sakhi.',
-  },
-  {
-    chip: 'Job Application',
-    chipClass: 'chip-lime',
-    body: 'Help optimize your CVs & cover letters',
-    bloomColor: '#10A37F',
-    prompt: 'Help optimize my CV and draft an impactful cover letter.',
-  },
-];
 
 
 
@@ -424,6 +379,7 @@ const MemorySectionView = ({ messages }: { messages: MessageItem[] }) => {
         </div>
       </div>
 
+      <div className="section-scroll">
       <div className="section-toolbar">
         <div className="search-input-box">
           <Search size={15} />
@@ -545,183 +501,599 @@ const MemorySectionView = ({ messages }: { messages: MessageItem[] }) => {
           </div>
         ))}
       </div>
+      </div>
     </div>
   );
 };
 
-/* ─── 3. TASKS VIEW ───────────────────────────────────────────────── */
-const TasksSectionView = () => <TasksView />;
+/* ─── 3. AGENTS WORKSPACE (agents + their tools) ──────────────────── */
+/**
+ * Agents and Tools are one workspace with two tabs, not two destinations.
+ *
+ * A tool is a capability an agent holds; the only questions you ever ask about
+ * one — who can use it, does it ask before it runs — are answered by reading
+ * it next to the agents. Splitting them across two rail entries meant the
+ * "Used by Coding, General" line on a tool card pointed at a different page.
+ */
+const AgentsSectionView = ({ initialSection = 'agents' }: { initialSection?: string }) => {
+  const [section, setSection] = useState(initialSection);
 
-/* ─── 4. AGENTS VIEW ──────────────────────────────────────────────── */
-const AgentsSectionView = () => {
-  const agents = [
-    { name: 'Planner Agent', status: 'running', task: 'Decomposing task dependencies', resp: '120ms' },
-    { name: 'Browser Agent', status: 'running', task: 'Extracting web page DOM content', resp: '450ms' },
-    { name: 'Desktop Agent', status: 'idle', task: 'Standing by for window commands', resp: '80ms' },
-    { name: 'Coding Agent', status: 'running', task: 'Verifying TypeScript compilation', resp: '350ms' },
-    { name: 'Memory Agent', status: 'running', task: 'Vector index synchronization', resp: '60ms' },
-    { name: 'Vision Agent', status: 'disabled', task: 'OCR & Screen capture inactive', resp: '0ms' },
-    { name: 'Research Agent', status: 'idle', task: 'Literature & web search standing by', resp: '800ms' },
-    { name: 'Voice Agent', status: 'running', task: 'NVIDIA Parakeet STT Active', resp: '90ms' },
+  /* An alias (the retired Tools destination) arriving while this page is
+     already mounted has to move the tab, not just set its initial value. */
+  useEffect(() => {
+    setSection(initialSection);
+  }, [initialSection]);
+
+  return section === 'tools'
+    ? <ToolsSectionView onSection={setSection} section={section} />
+    : <AgentsRoster onSection={setSection} section={section} />;
+};
+
+/** The two-tab switch both halves of the workspace render in their header. */
+const WorkspaceTabs = ({
+  section,
+  onSection,
+}: {
+  section: string;
+  onSection: (s: string) => void;
+}) => (
+  <div className="workspace-tabs" role="tablist" aria-label="Agents workspace">
+    {[
+      { id: 'agents', label: 'Agents', icon: Users },
+      { id: 'tools', label: 'Tools', icon: LayoutGrid },
+    ].map(({ id, label, icon: Icon }) => (
+      <button
+        key={id}
+        type="button"
+        role="tab"
+        aria-selected={section === id}
+        className={`workspace-tab ${section === id ? 'workspace-tab--active' : ''}`}
+        onClick={() => onSection(id)}
+      >
+        <Icon size={14} />
+        <span>{label}</span>
+      </button>
+    ))}
+  </div>
+);
+
+const AgentsRoster = ({
+  section,
+  onSection,
+}: {
+  section: string;
+  onSection: (s: string) => void;
+}) => {
+  /* Mirrors server/src/agents/registry.ts. `routes` are the words that send a
+     request straight here without a planning round-trip — the thing that makes
+     "open youtube" work on a 2B local model that cannot emit routing JSON. */
+  const defaultAgents = [
+    {
+      name: 'Browser',
+      status: 'running',
+      task: 'Drives a real browser you can watch: opens sites, searches, plays videos and music.',
+      routes: ['open youtube', 'play …', 'go to …', 'search for …', 'any URL'],
+    },
+    {
+      name: 'Desktop',
+      status: 'running',
+      task: 'Launches installed applications — including desktop builds of web apps — and opens files and folders.',
+      routes: ['launch …', 'open <file>.pdf', 'notepad', 'downloads folder'],
+    },
+    {
+      name: 'Coding',
+      status: 'idle',
+      task: 'Reads and changes code, inspects repositories, runs read-only git commands.',
+      routes: ['repo', 'commit', 'refactor', 'branch'],
+    },
+    {
+      name: 'Research',
+      status: 'idle',
+      task: 'Questions whose answer depends on current information. Searches, reads, synthesises.',
+      routes: ['research …', 'latest news', 'who won'],
+    },
+    {
+      name: 'Memory',
+      status: 'running',
+      task: 'Recalls and records durable facts and preferences about you.',
+      routes: ['remember that …', 'forget …'],
+    },
+    {
+      name: 'Connected Apps',
+      status: 'idle',
+      task: 'Works inside an app you have connected — GitHub, Notion, a shared folder.',
+      routes: ['names a connected app'],
+    },
+    {
+      name: 'General',
+      status: 'running',
+      task: 'The fallback. Holds every tool, and takes anything that does not sort cleanly elsewhere.',
+      routes: ['everything else'],
+    },
   ];
+
+  const [customAgents, setCustomAgents] = useState<any[]>([]);
+  const [showForm, setShowForm] = useState(false);
+  const [formData, setFormData] = useState({ name: '', purpose: '', instructions: '' });
+
+  const fetchAgents = useCallback(async () => {
+    try {
+      const res = await fetch(`${API_BASE}/agents/custom`);
+      if (res.ok) {
+        const data = await res.json();
+        setCustomAgents(data.agents || []);
+      }
+    } catch (err) {
+      console.error(err);
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchAgents();
+  }, [fetchAgents]);
+
+  const handleCreateAgent = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      const res = await fetch(`${API_BASE}/agents/custom`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(formData)
+      });
+      if (res.ok) {
+        setShowForm(false);
+        setFormData({ name: '', purpose: '', instructions: '' });
+        fetchAgents();
+      }
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
+  const handleDeleteAgent = async (id: string) => {
+    try {
+      const res = await fetch(`${API_BASE}/agents/custom/${id}`, { method: 'DELETE' });
+      if (res.ok) fetchAgents();
+    } catch (err) {
+      console.error(err);
+    }
+  };
 
   return (
     <div className="nav-section-wrapper stagger-1">
       <div className="section-header-block">
         <div className="section-header-title">
-          <h2>AI Agents Controller</h2>
-          <p>Monitor and control autonomous workers executing system background tasks</p>
+          <h2>AI Agents</h2>
+          <p>
+            Each agent is a scope, not a personality — what it may touch is what makes its
+            behaviour predictable. Requests are routed to one of these.
+          </p>
+          <WorkspaceTabs section={section} onSection={onSection} />
         </div>
+        <button className="btn-primary" style={{ height: 34, fontSize: 12.5, flex: 'none' }} onClick={() => setShowForm(!showForm)}>
+          <Plus size={14} /> {showForm ? 'Cancel' : 'New Agent'}
+        </button>
       </div>
 
-      <div className="agent-grid">
-        {agents.map((ag, idx) => (
-          <div key={idx} className="feature-glass-card">
-            <div className="card-top-row">
-              <span className="card-title-text"><Users size={15} color="currentColor" /> {ag.name}</span>
-              <span className={`status-badge ${ag.status}`}>{ag.status}</span>
-            </div>
-            <p className="card-desc-text">{ag.task}</p>
-            <div className="card-bottom-actions">
-              <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>Avg: {ag.resp}</span>
-              <div style={{ display: 'flex', gap: 6 }}>
-                <button className="btn-secondary" style={{ height: 26, padding: '0 8px', fontSize: 11 }}>
-                  {ag.status === 'disabled' ? 'Enable' : 'Disable'}
-                </button>
-                <button className="btn-secondary" style={{ height: 26, padding: '0 8px', fontSize: 11 }}>Logs</button>
+      <div className="section-scroll">
+        {showForm && (
+          <form onSubmit={handleCreateAgent} className="section-form">
+            <p className="section-form-title">Create a custom agent</p>
+
+            <div className="form-row">
+              <div className="form-field">
+                <label htmlFor="agent-name">Name</label>
+                <input
+                  id="agent-name"
+                  type="text"
+                  required
+                  value={formData.name}
+                  onChange={e => setFormData({ ...formData, name: e.target.value })}
+                  placeholder="e.g. Code Reviewer"
+                />
+              </div>
+              <div className="form-field">
+                <label htmlFor="agent-purpose">Purpose</label>
+                <input
+                  id="agent-purpose"
+                  type="text"
+                  required
+                  value={formData.purpose}
+                  onChange={e => setFormData({ ...formData, purpose: e.target.value })}
+                  placeholder="e.g. Reviews code for style and security issues"
+                />
               </div>
             </div>
-          </div>
-        ))}
+
+            <div className="form-field">
+              <label htmlFor="agent-instructions">Instructions</label>
+              <textarea
+                id="agent-instructions"
+                required
+                rows={4}
+                value={formData.instructions}
+                onChange={e => setFormData({ ...formData, instructions: e.target.value })}
+                placeholder="What this agent should do, and how it should decide."
+              />
+              <p className="form-hint">Appended to the system prompt whenever this agent runs.</p>
+            </div>
+
+            <div className="form-actions">
+              <button type="submit" className="btn-primary" style={{ height: 34, padding: '0 16px', fontSize: 12.5 }}>
+                Save Agent
+              </button>
+              <button
+                type="button"
+                className="btn-secondary"
+                style={{ height: 34, padding: '0 14px', fontSize: 12.5 }}
+                onClick={() => setShowForm(false)}
+              >
+                Cancel
+              </button>
+            </div>
+          </form>
+        )}
+
+        {customAgents.length > 0 && (
+          <>
+            <p className="section-group-label">Your agents</p>
+            <div className="agent-grid">
+              {customAgents.map(ag => (
+                <div key={ag.id} className="feature-glass-card feature-glass-card--custom">
+                  <div className="card-top-row">
+                    <span className="card-title-text"><Users size={15} color="var(--accent)" /> {ag.name}</span>
+                    <span className="status-badge active">{ag.status}</span>
+                  </div>
+                  <p className="card-desc-text card-desc-text--clamp">{ag.purpose}</p>
+                  <div className="card-bottom-actions">
+                    <span className="card-meta-text">Added {new Date(ag.createdAt).toLocaleDateString()}</span>
+                    <div className="card-action-group">
+                      <button className="btn-secondary" onClick={() => handleDeleteAgent(ag.id)}>Delete</button>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </>
+        )}
+
+        <p className="section-group-label">Built in</p>
+        <div className="agent-grid">
+          {defaultAgents.map((ag, idx) => (
+            <div key={`def-${idx}`} className="feature-glass-card">
+              <div className="card-top-row">
+                <span className="card-title-text"><Users size={15} color="currentColor" /> {ag.name}</span>
+                <span className={`status-badge ${ag.status}`}>{ag.status}</span>
+              </div>
+              <p className="card-desc-text card-desc-text--clamp">{ag.task}</p>
+              <div className="route-chip-row">
+                {ag.routes.map((r) => (
+                  <span key={r} className="route-chip">{r}</span>
+                ))}
+              </div>
+              <div className="card-bottom-actions">
+                <span className="card-meta-text">Routes without a planning call</span>
+                <div className="card-action-group">
+                  <button className="btn-secondary">Logs</button>
+                </div>
+              </div>
+            </div>
+          ))}
+        </div>
       </div>
     </div>
   );
 };
 
 /* ─── 5. AUTOMATIONS VIEW ─────────────────────────────────────────── */
-const AutomationsSectionView = () => {
-  const automations = [
-    { title: 'Launch Dev Workspace', trigger: 'Time: Mon-Fri @ 9:00 AM', action: 'Open VS Code & Chrome dev tools', status: 'active' },
-    { title: 'Startup System Warmup', trigger: 'System Startup', action: 'Launch Sakhi tray & Kokoro TTS', status: 'active' },
-    { title: 'Nightly Document Backup', trigger: 'Time: Daily @ 12:00 AM', action: 'Compress & backup project files', status: 'active' },
-    { title: 'Post-Download Handler', trigger: 'Folder Watcher', action: 'Sort downloads by file extension', status: 'paused' },
+/**
+ * The workspace for scheduled and triggered work — currently empty, and
+ * saying so.
+ *
+ * This page used to list four automations ("Launch Dev Workspace", "Nightly
+ * Document Backup") marked active and reporting "14 runs" each. None of them
+ * existed: there is an `AutomationHistory` table in the schema and no engine,
+ * no routes and no scheduler behind it. A page that reports work it never did
+ * is worse than an empty one — you can't act on an empty page by mistake.
+ *
+ * The create action is disabled rather than absent, so the destination still
+ * says what it is for, and lights up when the backend lands.
+ */
+const AutomationsSectionView = () => (
+  <div className="nav-section-wrapper stagger-1">
+    <div className="section-header-block">
+      <div className="section-header-title">
+        <h2>Automations</h2>
+        <p>
+          Work that runs on a schedule or a trigger instead of on a request —
+          a morning briefing, a nightly backup, a watched folder.
+        </p>
+      </div>
+      <button
+        className="btn-primary"
+        style={{ height: 34, fontSize: 12.5, flex: 'none' }}
+        disabled
+        title="The automation engine isn't running yet"
+      >
+        <Plus size={14} /> New Automation
+      </button>
+    </div>
+
+    <div className="section-scroll">
+      <div className="section-empty">
+        <Zap size={22} strokeWidth={1.6} />
+        <p className="section-empty-title">No automations yet</p>
+        <p className="section-empty-note">
+          The scheduler that runs these isn't built yet, so nothing can be
+          created here. Until it is, ask for the work in Chat and the agents
+          will do it on the spot.
+        </p>
+      </div>
+    </div>
+  </div>
+);
+
+/* ─── 6. TOOLS (a tab of the Agents workspace, not a destination) ─── */
+const ToolsSectionView = ({
+  section,
+  onSection,
+}: {
+  section: string;
+  onSection: (s: string) => void;
+}) => {
+  /* Mirrors server/src/tools/registry.ts, including which of them stop to ask.
+     The gate is on state change, not on sensitivity: a tool that only reads
+     never prompts, because prompts that fire on harmless things train people
+     to click Allow without looking. */
+  const defaultTools = [
+    { name: 'Browser', perm: 'Asks first', agents: 'Browser, Research', desc: 'Drives a real browser: opens pages, types, clicks, and plays videos.' },
+    { name: 'Desktop & File Opener', perm: 'Asks first', agents: 'Desktop', desc: 'Launches an installed application or opens any file, document or folder by name.' },
+    { name: 'File Manager', perm: 'Asks first', agents: 'Coding, General', desc: 'Reads, writes, organises, searches, moves and deletes files anywhere in your home folder.' },
+    { name: 'Files', perm: 'Asks first', agents: 'Coding, General', desc: 'Reads and writes inside the Sakhi workspace folder only.' },
+    { name: 'Web Research', perm: 'Runs freely', agents: 'Research, Browser', desc: 'Searches the web and reads pages end to end. Changes nothing on your machine.' },
+    { name: 'System Check', perm: 'Runs freely', agents: 'Desktop', desc: 'Read-only checks: date, disk usage, memory, running apps, battery, IP address.' },
+    { name: 'Clipboard', perm: 'Runs freely', agents: 'Desktop', desc: 'Reads the system clipboard, or copies text onto it.' },
+    { name: 'Installed Apps', perm: 'Runs freely', agents: 'Coding, Desktop', desc: 'Finds installed developer apps and runs read-only git commands.' },
+    { name: 'Memory', perm: 'Runs freely', agents: 'Memory', desc: 'Stores a fact about you for later, or searches what has been stored.' },
   ];
+
+  const [customTools, setCustomTools] = useState<any[]>([]);
+  const [showForm, setShowForm] = useState(false);
+  const [formData, setFormData] = useState({ name: '', description: '', schema: '{}', executionType: 'terminal', executionConfig: '' });
+
+  const fetchTools = useCallback(async () => {
+    try {
+      const res = await fetch(`${API_BASE}/tools/custom`);
+      if (res.ok) {
+        const data = await res.json();
+        setCustomTools(data.tools || []);
+      }
+    } catch (err) {
+      console.error(err);
+    }
+  }, []);
+
+  useEffect(() => {
+    fetchTools();
+  }, [fetchTools]);
+
+  const handleCreateTool = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try {
+      const res = await fetch(`${API_BASE}/tools/custom`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(formData)
+      });
+      if (res.ok) {
+        setShowForm(false);
+        setFormData({ name: '', description: '', schema: '{}', executionType: 'terminal', executionConfig: '' });
+        fetchTools();
+      }
+    } catch (err) {
+      console.error(err);
+    }
+  };
+
+  const handleDeleteTool = async (id: string) => {
+    try {
+      const res = await fetch(`${API_BASE}/tools/custom/${id}`, { method: 'DELETE' });
+      if (res.ok) fetchTools();
+    } catch (err) {
+      console.error(err);
+    }
+  };
 
   return (
     <div className="nav-section-wrapper stagger-1">
       <div className="section-header-block">
         <div className="section-header-title">
-          <h2>Automations & Triggers</h2>
-          <p>Automate repetitive work based on time, startup, system events, and voice rules</p>
+          <h2>Tools</h2>
+          <p>
+            What the agents can actually do. Anything that changes your machine asks first;
+            anything that only reads does not.
+          </p>
+          <WorkspaceTabs section={section} onSection={onSection} />
         </div>
-        <button className="btn-primary" style={{ height: 34, fontSize: 12.5 }}><Plus size={14} /> Create Automation</button>
+        <button className="btn-primary" style={{ height: 34, fontSize: 12.5, flex: 'none' }} onClick={() => setShowForm(!showForm)}>
+          <Plus size={14} /> {showForm ? 'Cancel' : 'New Tool'}
+        </button>
       </div>
 
-      <div className="automation-grid">
-        {automations.map((a, idx) => (
-          <div key={idx} className="feature-glass-card">
-            <div className="card-top-row">
-              <span className="card-title-text"><Zap size={15} color="currentColor" /> {a.title}</span>
-              <span className={`status-badge ${a.status}`}>{a.status}</span>
+      <div className="section-scroll">
+        {showForm && (
+          <form onSubmit={handleCreateTool} className="section-form">
+            <p className="section-form-title">Create a custom tool</p>
+
+            <div className="form-row">
+              <div className="form-field form-field--mono">
+                <label htmlFor="tool-name">Name</label>
+                <input
+                  id="tool-name"
+                  type="text"
+                  required
+                  value={formData.name}
+                  onChange={e => setFormData({ ...formData, name: e.target.value })}
+                  placeholder="search_github"
+                />
+              </div>
+              <div className="form-field">
+                <label htmlFor="tool-exec-type">Runs as</label>
+                <select
+                  id="tool-exec-type"
+                  value={formData.executionType}
+                  onChange={e => setFormData({ ...formData, executionType: e.target.value })}
+                >
+                  <option value="terminal">Terminal command</option>
+                  <option value="http">HTTP request</option>
+                </select>
+              </div>
             </div>
-            <p className="card-desc-text"><strong>Trigger:</strong> {a.trigger}</p>
-            <p className="card-desc-text"><strong>Action:</strong> {a.action}</p>
-            <div className="card-bottom-actions">
-              <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>History: 14 runs</span>
-              <button className="btn-secondary" style={{ height: 26, padding: '0 8px', fontSize: 11 }}>
-                {a.status === 'active' ? 'Pause' : 'Enable'}
+
+            <div className="form-field">
+              <label htmlFor="tool-desc">Description</label>
+              <input
+                id="tool-desc"
+                type="text"
+                required
+                value={formData.description}
+                onChange={e => setFormData({ ...formData, description: e.target.value })}
+                placeholder="Searches GitHub for repositories"
+              />
+              <p className="form-hint">This is what the model reads when deciding whether to reach for it. Be precise.</p>
+            </div>
+
+            <div className="form-field form-field--mono">
+              <label htmlFor="tool-schema">Parameters (JSON Schema)</label>
+              <textarea
+                id="tool-schema"
+                required
+                rows={3}
+                value={formData.schema}
+                onChange={e => setFormData({ ...formData, schema: e.target.value })}
+                placeholder={'{"type":"object","properties":{"query":{"type":"string"}}}'}
+              />
+            </div>
+
+            <div className="form-field form-field--mono">
+              <label htmlFor="tool-config">
+                {formData.executionType === 'terminal' ? 'Command template' : 'URL template'}
+              </label>
+              <textarea
+                id="tool-config"
+                required
+                rows={2}
+                value={formData.executionConfig}
+                onChange={e => setFormData({ ...formData, executionConfig: e.target.value })}
+                placeholder={
+                  formData.executionType === 'terminal'
+                    ? 'curl https://api.github.com/search/repositories?q={{query}}'
+                    : 'https://api.github.com/search/repositories?q={{query}}'
+                }
+              />
+              <p className="form-hint">
+                {'{{name}}'} is replaced with the matching parameter. Terminal tools ask for
+                permission before every run.
+              </p>
+            </div>
+
+            <div className="form-actions">
+              <button type="submit" className="btn-primary" style={{ height: 34, padding: '0 16px', fontSize: 12.5 }}>
+                Save Tool
+              </button>
+              <button
+                type="button"
+                className="btn-secondary"
+                style={{ height: 34, padding: '0 14px', fontSize: 12.5 }}
+                onClick={() => setShowForm(false)}
+              >
+                Cancel
               </button>
             </div>
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-};
+          </form>
+        )}
 
-/* ─── 6. TOOLS VIEW ───────────────────────────────────────────────── */
-const ToolsSectionView = () => {
-  const tools = [
-    { name: 'Browser Controller', perm: 'Granted', usage: '342 calls', desc: 'Automates web navigation, DOM parsing, and web searches.' },
-    { name: 'Terminal Executor', perm: 'Prompt', usage: '128 calls', desc: 'Runs safe terminal & PowerShell commands inside workspace.' },
-    { name: 'File System Access', perm: 'Granted', usage: '850 calls', desc: 'Reads, writes, and manages project files and directories.' },
-    { name: 'Desktop Vision & OCR', perm: 'Granted', usage: '64 calls', desc: 'Captures screen content and extracts text via optical recognition.' },
-  ];
+        {customTools.length > 0 && (
+          <>
+            <p className="section-group-label">Your tools</p>
+            <div className="tool-grid">
+              {customTools.map(t => (
+                <div key={t.id} className="feature-glass-card feature-glass-card--custom">
+                  <div className="card-top-row">
+                    <span className="card-title-text"><LayoutGrid size={15} color="var(--accent)" /> {t.name}</span>
+                    <span className="status-badge running">Active</span>
+                  </div>
+                  <p className="card-desc-text card-desc-text--clamp">{t.description}</p>
+                  <div className="card-bottom-actions">
+                    <span className="card-meta-text">
+                      {t.executionType === 'terminal' ? 'Terminal command' : 'HTTP request'}
+                    </span>
+                    <div className="card-action-group">
+                      <button className="btn-secondary" onClick={() => handleDeleteTool(t.id)}>Delete</button>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          </>
+        )}
 
-  return (
-    <div className="nav-section-wrapper stagger-1">
-      <div className="section-header-block">
-        <div className="section-header-title">
-          <h2>Sakhi Capability Directory</h2>
-          <p>Native system tools and APIs available for assistant execution</p>
+        <p className="section-group-label">Built in</p>
+        <div className="tool-grid">
+          {defaultTools.map((t, idx) => (
+            <div key={`def-${idx}`} className="feature-glass-card">
+              <div className="card-top-row">
+                <span className="card-title-text"><LayoutGrid size={15} color="currentColor" /> {t.name}</span>
+                <span className={`status-badge ${t.perm === 'Asks first' ? 'idle' : 'running'}`}>{t.perm}</span>
+              </div>
+              <p className="card-desc-text card-desc-text--clamp">{t.desc}</p>
+              <div className="card-bottom-actions">
+                <span className="card-meta-text">Used by {t.agents}</span>
+                <div className="card-action-group">
+                  <button className="btn-secondary">Configure</button>
+                </div>
+              </div>
+            </div>
+          ))}
         </div>
       </div>
-
-      <div className="tool-grid">
-        {tools.map((t, idx) => (
-          <div key={idx} className="feature-glass-card">
-            <div className="card-top-row">
-              <span className="card-title-text"><LayoutGrid size={15} color="currentColor" /> {t.name}</span>
-              <span className={`status-badge ${t.perm === 'Granted' ? 'running' : 'disabled'}`}>{t.perm}</span>
-            </div>
-            <p className="card-desc-text">{t.desc}</p>
-            <div className="card-bottom-actions">
-              <span style={{ fontSize: 11, color: 'var(--text-muted)' }}>Usage: {t.usage}</span>
-              <button className="btn-secondary" style={{ height: 26, padding: '0 8px', fontSize: 11 }}>Configure</button>
-            </div>
-          </div>
-        ))}
-      </div>
     </div>
   );
 };
 
-/* ─── 7. INTEGRATIONS VIEW (formerly Plugins) ─────────────────────── */
-const IntegrationsSectionView = () => {
-  const integrations = [
-    { name: 'GitHub', category: 'Developer', status: 'connected', desc: 'Repo sync, issue tracking, and automated pull request management.' },
-    { name: 'Notion', category: 'Productivity', status: 'connected', desc: 'Sync tasks, notes, and database items directly with Notion workspaces.' },
-    { name: 'VS Code', category: 'Developer', status: 'connected', desc: 'Real-time pair programming, file editing, and terminal integration.' },
-    { name: 'Slack', category: 'Communication', status: 'disconnected', desc: 'Send notifications, summary reports, and receive team commands.' },
-    { name: 'Google Drive', category: 'Storage', status: 'connected', desc: 'Access cloud documents, spreadsheets, and automated backups.' },
-    { name: 'Figma', category: 'Design', status: 'disconnected', desc: 'Inspect design components, export assets, and review wireframes.' },
-  ];
-
-  return (
-    <div className="nav-section-wrapper stagger-1">
-      <div className="section-header-block">
-        <div className="section-header-title">
-          <h2>Service Integrations</h2>
-          <p>Connect Sakhi with external developer tools, workspace apps, and cloud platforms</p>
-        </div>
-      </div>
-
-      <div className="integration-grid">
-        {integrations.map((ig, idx) => (
-          <div key={idx} className="feature-glass-card">
-            <div className="card-top-row">
-              <span className="card-title-text"><Layers size={15} color="currentColor" /> {ig.name}</span>
-              <span className={`status-badge ${ig.status}`}>{ig.status}</span>
-            </div>
-            <p className="card-desc-text">{ig.desc}</p>
-            <div className="card-bottom-actions">
-              <span className="calendar-date-badge">{ig.category}</span>
-              <button className={ig.status === 'connected' ? 'btn-secondary' : 'btn-primary'} style={{ height: 26, padding: '0 10px', fontSize: 11 }}>
-                {ig.status === 'connected' ? 'Configure' : 'Connect'}
-              </button>
-            </div>
-          </div>
-        ))}
+/* ─── 7. INTEGRATIONS (the one place external services are managed) ── */
+/**
+ * This page used to render six hardcoded cards — GitHub "connected", Slack
+ * "disconnected" — whose Connect buttons did nothing, while the real thing sat
+ * in Settings → Connections under a different name. Two names, two lists, one
+ * of them fiction.
+ *
+ * There is now one: `ConnectionsPanel`, reading live state from the backend.
+ * Settings → Connections is gone and points here.
+ */
+const IntegrationsSectionView = () => (
+  <div className="nav-section-wrapper stagger-1">
+    <div className="section-header-block">
+      <div className="section-header-title">
+        <h2>Integrations</h2>
+        <p>
+          Connect an app and Sakhi asks it what it can do. Those actions join the
+          toolset your agents draw on, so you can just say what you want done.
+        </p>
       </div>
     </div>
-  );
-};
+
+    <div className="section-scroll">
+      <ConnectionsPanel />
+    </div>
+  </div>
+);
 
 const LM_MODEL_CATEGORIES = [
   {
     category: 'Google Gemini',
     icon: Sparkles,
-    color: '#10A37F',
+    color: '#E2E8F0',
     models: [
       { id: 'Gemini 3.6 Flash', desc: 'Next-gen experimental Flash model with ultra-low latency & multimodal vision', badge: 'Flash' },
       { id: 'Gemini 3.1 Pro', desc: 'Advanced reasoning & complex problem solving engine', badge: 'Reasoning' },
@@ -742,7 +1114,7 @@ const LM_MODEL_CATEGORIES = [
   {
     category: 'OpenAI',
     icon: Zap,
-    color: '#10A37F',
+    color: '#E2E8F0',
     models: [
       { id: 'GPT-4o', desc: 'Omni multimodal intelligence for code, math & general tasks', badge: 'Omni' },
       { id: 'GPT-4o-mini', desc: 'Fast, lightweight GPT model for daily tasks', badge: 'Mini' },
@@ -818,7 +1190,22 @@ const WAKE_REPLIES = ['Yes?', "I'm here.", 'Yes, boss?', 'Go ahead.'];
 
 /* ─── MAIN APP ─────────────────────────────────────────────────────── */
 export const App = () => {
-  const [activeTab, setActiveTab] = useState('Home');
+  const [activeTab, setActiveTabRaw] = useState('Home');
+  /* Which tab of a multi-tab workspace to open on arrival. Only set when the
+     caller asked for a retired destination that is now a section of a page. */
+  const [tabSection, setTabSection] = useState<string | undefined>(undefined);
+
+  /**
+   * The single entry point for changing page.
+   *
+   * Everything routes through here so a retired name — Tools, Connections,
+   * Plugins — lands on the page that owns that feature now instead of falling
+   * through to the Home branch and looking like a dead link.
+   */
+  const setActiveTab = useCallback((name: string) => {
+    setActiveTabRaw(resolveTab(name));
+    setTabSection(TAB_ALIAS_SECTION[name]);
+  }, []);
   /* The project a turn belongs to. Null means the global workspace, whose
      memories apply everywhere. */
   const [activeProject, setActiveProject] = useState<Project | null>(null);
@@ -1100,6 +1487,8 @@ export const App = () => {
       }
     }
 
+    if (busy) return;
+
     setActiveTab('Chat');
     setLeftSidebarOpen(false);
 
@@ -1202,7 +1591,6 @@ export const App = () => {
     try { localStorage.setItem('sakhi.speakReplies', String(speakReplies)); } catch { /* private mode */ }
     if (!speakReplies) stopSpeaking();
   }, [speakReplies]);
-  const [replyToSpeak, setReplyToSpeak] = useState<string | undefined>();
 
   useEffect(() => {
     if (activeTab !== 'Settings') return;
@@ -1216,12 +1604,30 @@ export const App = () => {
     return () => { alive = false; clearInterval(t); };
   }, [activeTab]);
 
+  /**
+   * What the backend is doing, when "working" is not specific enough.
+   *
+   * Read off the live session rather than guessed: a running tool is the one
+   * unambiguous signal that work is being executed rather than planned.
+   */
+  const voiceActivity = useMemo<'planning' | 'executing' | null>(() => {
+    if (Object.values(session.tools).some(t => t.status === 'running')) return 'executing';
+    const stage = session.stages[session.stages.length - 1]?.stage;
+    return stage === 'Planning' || stage === 'Selecting Agent' ? 'planning' : null;
+  }, [session.tools, session.stages]);
+
   const call = useVoiceCall({
     active: isVoiceModeActive,
     busy,
-    speak: replyToSpeak,
-    // Offline mode keeps recognition local; online reaches for Parakeet.
-    engine: isOfflineMode ? 'moonshine' : 'parakeet',
+    /* The answer as it streams, not after it lands. Speech starts on the
+       first complete sentence, so the wait no longer grows with the length
+       of the reply. */
+    reply: session.response,
+    replyDone: !busy,
+    activity: voiceActivity,
+    // Offline keeps recognition local; online takes the best engine there is
+    // a key for, which the backend decides.
+    engine: isOfflineMode ? 'moonshine' : 'online',
     pendingPermissionId: session.permissions[0]?.id,
     pendingPermissionPrompt: session.permissions[0]
       ? `Should I go ahead and ${session.permissions[0].reason || `use ${session.permissions[0].permission}`}? Say yes to continue, or no to stop.`
@@ -1231,6 +1637,64 @@ export const App = () => {
       await handleSendMessage(text);
     },
   });
+
+  /**
+   * Get out of the way when Sakhi opens something.
+   *
+   * Asked to open YouTube she launched the browser BEHIND her own maximised
+   * window, so the thing the user asked for was invisible and the request
+   * looked like it had failed. On a tool that raised a window she minimises
+   * and hands presence to the floating widget — still listening, still
+   * interruptible, no longer covering the screen.
+   *
+   * Only under Electron; in a browser tab `window.sakhi` does not exist.
+   */
+  useEffect(() => {
+    const api = (window as any).sakhi;
+    if (!api?.onToggleVoice) return;
+    return api.onToggleVoice(() => {
+      setIsVoiceModeActive(v => !v);
+    });
+  }, []);
+
+  /**
+   * Auto-disappear after 5 seconds of inactivity.
+   */
+  useEffect(() => {
+    const api = (window as any).sakhi;
+    if (!api?.hideWidget) return;
+    
+    if (call.state === 'idle') {
+      const timer = setTimeout(() => {
+        const activeTools = Object.values(session.tools).filter(
+          (t) => t.status === 'running'
+        );
+        if (activeTools.length === 0) {
+          api.hideWidget();
+          setIsVoiceModeActive(false);
+        }
+      }, 5000);
+      return () => clearTimeout(timer);
+    }
+  }, [call.state, session.tools]);
+  const stoodDownFor = useRef<string | null>(null);
+  useEffect(() => {
+    const api = (window as any).sakhi;
+    if (!api?.standDown) return;
+
+    const opened = Object.values(session.tools).find(
+      (t) => t.foreground && t.status === 'completed'
+    );
+    if (!opened) return;
+
+    /* Once per tool run, keyed on when it started, so re-renders during the
+       rest of the turn do not keep minimising a window the user just
+       restored by hand. */
+    const key = `${opened.tool}:${opened.startedAt}`;
+    if (stoodDownFor.current === key) return;
+    stoodDownFor.current = key;
+    void api.standDown();
+  }, [session.tools]);
 
   /**
    * Warm the speech models when the app starts, not when they are first used.
@@ -1295,16 +1759,10 @@ export const App = () => {
     });
   }, [isVoiceModeActive, call.state, messages, applied]);
 
-  /* The reply to read out is the last assistant message — the same text the
-     chat shows. Nothing is generated specially for voice. */
-  useEffect(() => {
-    if (!isVoiceModeActive) return;
-    const last = [...messages].reverse().find(m => m.sender === 'assistant');
-    if (last && last.text && last.id !== lastSpoken.current) {
-      lastSpoken.current = last.id;
-      setReplyToSpeak(last.text);
-    }
-  }, [messages, isVoiceModeActive]);
+  /* A call reads the answer straight off the event stream as it arrives — see
+     the `reply` prop on useVoiceCall — so there is nothing to hand it once the
+     message has landed. `lastSpoken` still guards the read-every-reply toggle
+     below, which does work from finished messages. */
 
   /**
    * Speak one reply, on request.
@@ -1380,119 +1838,116 @@ export const App = () => {
         position: 'relative', // Needed so the absolute GradientWaves sits nicely
         background: 'transparent'
       }}>
-      <GradientWaves
-        horizonColor={applied === 'dark' ? '#0A0A10' : '#FFFFFF'}
-        waveColor={applied === 'dark' ? '#7C3AED' : '#5227FF'}
-        crestColor={applied === 'dark' ? '#C084FC' : '#FF9FFC'}
-        speed={0.4}
-        amplitude={2.5}
-        waveScale={0.6}
-        waveRatio={0.9}
-        swell={35}
-        turbulence={20}
-        tilt={1.11}
-        zoom={1}
-        height={5.5}
-        fogDepth={15}
-        detail="medium"
-        brightness={1}
-        opacity={1}
-        mouseInteraction
-        parallaxStrength={0.5}
-        grain
-        grainIntensity={0.05}
-      />
+      {/* No background canvas here. Section 3: the room has one light, and it
+          is mounted on .app-shell::before. A second animated source fought it. */}
 
+      {/* ══════════ HEADER (7.3) ══════════ */}
+      <header className="app-header">
+        {/* 7.2 — the logo is one of the three permitted accent elements. */}
+        <div className="logo-mark" title="Sakhi">
+          <img src={logoImg} alt="Sakhi" />
+        </div>
 
-      {/* Mobile Overlay Backdrop */}
-      {leftSidebarOpen && (
-        <div
-          className="mobile-overlay-backdrop"
-          onClick={() => {
-            setLeftSidebarOpen(false);
-          }}
-        />
-      )}
-
-      {/* ══════════ LEFT SIDEBAR CARD (ROUNDED FLOATING LIQUID GLASS) ══════════ */}
-      <nav className="sidebar" aria-label="Main navigation">
-        <LiquidGlassCard
-          glowIntensity="sm"
-          shadowIntensity="sm"
-          borderRadius="12px"
-          blurIntensity="sm"
-          draggable
-          className="sidebar-liquid-inner"
-        >
-          <div className="sidebar-header">
-            <div className="sidebar-brand">
-              <img src={logoImg} alt="" className="sidebar-brand-logo" />
-              <span className="sidebar-brand-name">Sakhi</span>
-            </div>
+        {/* The four places you work. Everything else is in the rail. */}
+        <nav className="nav-pill shine shine--pill" aria-label="Primary">
+          {PRIMARY_NAV.map(({ name, icon: Icon, label }) => (
             <button
-              className="sidebar-close-btn"
-              onClick={() => setLeftSidebarOpen(false)}
-              title="Close sidebar"
-              aria-label="Close sidebar"
+              key={name}
+              type="button"
+              className={`nav-pill-item ${activeTab === name ? 'nav-pill-item--active ring-active' : ''}`}
+              onClick={() => setActiveTab(name)}
+              aria-current={activeTab === name ? 'page' : undefined}
             >
-              <X size={18} strokeWidth={2} />
+              <Icon size={18} strokeWidth={1.5} aria-hidden="true" />
+              <span>{label ?? name}</span>
+            </button>
+          ))}
+        </nav>
+
+        <div className="header-right">
+          {/* 7.10 — one container, two targets, only one ever looks active.
+              Selection is a surface lift rather than the accent ring 7.10 asks
+              for: Section 9 caps the view at three accent elements, and the
+              logo, the current location and the primary action already spend
+              them. Section 9 outranks the recipe by its own wording. */}
+          <div className="theme-toggle shine shine--pill">
+            <button
+              type="button"
+              className={`icon-btn icon-btn--40 ${applied === 'light' ? 'icon-btn--selected' : ''}`}
+              onClick={() => setPreference('light')}
+              aria-pressed={applied === 'light'}
+              aria-label="Light theme"
+            >
+              <Sun size={20} strokeWidth={1.5} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              className={`icon-btn icon-btn--40 ${applied === 'dark' ? 'icon-btn--selected' : ''}`}
+              onClick={() => setPreference('dark')}
+              aria-pressed={applied === 'dark'}
+              aria-label="Dark theme"
+            >
+              <Moon size={20} strokeWidth={1.5} aria-hidden="true" />
             </button>
           </div>
 
-          {/* Nav List.
-              Scrolls internally rather than pushing the account card off the
-              bottom — the rail has to hold twelve rows on a laptop screen. */}
-          <div className="nav-list">
-            {NAV_GROUPS.map((group) => (
-              <div className="nav-group" key={group.id}>
-                {/* Collapsed, the label has nowhere to go, so the rule alone
-                    carries the separation. Expanded, it gets its name back. */}
-                <div className="nav-group-label" aria-hidden="true">
-                  <span>{group.label}</span>
-                </div>
-                <ul className="nav-group-items" role="list" aria-label={group.label}>
-                  {group.items.map(({ name, icon: Icon, label }) => (
-                    <li key={name}>
-                      <button
-                        className={`nav-item ${activeTab === name ? 'nav-item--active' : ''}`}
-                        onClick={() => {
-                          setActiveTab(name);
-                          if (window.innerWidth < 768) setLeftSidebarOpen(false);
-                        }}
-                        aria-current={activeTab === name ? 'page' : undefined}
-                        title={label ?? name}
-                      >
-                        <Icon size={18} strokeWidth={1.8} className="nav-icon" />
-                        <span className="nav-text">{label ?? name}</span>
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              </div>
-            ))}
+          {/* The reference puts support and notifications here. Sakhi has
+              neither, so the cluster holds the two switches it does have. */}
+          <div className="header-cluster shine shine--pill">
+            <button
+              type="button"
+              className="icon-btn icon-btn--40"
+              onClick={() => setSpeakReplies(v => !v)}
+              aria-pressed={speakReplies}
+              aria-label={speakReplies ? 'Mute spoken replies' : 'Read replies aloud'}
+            >
+              {speakReplies
+                ? <Volume2 size={20} strokeWidth={1.5} aria-hidden="true" />
+                : <VolumeX size={20} strokeWidth={1.5} aria-hidden="true" />}
+            </button>
+            <button
+              type="button"
+              className="icon-btn icon-btn--40"
+              onClick={() => {
+                setIsOfflineMode(prev => {
+                  const next = !prev;
+                  if (next && localModels.length > 0 && !selectedModel.includes('(Local)')) {
+                    setSelectedModel(localModels[0]);
+                  }
+                  return next;
+                });
+              }}
+              aria-pressed={isOfflineMode}
+              aria-label={isOfflineMode ? 'Switch to cloud models' : 'Switch to local models'}
+            >
+              {isOfflineMode
+                ? <HardDrive size={20} strokeWidth={1.5} aria-hidden="true" />
+                : <Globe size={20} strokeWidth={1.5} aria-hidden="true" />}
+            </button>
           </div>
 
-          {/* Settings sits with the account rather than in a group: it is
-              about you, not about the workspace. */}
-          <button
-            className={`nav-item nav-item--foot ${activeTab === 'Settings' ? 'nav-item--active' : ''}`}
-            onClick={() => setActiveTab('Settings')}
-            aria-current={activeTab === 'Settings' ? 'page' : undefined}
-            title="Settings"
-          >
-            <Settings size={18} strokeWidth={1.8} className="nav-icon" />
-            <span className="nav-text">Settings</span>
-          </button>
+          <div className="account-wrap" ref={profileRef} style={{ position: 'relative' }}>
+            <button
+              className="avatar"
+              onClick={() => setProfileOpen(o => !o)}
+              aria-haspopup="menu"
+              aria-expanded={profileOpen}
+              aria-label="Account"
+            >
+              SV
+            </button>
 
-          {/* Account card + profile menu */}
-          <div className="account-wrap" ref={profileRef} style={{ marginTop: 'auto' }}>
             {profileOpen && (
-              <div className="profile-menu" role="menu">
-                <div className="profile-menu-head">
-                  <div className="account-avatar">SV</div>
-                  <div className="account-info">
-                    <div className="account-name">Surya Vignesh</div>
-                    <div className="profile-menu-mail">surya@eva.ai</div>
+              <div
+                className="profile-menu"
+                role="menu"
+                style={{ position: 'absolute', right: 0, top: 'calc(100% + 12px)', width: 248, padding: 8, zIndex: 80 }}
+              >
+                <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: 8 }}>
+                  <div className="avatar avatar--36" style={{ cursor: 'default' }}>SV</div>
+                  <div>
+                    <div className="t-body" style={{ fontWeight: 500 }}>Surya Vignesh</div>
+                    <div className="t-caption">surya@sakhi.ai</div>
                   </div>
                 </div>
 
@@ -1508,111 +1963,118 @@ export const App = () => {
                       action({ setActiveTab, setIsVoiceModeActive, toggleTheme });
                     }}
                   >
-                    <Icon size={15} strokeWidth={1.8} className="profile-menu-icon" />
-                    <span className="profile-menu-label">{label}</span>
+                    <Icon size={16} strokeWidth={1.5} aria-hidden="true" />
+                    <span>{label}</span>
                     {hint && <span className="profile-menu-hint">{hint}</span>}
                   </button>
                 ))}
               </div>
             )}
+          </div>
+        </div>
+      </header>
 
+      <div className="app-columns">
+        {/* ══════════ LEFT RAIL (7.4) — bare column, not a panel ══════════ */}
+        <nav className="sidebar app-rail" aria-label="Secondary navigation">
+          <div className="rail-group rail-group--top">
+            {RAIL_NAV.map(({ name, icon: Icon, label }) => (
+              <button
+                key={name}
+                type="button"
+                className={`icon-btn ${activeTab === name ? 'icon-btn--active ring-active' : ''}`}
+                onClick={() => setActiveTab(name)}
+                aria-current={activeTab === name ? 'page' : undefined}
+                aria-label={label ?? name}
+                data-label={label ?? name}
+              >
+                <Icon size={20} strokeWidth={1.5} aria-hidden="true" />
+              </button>
+            ))}
+          </div>
+
+          <div className="rail-group rail-group--foot">
             <button
-              className={`account-card ${profileOpen ? 'account-card--open' : ''}`}
-              onClick={() => setProfileOpen(o => !o)}
-              aria-haspopup="menu"
-              aria-expanded={profileOpen}
-              title="Account"
+              type="button"
+              className={`icon-btn ${isVoiceModeActive ? 'icon-btn--active ring-active' : ''}`}
+              onClick={() => setIsVoiceModeActive(v => !v)}
+              aria-pressed={isVoiceModeActive}
+              aria-label="Voice mode"
+              data-label="Voice mode"
             >
-              <div className="account-avatar">SV</div>
-              <div className="account-info">
-                <div className="account-name">Surya Vignesh</div>
-                <div className="account-status">
-                  <span className="status-dot" />
-                  <span className="status-label">{isVoiceModeActive ? 'Voice active' : 'Online'}</span>
-                </div>
-              </div>
-              <ChevronDown
-                size={16}
-                className={`account-chevron ${profileOpen ? 'account-chevron--up' : ''}`}
-                aria-hidden="true"
-              />
+              <AudioLines size={20} strokeWidth={1.5} aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              className={`icon-btn ${activeTab === 'Settings' ? 'icon-btn--active ring-active' : ''}`}
+              onClick={() => setActiveTab('Settings')}
+              aria-current={activeTab === 'Settings' ? 'page' : undefined}
+              aria-label="Settings"
+              data-label="Settings"
+            >
+              <Settings2 size={20} strokeWidth={1.5} aria-hidden="true" />
             </button>
           </div>
-        </LiquidGlassCard>
-      </nav>
+        </nav>
 
       {/* ══════════ MAIN COLUMN ══════════ */}
       <main className="main-col">
-        {/* Top Header Bar (Hidden on Calendar view to maximize screen frame) */}
-        {/* Planner carries its own header, so the app topbar would be a
-            second one stacked above it. */}
-        {activeTab !== 'Calendar' && activeTab !== 'Planner' && (
-          <header className="topbar">
-            <button
-              className="mobile-nav-btn mobile-left-btn"
-              onClick={() => setLeftSidebarOpen(!leftSidebarOpen)}
-              title="Toggle Navigation"
-              aria-label="Toggle Navigation"
-            >
-              <Menu size={20} />
-            </button>
-
-            {/* Models & Mode Selector (Left).
-                Model lists are fetched per provider — never hardcoded — so new
-                releases appear without a code change. See modelStore.ts. */}
-            <div className="topbar-selectors" ref={modelRef} style={{ position: 'relative' }}>
-              <ModelSelector
-                onChange={(m) => {
-                  setSelectedModel(m.name);
-                  // Picking a local model implies offline; a cloud model implies online.
-                  setIsOfflineMode(m.provider === 'local');
-                }}
-              />
+        <div className="panel shine">
+          {/* The panel header. Page name on the left, the controls that act on
+              this page on the right — the model picker included, since which
+              model answers is a property of the conversation, not of the app.
+              Calendar and Planner render their own header band, so they get
+              the bare panel rather than two stacked headers. */}
+          {activeTab !== 'Calendar' && activeTab !== 'Planner' && (
+            <div className="panel-head">
+              {/* Section pages write their own heading, and a fuller one — the
+                  panel would otherwise stack "Agents" above "AI Agents". */}
+              {(activeTab === 'Home' || activeTab === 'Chat') && (
+                <h1 className="panel-title">{activeTab === 'Home' ? 'Sakhi' : 'AI Chat'}</h1>
+              )}
+              <div className="panel-head-actions" ref={modelRef}>
+                {/* Followed the History panel out of the right column — it is
+                    the one action that panel carried that still has work to do. */}
+                {(activeTab === 'Home' || activeTab === 'Chat') && messages.length > 0 && (
+                  <button
+                    type="button"
+                    className="pill-action"
+                    onClick={() => {
+                      setMessages([]);
+                      setConversationId(undefined);
+                      setChatInput('');
+                    }}
+                  >
+                    <Plus size={16} strokeWidth={1.5} aria-hidden="true" />
+                    <span>New chat</span>
+                  </button>
+                )}
+                <ModelSelector
+                  onChange={(m) => {
+                    setSelectedModel(m.name);
+                    // Picking a local model implies offline; a cloud model implies online.
+                    setIsOfflineMode(m.provider === 'local');
+                  }}
+                />
+                <button
+                  type="button"
+                  className="icon-btn icon-btn--40"
+                  onClick={() => setModelModalOpen(true)}
+                  aria-label="Model and provider hub"
+                >
+                  <MoreVertical size={20} strokeWidth={1.5} aria-hidden="true" />
+                </button>
+              </div>
             </div>
-
-            {/* Topbar Right Controls: Single Online/Offline Mode Toggle + AnimatedThemeToggler */}
-            <div style={{ marginLeft: 'auto', display: 'flex', alignItems: 'center', gap: '10px' }}>
-              <button
-                className={`topbar-mode-btn ${isOfflineMode ? 'mode-offline' : 'mode-online'}`}
-                onClick={() => {
-                  setIsOfflineMode(prev => {
-                    const next = !prev;
-                    if (next) {
-                      if (localModels.length > 0 && !selectedModel.includes('(Local)')) {
-                        setSelectedModel(localModels[0]);
-                      }
-                      setModelDropdownOpen(true);
-                    }
-                    return next;
-                  });
-                }}
-                title={`Click to switch to ${isOfflineMode ? 'Online Mode' : 'Offline Mode'}`}
-              >
-                <span className="mode-dot" />
-                <span className="mode-label">{isOfflineMode ? 'Offline Mode' : 'Online Mode'}</span>
-              </button>
-
-              {/* Read replies aloud while typing. Kokoro was previously only
-                  reachable inside a voice call, so most of the time the
-                  speech engine was loaded and silent. */}
-              <button
-                type="button"
-                className={`topbar-mode-btn ${speakReplies ? 'mode-online' : ''}`}
-                onClick={() => setSpeakReplies(v => !v)}
-                aria-pressed={speakReplies}
-                title={speakReplies ? 'Replies are read aloud — click to mute' : 'Read replies aloud'}
-              >
-                {speakReplies ? <Volume2 size={14} /> : <VolumeX size={14} />}
-                <span className="mode-label">{speakReplies ? 'Voice On' : 'Voice Off'}</span>
-              </button>
-
-              <AnimatedThemeToggler theme={applied} onToggle={toggleTheme} />
-            </div>
-          </header>
-        )}
+          )}
 
         {/* Content column */}
-        <div className={`content-col ${(activeTab === 'Planner' || activeTab === 'Projects' || activeTab === 'Calendar' || activeTab === 'Tasks' || activeTab === 'Chat') ? 'content-col--full' : ''}`}>
+        {/* The section views are workspaces, not prose: they carry their own
+            header, their own scrolling band and their own padding, so they opt
+            out of the centred 940px measure the chat column uses. Leaving them
+            inside it was what squeezed the Books grid into a column narrower
+            than one book card. */}
+        <div className={`content-col ${FULL_BLEED_TABS.has(activeTab) ? 'content-col--full' : ''}`}>
           {activeTab === 'Planner' ? (
             <PlannerView
               tasks={plannerTasks}
@@ -1660,11 +2122,12 @@ export const App = () => {
               onOpen={(p) => {
                 setActiveProject(p);
                 // Opening a project drops you into its conversation.
-                if (p) setActiveTab('Home');
+                if (p) setActiveTab('Chat');
               }}
             />
           ) : activeTab === 'Books' ? (
             <BooksView
+              offlineMode={isOfflineMode}
               onAskAI={(prompt) => {
                 setChatInput(prompt);
                 setActiveTab('Home');
@@ -1695,61 +2158,41 @@ export const App = () => {
               webSearch={webSearch}
               onToggleWebSearch={setWebSearch}
               onOpenSettings={() => setActiveTab('Settings')}
+              activeProject={activeProject}
+              /* A contextual thread is filed against the conversation the
+                 passage was in, and runs on the model the user picked — so
+                 both have to reach the selection assistant inside ChatView. */
+              conversationId={conversationId}
+              model={getSelected()?.id}
+              provider={backendProvider(getSelected())}
             />
           ) : activeTab === 'Calendar' ? (
-            <CalendarView />
+            <CalendarView initialView={tabSection as CalendarViewMode | undefined} />
           ) : activeTab === 'Memory' ? (
             <MemorySectionView messages={messages} />
-          ) : activeTab === 'Tasks' ? (
-            <TasksSectionView />
           ) : activeTab === 'Agents' ? (
-            <AgentsSectionView />
+            <AgentsSectionView initialSection={tabSection ?? 'agents'} />
           ) : activeTab === 'Automations' ? (
             <AutomationsSectionView />
-          ) : activeTab === 'Tools' ? (
-            <ToolsSectionView />
           ) : activeTab === 'Integrations' ? (
             <IntegrationsSectionView />
           ) : (
             <>
-              {/* The greeting and the starter cards are a *welcome*, so they
-                  belong to an empty thread only. 'Home' and 'Chat' both land in
-                  this branch, so switching tabs never dismissed them: the
-                  answer appended underneath the hero and the screen ended up
-                  showing a greeting, three prompts and a reply all at once. */}
+              {/* The greeting is a *welcome*, so it belongs to an empty thread
+                  only. 'Home' and 'Chat' both land in this branch, so switching
+                  tabs never dismissed it: the answer appended underneath and the
+                  screen ended up showing a greeting and a reply at once. */}
               {messages.length === 0 && (
-                <>
-                  <div className="content-hero stagger-1">
-                    <h1 className="greeting-line-1">
-                      <span className="g-light">Good afternoon,</span>{' '}
-                      <span className="g-bold">Surya</span>
-                    </h1>
-                    <h2 className="greeting-line-2">
-                      <span className="g-light">What would you like to</span>{' '}
-                      <span className="g-bold">build today?</span>
-                    </h2>
-                  </div>
-
-                  <div className="cards-row stagger-2">
-                    {ACTION_CARDS.map((card, i) => (
-                      <button
-                        key={i}
-                        type="button"
-                        className="action-card"
-                        onClick={() => {
-                          setChatInput(card.prompt);
-                          setActiveTab('Chat');
-                          setLeftSidebarOpen(false);
-                        }}
-                        style={{ '--bloom-color': card.bloomColor } as React.CSSProperties}
-                      >
-                        <span className={`card-chip ${card.chipClass}`}>{card.chip}</span>
-                        <p className="card-body">{card.body}</p>
-                        <ArrowRight size={18} className="card-arrow" aria-hidden="true" />
-                      </button>
-                    ))}
-                  </div>
-                </>
+                <div className="content-hero stagger-1">
+                  <h1 className="greeting-line-1">
+                    <span className="g-light">Good afternoon,</span>{' '}
+                    <span className="g-bold">Surya</span>
+                  </h1>
+                  <h2 className="greeting-line-2">
+                    <span className="g-light">What would you like to</span>{' '}
+                    <span className="g-bold">build today?</span>
+                  </h2>
+                </div>
               )}
 
               {/* Live backend execution — planner stages, tool cards, thinking,
@@ -1764,18 +2207,31 @@ export const App = () => {
 
               {/* Compact Composer Chat Bar */}
               <div
-                className={`composer stagger-3 ${composerFocused ? 'composer--focused' : ''}`}
+                className={`composer stagger-3 ${composerFocused ? 'composer--focused' : ''} ${
+                  dictation.recording ? 'composer--recording' : ''
+                }`}
               >
+                {/* Dictation transcript above the input/footer */}
+                {dictation.recording && (
+                  <div className="cv-dictation-top" style={{ padding: '8px 12px 0 12px', color: dictation.recording ? 'rgba(255, 255, 255, 0.6)' : '#FFF', fontSize: '14px', lineHeight: '1.5', whiteSpace: 'pre-wrap', wordBreak: 'break-word', transition: 'color 0.3s ease' }}>
+                    {chatInput ? (
+                      <span>{chatInput}</span>
+                    ) : (
+                      <span style={{ opacity: 0.5, fontStyle: 'italic' }}>Listening...</span>
+                    )}
+                  </div>
+                )}
+
+                {/* 7.8 — the empty hero state gets a hint row above the box. */}
+                {messages.length === 0 && !dictation.recording && (
+                  <p className="composer-hint">
+                    <Sparkles size={18} strokeWidth={1.5} aria-hidden="true" />
+                    Start your request, and Sakhi will route it to the right agent.
+                  </p>
+                )}
+
                 <div className="cv-input-stack">
-                  {dictation.recording ? (
-                    <div className="composer-input cv-dictation-transcript" style={{ minHeight: '36px', padding: '6px 12px', color: 'rgba(255, 255, 255, 0.6)', opacity: 0.8, fontSize: '14px', lineHeight: '1.5', whiteSpace: 'pre-wrap', wordBreak: 'break-word', transition: 'all 0.2s ease' }}>
-                      {chatInput ? (
-                        <span>{chatInput}</span>
-                      ) : (
-                        <span style={{ opacity: 0.5, fontStyle: 'italic' }}>Listening...</span>
-                      )}
-                    </div>
-                  ) : (
+                  {!dictation.recording && (
                     <textarea
                       ref={textareaRef}
                       className="composer-input"
@@ -1801,15 +2257,30 @@ export const App = () => {
                     />
                   )}
                 </div>
-                <div className="composer-footer" style={{ alignItems: 'center' }}>
+                <div className="composer-footer">
                   <PlusMenu
                     onAttach={(a) => setAttachments((prev) => [...prev, ...a])}
                     webSearch={webSearch}
                     onToggleWebSearch={setWebSearch}
                     onOpenSettings={() => setActiveTab('Settings')}
                   />
+
+                  {/* Mode chip. Deep research is the one mode with a real
+                      backend switch behind it, so it is the one shown. */}
+                  {!dictation.recording && (
+                    <button
+                      type="button"
+                      className={`mode-chip ${webSearch ? 'mode-chip--on ring-active' : ''}`}
+                      onClick={() => setWebSearch(!webSearch)}
+                      aria-pressed={webSearch}
+                    >
+                      <Telescope size={18} strokeWidth={1.5} aria-hidden="true" />
+                      <span>Deep research</span>
+                    </button>
+                  )}
+
                   {dictation.recording && (
-                    <div className="composer-center-waveform" style={{ flex: 1, margin: '0 4px', height: '28px', display: 'flex', alignItems: 'center' }}>
+                    <div className="composer-center-waveform" style={{ flex: 1, margin: '0 4px', height: 28, display: 'flex', alignItems: 'center' }}>
                       <LiveWaveform
                         active={dictation.recording}
                         processing={dictation.transcribing}
@@ -1820,32 +2291,32 @@ export const App = () => {
                         sensitivity={4}
                         fadeEdges={false}
                         mode="static"
-                        barColor="var(--text-primary)"
+                        barColor="var(--waveform-color, var(--text-1))"
                       />
                     </div>
                   )}
 
-                  <div style={{ display: 'flex', gap: '8px', alignItems: 'center' }}>
+                  <div className="composer-footer-right">
                     {dictation.recording && (
                       <button
-                        className="btn-mic-discard"
+                        className="icon-btn"
                         type="button"
                         onClick={() => { dictation.stop(); setChatInput(''); }}
-                        title="Discard transcript"
                         aria-label="Discard transcript"
                       >
-                        <X size={15} strokeWidth={2} />
+                        <X size={18} strokeWidth={1.5} aria-hidden="true" />
                       </button>
                     )}
                     <button
                       className={`btn-mic ${dictation.recording ? 'active is-recording' : ''}`}
                       type="button"
                       onClick={dictation.toggle}
-                      title={dictation.recording ? 'Stop dictation' : 'Dictate into the box'}
                       aria-label={dictation.recording ? 'Stop dictation' : 'Dictate into the box'}
                       aria-pressed={dictation.recording}
                     >
-                      {dictation.recording ? <Square size={14} fill="currentColor" /> : <Mic size={18} strokeWidth={1.75} aria-hidden="true" />}
+                      {dictation.recording
+                        ? <Square size={16} strokeWidth={1.5} aria-hidden="true" />
+                        : <Mic size={20} strokeWidth={1.5} aria-hidden="true" />}
                     </button>
 
                     {!dictation.recording && (
@@ -1854,23 +2325,19 @@ export const App = () => {
                           className={`btn-mic ${isVoiceModeActive ? 'active' : ''}`}
                           type="button"
                           onClick={() => setIsVoiceModeActive(!isVoiceModeActive)}
-                          title="Hands-free voice conversation"
-                          aria-label="Voice conversation mode"
+                          aria-label="Hands-free voice conversation"
                           aria-pressed={isVoiceModeActive}
                         >
-                          <AudioLines size={18} strokeWidth={1.75} aria-hidden="true" />
+                          <AudioLines size={20} strokeWidth={1.5} aria-hidden="true" />
                         </button>
                         <button
-                          className={`btn-send ${chatInput.trim() ? 'is-ready' : 'is-hidden'}`}
+                          className="btn-send"
                           type="button"
                           onClick={() => handleSendMessage()}
                           disabled={!chatInput.trim()}
-                          tabIndex={chatInput.trim() ? 0 : -1}
-                          aria-hidden={!chatInput.trim()}
-                          title="Send message"
                           aria-label="Send message"
                         >
-                          <Send size={17} strokeWidth={1.9} />
+                          <SendHorizontal size={18} strokeWidth={1.5} aria-hidden="true" />
                         </button>
                       </>
                     )}
@@ -1879,8 +2346,11 @@ export const App = () => {
               </div>
             </>
           )}
+          </div>
         </div>
       </main>
+
+      </div>
 
       {/* Settings Modal View */}
       {activeTab === 'Settings' && (
@@ -1896,6 +2366,10 @@ export const App = () => {
           }}
           themePreference={preference}
           onThemeChange={setPreference}
+          /* Settings configures; the workspace is where you do the thing. Its
+             pointers out to Memory, Agents and Integrations navigate for real
+             rather than describing where to go. */
+          onNavigate={setActiveTab}
         />
       )}
 
@@ -2020,7 +2494,11 @@ export const App = () => {
         transcript={call.partial}
         callState={call.state}
         callError={call.error}
-        notice={call.notice}
+        /* A hands-free user cannot see the chat pane, so anything the backend
+           says about the turn — a rate-limited model, a substitution — has to
+           reach them here or not at all. The newest backend notice wins over
+           the recogniser's aside, which is the less urgent of the two. */
+        notice={session.notices[session.notices.length - 1]?.message ?? call.notice}
         onInterrupt={call.interrupt}
         isDark={applied === 'dark'}
         permissions={session.permissions}

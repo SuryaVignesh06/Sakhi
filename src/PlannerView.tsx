@@ -3,7 +3,7 @@ import {
   ArrowLeft, ArrowRight, Calendar as CalIcon, Check, CheckCircle2,
   Clock, Inbox, Pencil, Plus, Target, X,
 } from 'lucide-react';
-import type { Subtask, TaskItem } from './TasksView';
+import type { Subtask, TaskItem } from './taskTypes';
 import './PlannerView.css';
 
 /**

@@ -16,16 +16,79 @@ import { PcmRecorder, SAMPLE_RATE, transcribe } from './speech';
  */
 
 /**
- * Spoken forms to accept.
+ * Does this transcript contain the wake word?
  *
- * Matched WITHOUT word boundaries, because Moonshine frequently glues the
- * name to a neighbour ("heysakhi", "sakhicanyou"). Requiring  meant those
- * never matched. Recognisers also land on neighbours of any short name, and
- * refusing them makes the wake word feel broken — the cost of a false
- * positive here is only that a listening window opens.
+ * Recognisers do not hear "Sakhi". Measured against synthesised clips of the
+ * name on this machine, every engine returned a neighbour and none returned
+ * the name itself:
+ *
+ *     moonshine-base    "Hey sakai"
+ *     whisper-base.en   "Hey Sakai"
+ *     whisper-small.en  "Hey Sakai"     (8x slower, same miss)
+ *
+ * A bigger model does not fix this, and an ever-growing list of misspellings
+ * is a losing game: the previous alternation had fourteen entries and still
+ * missed "sakai", which is the single most common transcription.
+ *
+ * Matching is done on a consonant skeleton instead. Vowels, `h` and `y` carry
+ * almost no information in a short name and are exactly what a recogniser
+ * gets wrong, so they are dropped and the consonants compared:
+ *
+ *     sakhi sakai saki sockey psyche  ->  "sk"    accepted
+ *     key ki                          ->  "k"     accepted, but only ALONE
+ *     monkey                          ->  "mnk"   rejected
+ *     keyboard                        ->  "kbrd"  rejected
+ *
+ * "key" is what an isolated "Sakhi" comes back as often enough to be worth
+ * accepting, but only when it is the whole utterance -- otherwise every
+ * "keyboard" and "the key to this" would wake her.
  */
-const WAKE =
-  /(sakh?i|saakhi|sakk?i|sakhee|sakhy|shakh?i|zakh?i|sathi|saathi|sarkhi|sakshi|socky|soggy|psyche)/i;
+
+/** Consonants only, doubles collapsed: the part a recogniser gets right. */
+function skeleton(word: string): string {
+  const consonants = word
+    .toLowerCase()
+    .replace(/[^a-z]/g, '')
+    // c and k are one sound here, so "sockey" and "saki" collapse alike.
+    .replace(/c/g, 'k')
+    .replace(/[aeiouhy]/g, '');
+
+  /* Runs of the same letter are collapsed with a loop rather than a regex
+     backreference: the backreference was silently lost once already in
+     transit, which left the matcher quietly matching nothing. */
+  let out = '';
+  for (const ch of consonants) {
+    if (ch !== out[out.length - 1]) out += ch;
+  }
+  return out;
+}
+
+/** Skeletons that mean the name itself, wherever they appear. */
+const NAME_SKELETONS = new Set(['sk', 'sks', 'sgk', 'zk', 'skt', 'st']);
+
+/** Accepted only when the user said nothing else. */
+const LONE_SKELETONS = new Set(['k', 'g']);
+
+export function matchesWake(transcript: string): boolean {
+  const words = transcript.toLowerCase().split(/[^a-z]+/).filter(Boolean);
+  if (!words.length) return false;
+
+  for (const w of words) {
+    const s = skeleton(w);
+    if (!s) continue;
+    if (NAME_SKELETONS.has(s)) return true;
+    /* A bare "key" counts, but only as a one-word utterance -- optionally
+       after "hey", which is how people actually address her. */
+    if (
+      LONE_SKELETONS.has(s) &&
+      words.length <= 2 &&
+      (words.length === 1 || words[0] === 'hey')
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
 
 /**
  * Loudness below which we do not even bother transcribing.
@@ -146,7 +209,7 @@ export function useWakeWord(enabled: boolean, onWake: () => void) {
         .then((t) => {
           fails.current = 0;
           const said = t?.text ?? '';
-          if (!WAKE.test(said)) return;
+          if (!matchesWake(said)) return;
           if (Date.now() - lastFire.current < COOLDOWN_MS) return;
           lastFire.current = Date.now();
           // Clear so the trigger phrase is not re-detected next pass.

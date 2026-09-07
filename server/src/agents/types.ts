@@ -72,4 +72,14 @@ export interface AgentDefinition {
   connectionTools?: boolean;
   /** Appended to the system prompt when this agent runs. */
   brief: string;
+  /**
+   * Words that, in an imperative sentence, mean this agent.
+   *
+   * Read by `agents/router.ts` to pick a specialist before any model call.
+   * This is a shortcut, not the routing policy: it only fires when one agent
+   * leads decisively, and anything ambiguous still goes to the Supervisor.
+   * Keep entries specific — a keyword that appears in ordinary conversation
+   * costs more than it saves.
+   */
+  keywords?: string[];
 }

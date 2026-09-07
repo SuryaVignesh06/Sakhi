@@ -13,8 +13,17 @@ function extractText(html: string): string {
   return s.trim();
 }
 
-export async function discoverLinks(query: string, limit = 10): Promise<DiscoveryResult[]> {
-  hub.emit('discovery_start', { query });
+/**
+ * @param channel Which event stream these progress events belong to. Defaults
+ *   to the main conversation; a contextual "Ask Sakhi" turn passes its own, so
+ *   the favicons appear in the panel that asked rather than in the main thread.
+ */
+export async function discoverLinks(
+  query: string,
+  limit = 10,
+  channel?: string
+): Promise<DiscoveryResult[]> {
+  hub.emit('discovery_start', { query }, channel);
 
   try {
     const r = await fetch('https://html.duckduckgo.com/html/', {
@@ -48,10 +57,10 @@ export async function discoverLinks(query: string, limit = 10): Promise<Discover
       if (snips[i]) h.snippet = extractText(snips[i][1]).slice(0, 300);
     });
 
-    hub.emit('discovery_complete', { query, candidate_count: hits.length });
+    hub.emit('discovery_complete', { query, candidate_count: hits.length }, channel);
     return hits;
   } catch (error) {
-    hub.emit('discovery_complete', { query, candidate_count: 0 });
+    hub.emit('discovery_complete', { query, candidate_count: 0 }, channel);
     return [];
   }
 }

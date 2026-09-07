@@ -36,31 +36,32 @@
   --border-hover: rgba(255, 255, 255, 0.28);
 
   /* Accents - OpenAI Emerald */
-  --accent: #10A37F;
+  --accent: #E2E8F0;
   --accent-hover: #0D8F70;
-  --accent-soft: rgba(16, 163, 127, 0.14);
+  --accent-soft: rgba(226, 232, 240, 0.14);
 
-  --accent-mint: #10A37F;
+  --accent-mint: #E2E8F0;
   --accent-mint-deep: #0D8F70;
-  --accent-mint-pale: rgba(16, 163, 127, 0.14);
-  --accent-blue: #10A37F;
+  --accent-mint-pale: rgba(226, 232, 240, 0.14);
+  --accent-blue: #E2E8F0;
   --accent-blue-deep: #0D8F70;
-  --accent-blue-pale: rgba(16, 163, 127, 0.14);
+  --accent-blue-pale: rgba(226, 232, 240, 0.14);
   --accent-peach-pale: rgba(245, 158, 11, 0.14);
-  --accent-lime-pale: rgba(16, 163, 127, 0.14);
+  --accent-lime-pale: rgba(226, 232, 240, 0.14);
 
-  --aurora-magenta: #10A37F;
-  --aurora-violet: #10A37F;
-  --aurora-purple: #10A37F;
-  --aurora-glow: rgba(16, 163, 127, 0.14);
+  --aurora-magenta: #E2E8F0;
+  --aurora-violet: #E2E8F0;
+  --aurora-purple: #E2E8F0;
+  --aurora-glow: rgba(226, 232, 240, 0.14);
   --aurora-border: rgba(255, 255, 255, 0.12);
-  --aurora-cyan: #10A37F;
-  --aurora-blue: #10A37F;
+  --aurora-cyan: #E2E8F0;
+  --aurora-blue: #E2E8F0;
 
   --color-danger: #EF4444;
   --color-warning: #F59E0B;
   --color-success: #22C55E;
-  --status-online: #10A37F;
+  --status-online: #E2E8F0;
+  --waveform-color: #FFFFFF;
 
   /* Focus Ring */
   --focus-ring: 0 0 0 2px rgba(255, 255, 255, 0.35);
@@ -126,30 +127,30 @@
   --border-strong: rgba(0, 0, 0, 0.18);
   --border-hover: rgba(0, 0, 0, 0.30);
 
-  --accent: #10A37F;
+  --accent: #E2E8F0;
   --accent-hover: #0D8F70;
-  --accent-soft: rgba(16, 163, 127, 0.12);
-  --accent-mint: #10A37F;
+  --accent-soft: rgba(226, 232, 240, 0.12);
+  --accent-mint: #E2E8F0;
   --accent-mint-deep: #0D8F70;
-  --accent-mint-pale: rgba(16, 163, 127, 0.12);
-  --accent-blue: #10A37F;
+  --accent-mint-pale: rgba(226, 232, 240, 0.12);
+  --accent-blue: #E2E8F0;
   --accent-blue-deep: #0D8F70;
-  --accent-blue-pale: rgba(16, 163, 127, 0.12);
+  --accent-blue-pale: rgba(226, 232, 240, 0.12);
   --accent-peach-pale: rgba(245, 158, 11, 0.12);
-  --accent-lime-pale: rgba(16, 163, 127, 0.12);
+  --accent-lime-pale: rgba(226, 232, 240, 0.12);
 
-  --aurora-magenta: #10A37F;
-  --aurora-violet: #10A37F;
-  --aurora-purple: #10A37F;
-  --aurora-glow: rgba(16, 163, 127, 0.08);
+  --aurora-magenta: #E2E8F0;
+  --aurora-violet: #E2E8F0;
+  --aurora-purple: #E2E8F0;
+  --aurora-glow: rgba(226, 232, 240, 0.08);
   --aurora-border: rgba(0, 0, 0, 0.08);
-  --aurora-cyan: #10A37F;
-  --aurora-blue: #10A37F;
+  --aurora-cyan: #E2E8F0;
+  --aurora-blue: #E2E8F0;
 
   --color-danger: #EF4444;
   --color-warning: #F59E0B;
   --color-success: #22C55E;
-  --status-online: #10A37F;
+  --status-online: #E2E8F0;
 
   --focus-ring: 0 0 0 2px rgba(0, 0, 0, 0.35);
 
@@ -2608,13 +2609,13 @@ textarea {
   0% {
     transform: scale(0.9);
     opacity: 0.7;
-    box-shadow: 0 0 4px #10A37F;
+    box-shadow: 0 0 4px #E2E8F0;
   }
 
   100% {
     transform: scale(1.4);
     opacity: 1;
-    box-shadow: 0 0 14px #10A37F;
+    box-shadow: 0 0 14px #E2E8F0;
   }
 }
 
@@ -2643,7 +2644,7 @@ textarea {
 
 .voice-wave-bar {
   width: 3px;
-  background: #10A37F;
+  background: #E2E8F0;
   border-radius: 2px;
   animation: waveBar 0.8s infinite alternate ease-in-out;
 }
@@ -2676,7 +2677,7 @@ textarea {
 @keyframes waveBar {
   0% {
     transform: scaleY(0.4);
-    background: #10A37F;
+    background: #E2E8F0;
   }
 
   100% {
@@ -2688,17 +2689,17 @@ textarea {
 @keyframes sendBtnPaletteShift {
   0% {
     background-position: 0% 50%;
-    box-shadow: 0 0 22px rgba(16, 163, 127, 0.4), 0 4px 16px rgba(var(--shadow), 0.4);
+    box-shadow: 0 0 22px rgba(226, 232, 240, 0.4), 0 4px 16px rgba(var(--shadow), 0.4);
   }
 
   50% {
     background-position: 100% 50%;
-    box-shadow: 0 0 28px rgba(16, 163, 127, 0.6), 0 4px 16px rgba(var(--shadow), 0.4);
+    box-shadow: 0 0 28px rgba(226, 232, 240, 0.6), 0 4px 16px rgba(var(--shadow), 0.4);
   }
 
   100% {
     background-position: 0% 50%;
-    box-shadow: 0 0 22px rgba(16, 163, 127, 0.4), 0 4px 16px rgba(var(--shadow), 0.4);
+    box-shadow: 0 0 22px rgba(226, 232, 240, 0.4), 0 4px 16px rgba(var(--shadow), 0.4);
   }
 }
 
@@ -3048,6 +3049,26 @@ textarea {
   margin: -10px 0 6px 0;
 }
 
+/* Privacy & Security absorbed the Memory, Automation and Agents categories,
+   so it is long enough to need internal landmarks. A rule above the label
+   marks where one concern ends, without inventing a second heading level. */
+.settings-group-head {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+  margin: 14px 0 -4px 0;
+  padding-top: 14px;
+  border-top: 1px solid var(--border-subtle);
+}
+
+.settings-group-head:first-of-type {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: none;
+}
+
 .setting-row {
   display: flex;
   flex-direction: column;
@@ -3286,30 +3307,50 @@ textarea {
 }
 
 /* ──── PRODUCT-ORIENTED SIDEBAR SECTION VIEWS ────────────────────────────────────────── */
+/*
+ * Three bands: a header that stays put, a body that scrolls, and nothing else.
+ *
+ * The wrapper used to be `overflow: hidden` with the grid as a direct child,
+ * which meant the eighth agent card and everything after it was simply
+ * unreachable — clipped at the fold with no scrollbar to recover it. The clip
+ * belongs on the wrapper (so the header cannot be scrolled away) and the
+ * scroll belongs on the body.
+ */
 .nav-section-wrapper {
   display: flex;
   flex-direction: column;
-  gap: 16px;
   width: 100%;
-  max-width: 756px;
-  margin: 0 auto;
-  padding-bottom: 24px;
-  /* Fill the content-col so the chat-conversation-box can flex + scroll. */
+  height: 100%;
   flex: 1;
   min-height: 0;
   overflow: hidden;
 }
 
 .section-header-block {
+  flex: none;
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: 16px;
-  margin-bottom: 4px;
+  padding: 26px 32px 18px 32px;
+  border-bottom: 1px solid var(--border-subtle);
+}
+
+/* The scrolling band. Its own padding, so the header's bottom rule runs the
+   full width of the page rather than stopping short of it. */
+.section-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 20px 32px 36px 32px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
 }
 
 .section-header-title h2 {
-  font-size: 24px;
+  font-size: 22px;
   font-weight: 700;
   color: var(--text-primary);
   letter-spacing: -0.02em;
@@ -3318,8 +3359,53 @@ textarea {
 
 .section-header-title p {
   font-size: 13px;
+  line-height: 18px;
   color: var(--text-muted);
   margin: 0;
+  max-width: 62ch;
+}
+
+/* ─── WORKSPACE TABS ─────────────────────────────────────────────────
+   Two halves of one destination (Agents and its Tools), switched in place.
+   Sits under the page description so the heading still names the page and the
+   strip names the part of it you are looking at. */
+.workspace-tabs {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  margin-top: 14px;
+  padding: 3px;
+  border-radius: 10px;
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+}
+
+.workspace-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 14px;
+  border-radius: 7px;
+  background: transparent;
+  /* Transparent rather than none: the active tab carries a border, and
+     without this the strip resizes every time you switch. */
+  border: 1px solid transparent;
+  color: var(--text-muted);
+  font-size: 12.5px;
+  font-weight: 550;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease;
+}
+
+.workspace-tab:hover {
+  color: var(--text-primary);
+  background: var(--bg-hover);
+}
+
+.workspace-tab--active {
+  background: var(--bg-active);
+  border-color: var(--border-strong);
+  color: var(--text-primary);
 }
 
 .section-toolbar {
@@ -3391,25 +3477,25 @@ textarea {
   color: var(--text-primary);
 }
 
-/* Cards & Grid Containers */
+/* Cards & Grid Containers
+   auto-fill rather than a fixed two columns: a card whose title is "Structured
+   Output Validator" needs more than half of a narrow window, and the same
+   fixed pair that fits a 1400px screen crushes both cards at 900px. */
 .memory-grid,
 .agent-grid,
-.automation-grid,
-.tool-grid,
-.integration-grid {
+.tool-grid {
   display: grid;
-  grid-template-columns: repeat(2, 1fr);
-  gap: 12px;
+  grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 14px;
   width: 100%;
+  align-content: start;
 }
 
-@media (max-width: 900px) {
+@media (max-width: 720px) {
 
   .memory-grid,
   .agent-grid,
-  .automation-grid,
-  .tool-grid,
-  .integration-grid {
+  .tool-grid {
     grid-template-columns: 1fr;
   }
 }
@@ -3425,7 +3511,11 @@ textarea {
   display: flex;
   flex-direction: column;
   gap: 10px;
-  transition: all 0.18s ease;
+  /* Every card in a row ends at the same place, so the footers line up
+     regardless of how long each description runs. */
+  min-height: 158px;
+  min-width: 0;
+  transition: border-color 0.18s ease, background 0.18s ease, transform 0.18s ease;
 }
 
 .feature-glass-card:hover {
@@ -3435,11 +3525,19 @@ textarea {
   box-shadow: none;
 }
 
+/* A card the user created, marked by a rail rather than by "(Custom)" bolted
+   onto the end of its name. */
+.feature-glass-card--custom {
+  border-color: rgba(var(--ink), 0.22);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
 .card-top-row {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
-  gap: 8px;
+  gap: 10px;
+  min-width: 0;
 }
 
 .card-title-text {
@@ -3449,6 +3547,13 @@ textarea {
   display: flex;
   align-items: center;
   gap: 8px;
+  min-width: 0;
+  /* Long names wrap instead of pushing the status badge off the card. */
+  overflow-wrap: anywhere;
+}
+
+.card-title-text svg {
+  flex: none;
 }
 
 .card-desc-text {
@@ -3456,15 +3561,48 @@ textarea {
   line-height: 18px;
   color: var(--text-muted);
   margin: 0;
+  overflow-wrap: anywhere;
+}
+
+/* Three lines, then an ellipsis. Card height is what keeps a grid legible;
+   one verbose description should not set it for the whole row. */
+.card-desc-text--clamp {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }
 
 .card-bottom-actions {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 10px;
   margin-top: auto;
-  padding-top: 6px;
+  padding-top: 10px;
   border-top: 1px solid rgba(var(--ink), 0.08);
+}
+
+.card-meta-text {
+  font-size: 11px;
+  color: var(--text-muted);
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.card-action-group {
+  display: flex;
+  gap: 6px;
+  flex: none;
+}
+
+.card-action-group .btn-secondary {
+  height: 26px;
+  padding: 0 10px;
+  font-size: 11px;
 }
 
 /* Status Badges */
@@ -3472,12 +3610,41 @@ textarea {
   font-size: 10.5px;
   font-weight: 700;
   letter-spacing: 0.04em;
-  padding: 2px 8px;
+  padding: 3px 8px;
   border-radius: 6px;
   text-transform: uppercase;
-  display: flex;
+  display: inline-flex;
   align-items: center;
   gap: 5px;
+  flex: none;
+  white-space: nowrap;
+}
+
+/* The dot carries the state at a glance; the word confirms it. */
+.status-badge::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+  flex: none;
+}
+
+.status-badge.running::before,
+.status-badge.active::before,
+.status-badge.connected::before {
+  background: var(--color-success);
+  box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.16);
+}
+
+.status-badge.idle::before {
+  background: var(--color-warning);
+}
+
+.status-badge.disabled::before,
+.status-badge.disconnected::before,
+.status-badge.paused::before {
+  background: var(--text-faint);
 }
 
 .status-badge.running,
@@ -3500,6 +3667,187 @@ textarea {
   background: rgba(var(--ink), 0.05);
   color: var(--text-muted);
   border: 1px solid rgba(var(--ink), 0.12);
+}
+
+/* ──── SECTION FORMS (create an agent, create a tool) ────────────────────────
+   These were built from inline styles with literal colours — white text on
+   rgba(0,0,0,0.2) — which is invisible in the light theme. Everything here is
+   a token, so both themes get the same form. */
+.section-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px;
+  border-radius: 16px;
+  background: rgba(var(--ink), 0.04);
+  border: 1px solid var(--border-subtle);
+}
+
+.section-form-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+  margin: 0;
+}
+
+/* Two per row where there is room, one where there is not. */
+.form-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 14px;
+}
+
+.form-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.form-field label {
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-secondary);
+}
+
+.form-field input,
+.form-field textarea,
+.form-field select {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 9px 12px;
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 19px;
+  color: var(--text-primary);
+  background: rgba(var(--ink), 0.05);
+  border: 1px solid var(--border-subtle);
+  border-radius: 10px;
+  outline: none;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.form-field textarea {
+  resize: vertical;
+  min-height: 68px;
+}
+
+.form-field input::placeholder,
+.form-field textarea::placeholder {
+  color: var(--text-faint);
+}
+
+.form-field input:focus,
+.form-field textarea:focus,
+.form-field select:focus {
+  border-color: var(--border-hover);
+  background: rgba(var(--ink), 0.08);
+}
+
+/* The option list is drawn by the OS, which does not read our tokens — so the
+   select itself has to name colours the native popup can use. */
+.form-field select option {
+  background: var(--bg-secondary);
+  color: var(--text-primary);
+}
+
+.form-field--mono input,
+.form-field--mono textarea {
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  font-size: 12px;
+}
+
+.form-hint {
+  font-size: 11.5px;
+  color: var(--text-faint);
+  margin: 0;
+}
+
+.form-actions {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+/* ──── EMPTY STATE ──────────────────────────────────────────────────────── */
+.section-empty {
+  grid-column: 1 / -1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 40px 24px;
+  border-radius: 16px;
+  border: 1px dashed rgba(var(--ink), 0.16);
+  color: var(--text-muted);
+  text-align: center;
+}
+
+.section-empty strong {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.section-empty span {
+  font-size: 12.5px;
+}
+
+.section-empty-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  margin: 4px 0 0 0;
+}
+
+.section-empty-note {
+  font-size: 12.5px;
+  line-height: 1.55;
+  max-width: 46ch;
+  margin: 0;
+}
+
+/* The phrasings that route straight to an agent, shown on its card. */
+.route-chip-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.route-chip {
+  font-size: 10.5px;
+  line-height: 15px;
+  font-family: 'JetBrains Mono', ui-monospace, monospace;
+  color: var(--text-secondary);
+  background: rgba(var(--ink), 0.07);
+  border: 1px solid rgba(var(--ink), 0.1);
+  border-radius: 6px;
+  padding: 2px 7px;
+  white-space: nowrap;
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* A quiet label above each band of cards, so "yours" and "built in" are not
+   one undifferentiated wall. */
+.section-group-label {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-faint);
+  margin: 4px 0 0 0;
+}
+
+.section-group-label::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: rgba(var(--ink), 0.08);
 }
 
 /* Task Cards */
@@ -4067,8 +4415,7 @@ textarea {
   }
 
   .cards-row,
-  .composer,
-  .nav-section-wrapper {
+  .composer {
     max-width: 680px;
   }
 }
@@ -4178,8 +4525,12 @@ textarea {
     max-width: 100%;
   }
 
-  .nav-section-wrapper {
-    max-width: 100%;
+  .section-header-block {
+    padding: 20px 18px 14px 18px;
+  }
+
+  .section-scroll {
+    padding: 16px 18px 28px 18px;
   }
 }
 
@@ -4243,11 +4594,17 @@ textarea {
 
   .section-header-block {
     flex-direction: column;
-    gap: 8px;
+    align-items: stretch;
+    gap: 12px;
+    padding: 16px 14px 12px 14px;
+  }
+
+  .section-scroll {
+    padding: 14px 14px 24px 14px;
   }
 
   .section-header-title h2 {
-    font-size: 20px;
+    font-size: 19px;
   }
 
   .section-toolbar {
@@ -4261,9 +4618,7 @@ textarea {
 
   .memory-grid,
   .agent-grid,
-  .automation-grid,
-  .tool-grid,
-  .integration-grid {
+  .tool-grid {
     grid-template-columns: 1fr !important;
   }
 
@@ -8206,7 +8561,6 @@ button:active,
   position: relative !important;
   z-index: 50 !important;
   flex-shrink: 0 !important;
-  transition: width 280ms cubic-bezier(0.16, 1, 0.3, 1) !important;
   overflow: visible !important;
   background: transparent !important;
   border: none !important;
@@ -8217,12 +8571,12 @@ button:active,
   display: none !important;
 }
 
-.app-shell .sidebar:hover,
-.app-shell .sidebar:focus-within {
-  width: var(--rail-w-open) !important;
-}
-
 .app-shell .sidebar-liquid-inner {
+  position: absolute !important;
+  top: 0 !important;
+  left: 0 !important;
+  width: var(--rail-w) !important;
+  transition: width 280ms cubic-bezier(0.16, 1, 0.3, 1), padding 260ms ease !important;
   display: flex !important;
   flex-direction: column !important;
   /* Not space-between. The nav region owns the slack via `flex: 1`, which
@@ -8237,8 +8591,8 @@ button:active,
   overflow: hidden !important;
 }
 
-.app-shell .sidebar:hover .sidebar-liquid-inner,
-.app-shell .sidebar:focus-within .sidebar-liquid-inner {
+.app-shell .sidebar:hover .sidebar-liquid-inner {
+  width: var(--rail-w-open) !important;
   padding: 16px 12px 12px !important;
 }
 
@@ -8256,8 +8610,7 @@ button:active,
   background: transparent !important;
 }
 
-.app-shell .sidebar:hover .sidebar-header,
-.app-shell .sidebar:focus-within .sidebar-header {
+.app-shell .sidebar:hover .sidebar-header {
   justify-content: flex-start !important;
   padding: 0 8px !important;
 }
@@ -8273,8 +8626,7 @@ button:active,
   box-shadow: none !important;
 }
 
-.app-shell .sidebar:hover .sidebar-brand,
-.app-shell .sidebar:focus-within .sidebar-brand {
+.app-shell .sidebar:hover .sidebar-brand {
   justify-content: flex-start !important;
 }
 
@@ -8304,8 +8656,7 @@ button:active,
   white-space: nowrap !important;
 }
 
-.app-shell .sidebar:hover .sidebar-brand-name,
-.app-shell .sidebar:focus-within .sidebar-brand-name {
+.app-shell .sidebar:hover .sidebar-brand-name {
   display: inline-block !important;
 }
 
@@ -8379,20 +8730,17 @@ button:active,
   transition: max-width 260ms cubic-bezier(0.16, 1, 0.3, 1), opacity 160ms ease;
 }
 
-.app-shell .sidebar:hover .nav-group-label span,
-.app-shell .sidebar:focus-within .nav-group-label span {
+.app-shell .sidebar:hover .nav-group-label span {
   max-width: 180px;
   opacity: 1;
 }
 
-.app-shell .sidebar:hover .nav-group-label::before,
-.app-shell .sidebar:focus-within .nav-group-label::before {
+.app-shell .sidebar:hover .nav-group-label::before {
   flex: 0 0 0;
   opacity: 0;
 }
 
-.app-shell .sidebar:hover .nav-group:first-child .nav-group-label,
-.app-shell .sidebar:focus-within .nav-group:first-child .nav-group-label {
+.app-shell .sidebar:hover .nav-group:first-child .nav-group-label {
   height: 22px;
 }
 
@@ -8431,9 +8779,7 @@ button:active,
 }
 
 .app-shell .sidebar:hover .nav-item,
-.app-shell .sidebar:hover .nav-item--active,
-.app-shell .sidebar:focus-within .nav-item,
-.app-shell .sidebar:focus-within .nav-item--active {
+.app-shell .sidebar:hover .nav-item--active {
   width: 100% !important;
   margin: 0 !important;
   justify-content: flex-start !important;
@@ -8468,8 +8814,7 @@ button:active,
   transition: opacity 160ms ease;
 }
 
-.app-shell .sidebar:hover .nav-item--active::before,
-.app-shell .sidebar:focus-within .nav-item--active::before {
+.app-shell .sidebar:hover .nav-item--active::before {
   opacity: 1;
 }
 
@@ -8491,8 +8836,7 @@ button:active,
   text-overflow: ellipsis !important;
 }
 
-.app-shell .sidebar:hover .nav-text,
-.app-shell .sidebar:focus-within .nav-text {
+.app-shell .sidebar:hover .nav-text {
   display: inline-block !important;
 }
 
@@ -8502,8 +8846,7 @@ button:active,
   margin: 8px auto 6px !important;
 }
 
-.app-shell .sidebar:hover .nav-item--foot,
-.app-shell .sidebar:focus-within .nav-item--foot {
+.app-shell .sidebar:hover .nav-item--foot {
   margin: 8px 0 6px !important;
 }
 
@@ -8543,8 +8886,7 @@ button:active,
   background: rgba(var(--ink), 0.05) !important;
 }
 
-.app-shell .sidebar:hover .account-card,
-.app-shell .sidebar:focus-within .account-card {
+.app-shell .sidebar:hover .account-card {
   justify-content: flex-start !important;
   padding: 6px !important;
 }
@@ -8569,8 +8911,7 @@ button:active,
   display: none !important;
 }
 
-.app-shell .sidebar:hover .account-info,
-.app-shell .sidebar:focus-within .account-info {
+.app-shell .sidebar:hover .account-info {
   display: flex !important;
   flex-direction: column !important;
   align-items: flex-start !important;
@@ -8580,8 +8921,7 @@ button:active,
   flex: 1 !important;
 }
 
-.app-shell .sidebar:hover .account-chevron,
-.app-shell .sidebar:focus-within .account-chevron {
+.app-shell .sidebar:hover .account-chevron {
   display: block !important;
   color: rgba(var(--ink), 0.45) !important;
   flex-shrink: 0 !important;

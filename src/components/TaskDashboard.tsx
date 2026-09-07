@@ -1,5 +1,5 @@
 import { useMemo } from 'react';
-import type { TaskItem } from '../TasksView';
+import type { TaskItem } from '../taskTypes';
 import './TaskDashboard.css';
 
 /**

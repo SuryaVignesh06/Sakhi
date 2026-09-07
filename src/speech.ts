@@ -11,7 +11,13 @@ import { API_BASE } from './api';
 
 export const SAMPLE_RATE = 16_000;
 
-export type SttEngine = 'moonshine' | 'parakeet';
+/**
+ * `online` asks the backend for the best recogniser it has a key for —
+ * Parakeet, else Gemini, else the local model. The client deliberately does
+ * not choose between them: naming `parakeet` on a machine with no NVIDIA key
+ * is what made every utterance fall back to the small local model in silence.
+ */
+export type SttEngine = 'moonshine' | 'parakeet' | 'gemini' | 'deepgram' | 'online';
 
 export interface Transcript {
   text: string;
@@ -67,6 +73,34 @@ export class PcmRecorder {
     mute.connect(this.ctx.destination);
   }
 
+  /** Samples buffered right now. Cheap — no copy. */
+  get length(): number {
+    let n = 0;
+    for (const c of this.chunks) n += c.length;
+    return n;
+  }
+
+  /**
+   * The most recent `n` samples.
+   *
+   * The VAD reads a frame every few tens of milliseconds; doing that with
+   * `peek()` would copy the entire utterance each time, so a 30-second turn
+   * would spend most of its CPU memcpy-ing audio it had already looked at.
+   * This walks back from the end and copies only the frame.
+   */
+  tail(n: number): Float32Array {
+    if (n <= 0) return new Float32Array(0);
+    const out = new Float32Array(Math.min(n, this.length));
+    let at = out.length;
+    for (let i = this.chunks.length - 1; i >= 0 && at > 0; i--) {
+      const c = this.chunks[i];
+      const take = Math.min(at, c.length);
+      out.set(c.subarray(c.length - take), at - take);
+      at -= take;
+    }
+    return out;
+  }
+
   /** Everything captured so far, without stopping. */
   peek(): Float32Array {
     const total = this.chunks.reduce((n, c) => n + c.length, 0);
@@ -117,11 +151,26 @@ export class PcmRecorder {
 
 /* ─── RECOGNITION ─────────────────────────────────────────────────── */
 
-/** Rough loudness gate: silence is not worth a round trip to a model. */
+/**
+ * Rough loudness gate: silence is not worth a round trip to a model.
+ *
+ * Measured on the LOUDEST tenth of a second rather than on the mean. A mean
+ * over the whole buffer is dragged down by the pre-roll and by the pauses
+ * between words, so a short phrase inside a few seconds of quiet scored under
+ * the threshold and was thrown away — which is what stopped live partials from
+ * ever appearing for anyone who does not shout.
+ */
 function hasSpeech(pcm: Float32Array): boolean {
-  let sum = 0;
-  for (let i = 0; i < pcm.length; i++) sum += pcm[i] * pcm[i];
-  return Math.sqrt(sum / Math.max(1, pcm.length)) > 0.005;
+  if (!pcm.length) return false;
+  const win = Math.min(pcm.length, Math.round(SAMPLE_RATE * 0.1));
+  let peak = 0;
+  for (let start = 0; start + win <= pcm.length; start += win) {
+    let sum = 0;
+    for (let i = start; i < start + win; i++) sum += pcm[i] * pcm[i];
+    const rms = Math.sqrt(sum / win);
+    if (rms > peak) peak = rms;
+  }
+  return peak > 0.008;
 }
 
 export async function transcribe(

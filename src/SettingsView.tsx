@@ -1,10 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { 
-  Settings as SettingsIcon, Cpu, Sliders, Volume2, Bot, ShieldCheck, 
-  HardDrive, Palette, Lock, Code, Info, ChevronRight, Check, X, Folder, Key, Trash2, Download, RefreshCw, Plug
+import {
+  Settings as SettingsIcon, Cpu, Volume2, Bot,
+  Palette, Lock, Code, Info, ChevronRight, Check, X, Folder, Key, Trash2, Download, RefreshCw
 } from 'lucide-react';
 import { SystemMetrics } from './types';
-import { ConnectionsPanel } from './components/Connections/ConnectionsPanel';
 import { fetchAgents, type AgentInfo } from './api';
 
 /**
@@ -25,11 +24,64 @@ const NotWired: React.FC<{ note: string; children: React.ReactNode }> = ({ note,
   </>
 );
 
+/**
+ * Categories that used to exist here and where they went.
+ *
+ * Each of these was a second, weaker copy of a workspace page: an Agents list
+ * you could read but not edit, a Memory panel next to a Memory page, a
+ * Connections panel under a different name from Integrations. The controls
+ * that were genuinely configuration moved into Privacy & Security; the rest
+ * moved out to the page that owns the feature. Opening an old category id
+ * still resolves rather than rendering nothing.
+ */
+const CATEGORY_ALIASES: Record<string, string> = {
+  Memory: 'Privacy & Security',
+  Automation: 'Privacy & Security',
+  Agents: 'Privacy & Security',
+};
+
+/**
+ * Retired categories whose replacement is not in Settings at all.
+ *
+ * Connections was never a setting — it was the Integrations page filed in the
+ * wrong drawer — so opening it leaves Settings rather than resolving to some
+ * approximate panel here.
+ */
+const CATEGORY_DESTINATIONS: Record<string, string> = {
+  Connections: 'Integrations',
+};
+
+/**
+ * A pointer out to the page that owns a feature, rather than a second copy of
+ * it. Hoisted to module scope: declared inside the component it would be a new
+ * component type on every render, remounting the row and dropping focus from
+ * its button mid-interaction.
+ */
+const CanonicalLink: React.FC<{
+  label: string;
+  note: string;
+  onOpen: () => void;
+}> = ({ label, note, onOpen }) => (
+  <div className="setting-row toggle-row">
+    <div>
+      <label>{label}</label>
+      <p className="setting-desc">{note}</p>
+    </div>
+    <button className="btn-secondary" onClick={onOpen}>
+      Open <ChevronRight size={13} />
+    </button>
+  </div>
+);
+
 interface SettingsViewProps {
   onClose: () => void;
   metrics: SystemMetrics;
   themePreference?: 'light' | 'dark' | 'system';
   onThemeChange?: (theme: 'light' | 'dark' | 'system') => void;
+  /** Opens a workspace destination and closes Settings. */
+  onNavigate?: (tab: string) => void;
+  /** Deep link into one category. Retired ids resolve via CATEGORY_ALIASES. */
+  initialCategory?: string;
 }
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
@@ -37,13 +89,40 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   metrics,
   themePreference,
   onThemeChange,
+  onNavigate,
+  initialCategory = 'General',
 }) => {
-  const [activeCategory, setActiveCategory] = useState<string>('General');
+  const [activeCategory, setActiveCategory] = useState<string>(() =>
+    CATEGORY_DESTINATIONS[initialCategory]
+      ? 'General'
+      : CATEGORY_ALIASES[initialCategory] ?? initialCategory,
+  );
 
-  /* The real specialists, read from the backend registry. */
+  /* Settings never manages a feature the workspace owns — it sends you there.
+     Falls back to closing if the host gave us no way to navigate, which still
+     beats a button that appears to do nothing. */
+  const goTo = React.useCallback(
+    (tab: string) => {
+      if (onNavigate) onNavigate(tab);
+      else onClose();
+    },
+    [onNavigate, onClose],
+  );
+
+  /* A deep link to a category that left Settings entirely forwards on arrival
+     instead of quietly landing on General and losing what was asked for. */
+  useEffect(() => {
+    const dest = CATEGORY_DESTINATIONS[initialCategory];
+    if (dest) goTo(dest);
+    // Only ever on the initial link — re-running would fight the user's clicks.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  /* The real specialists, read from the backend registry. Privacy & Security
+     names them when describing what tool permissions apply to. */
   const [agentRoster, setAgentRoster] = useState<AgentInfo[]>([]);
   useEffect(() => {
-    if (activeCategory === 'Agents' && agentRoster.length === 0) {
+    if (activeCategory === 'Privacy & Security' && agentRoster.length === 0) {
       void fetchAgents().then(setAgentRoster);
     }
   }, [activeCategory, agentRoster.length]);
@@ -218,16 +297,16 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     showLiveCaptions: true
   });
 
+  /* Seven, down from eleven. The four that went — Connections, Agents,
+     Automation, Memory — were each the configuration half of a page that
+     already exists in the sidebar; their controls are in Privacy & Security
+     and their content is where you work with it. */
   const categories = [
     { id: 'General', icon: SettingsIcon },
     { id: 'AI Models', icon: Bot },
-    { id: 'Connections', icon: Plug },
     { id: 'Voice', icon: Volume2 },
-    { id: 'Agents', icon: Sliders },
-    { id: 'Automation', icon: ShieldCheck },
-    { id: 'Memory', icon: HardDrive },
-    { id: 'Appearance', icon: Palette },
     { id: 'Privacy & Security', icon: Lock },
+    { id: 'Appearance', icon: Palette },
     { id: 'Developer', icon: Code },
     { id: 'About', icon: Info }
   ];
@@ -270,17 +349,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
 
           {/* Category Content Area */}
           <div className="settings-category-content">
-            {activeCategory === 'Connections' && (
-              <div className="settings-section">
-                <h3>Connections</h3>
-                <p className="section-sub">
-                  Connect an app and Sakhi asks it what it can do. Those actions join
-                  its toolset, so you can just say what you want done.
-                </p>
-                <ConnectionsPanel />
-              </div>
-            )}
-
             {activeCategory === 'General' && (
               <div className="settings-section">
                 <h3>General</h3>
@@ -456,7 +524,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     {keysSaved ? ' API Keys Saved!' : 'Save API Keys'}
                   </button>
                   {keyStatusMsg && (
-                    <span style={{ fontSize: '12.5px', color: keyStatusMsg.includes('Invalid') || keyStatusMsg.includes('Failed') ? '#EF4444' : '#10A37F' }}>
+                    <span style={{ fontSize: '12.5px', color: keyStatusMsg.includes('Invalid') || keyStatusMsg.includes('Failed') ? '#EF4444' : '#E2E8F0' }}>
                       {keyStatusMsg}
                     </span>
                   )}
@@ -541,85 +609,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
             )}
 
-            {activeCategory === 'Agents' && (
-              <div className="settings-section">
-                <h3>Agents</h3>
-                <p className="section-sub">
-                  The specialists the Supervisor routes work to. An agent is a scope — what
-                  makes the Browser agent a browser agent is that it can drive a browser
-                  and cannot touch your files.
-                </p>
-
-                {/* Read from the backend registry rather than hardcoded. The list
-                    that used to live here named seven agents that matched no code,
-                    with toggles that switched nothing. */}
-                {agentRoster.length === 0 ? (
-                  <p className="setting-desc">
-                    Can't reach the backend, so the agent list can't be loaded.
-                  </p>
-                ) : (
-                  agentRoster.map(a => (
-                    <div key={a.name} className="setting-row">
-                      <div>
-                        <label>{a.title}</label>
-                        <p className="setting-desc">{a.purpose}</p>
-                        <p className="setting-desc" style={{ opacity: 0.75, marginTop: 4 }}>
-                          Tools: {a.tools.join(', ')}
-                          {a.usesConnectedApps && ' · plus your connected apps'}
-                        </p>
-                      </div>
-                    </div>
-                  ))
-                )}
-              </div>
-            )}
-
-            {activeCategory === 'Automation' && (
-              <div className="settings-section">
-                <h3>Automation & OS Control</h3>
-                <p className="section-sub">Permissions for operating system and browser control</p>
-
-                <NotWired note="Automation is governed by the per-tool permission gate today — you're asked before anything writes to your machine. These switches aren't connected to that yet, so an autonomy setting lives here in a later build.">
-                  {Object.entries(automation).map(([key, val]) => (
-                    <div key={key} className="setting-row toggle-row">
-                      <div>
-                        <label style={{ textTransform: 'capitalize' }}>{key.replace(/([A-Z])/g, ' $1')}</label>
-                      </div>
-                      <button className={`toggle-btn ${val ? 'on' : ''}`} disabled>
-                        {val ? 'ON' : 'OFF'}
-                      </button>
-                    </div>
-                  ))}
-                </NotWired>
-              </div>
-            )}
-
-            {activeCategory === 'Memory' && (
-              <div className="settings-section">
-                <h3>Memory & Context</h3>
-                <p className="section-sub">Manage persistent memory and conversation storage</p>
-
-                {Object.entries(memorySettings).map(([key, val]) => (
-                  <div key={key} className="setting-row toggle-row">
-                    <div>
-                      <label style={{ textTransform: 'capitalize' }}>{key.replace(/([A-Z])/g, ' $1')}</label>
-                    </div>
-                    <button 
-                      className={`toggle-btn ${val ? 'on' : ''}`}
-                      onClick={() => setMemorySettings(prev => ({ ...prev, [key]: !val }))}
-                    >
-                      {val ? 'ON' : 'OFF'}
-                    </button>
-                  </div>
-                ))}
-
-                <div className="setting-row-btns" style={{ marginTop: '12px' }}>
-                  <button className="btn-secondary" onClick={handleExportMemory}><Download size={14} /> Export Memory</button>
-                  <button className="btn-danger" onClick={handleDeleteAllMemory}><Trash2 size={14} /> Delete All Memory</button>
-                </div>
-              </div>
-            )}
-
             {activeCategory === 'Appearance' && (
               <div className="settings-section">
                 <h3>Appearance & Theme</h3>
@@ -680,17 +669,29 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               </div>
             )}
 
+            {/**
+              * The control room for everything the workspace pages let you do.
+              *
+              * Memory, Automation and Agents each had their own category here,
+              * duplicating a sidebar page. What survived the merge is only what
+              * answers "how should Sakhi behave" — the toggles, the retention,
+              * the permission gate. What each memory says and which agents exist
+              * are questions for their pages, linked from the top.
+              */}
             {activeCategory === 'Privacy & Security' && (
               <div className="settings-section">
                 <h3>Privacy & Security</h3>
-                <p className="section-sub">Data protection and offline operation modes</p>
+                <p className="section-sub">
+                  What Sakhi is allowed to keep, and what it is allowed to touch.
+                </p>
 
+                <h4 className="settings-group-head">Data</h4>
                 {Object.entries(privacy).map(([key, val]) => (
                   <div key={key} className="setting-row toggle-row">
                     <div>
                       <label style={{ textTransform: 'capitalize' }}>{key.replace(/([A-Z])/g, ' $1')}</label>
                     </div>
-                    <button 
+                    <button
                       className={`toggle-btn ${val ? 'on' : ''}`}
                       onClick={() => setPrivacy(prev => ({ ...prev, [key]: !val }))}
                     >
@@ -699,6 +700,35 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   </div>
                 ))}
 
+                {/* ── Memory, moved from its own category ─────────────── */}
+                <h4 className="settings-group-head">Memory</h4>
+                <CanonicalLink
+                  label="Your memories"
+                  note="Read, search, edit and forget individual memories."
+                  onOpen={() => goTo('Memory')}
+                />
+
+                {Object.entries(memorySettings).map(([key, val]) => (
+                  <div key={key} className="setting-row toggle-row">
+                    <div>
+                      <label style={{ textTransform: 'capitalize' }}>{key.replace(/([A-Z])/g, ' $1')}</label>
+                    </div>
+                    <button
+                      className={`toggle-btn ${val ? 'on' : ''}`}
+                      onClick={() => setMemorySettings(prev => ({ ...prev, [key]: !val }))}
+                    >
+                      {val ? 'ON' : 'OFF'}
+                    </button>
+                  </div>
+                ))}
+
+                <div className="setting-row-btns" style={{ marginTop: '12px' }}>
+                  <button className="btn-secondary" onClick={handleExportMemory}><Download size={14} /> Export Memory</button>
+                  <button className="btn-danger" onClick={handleDeleteAllMemory}><Trash2 size={14} /> Delete All Memory</button>
+                </div>
+
+                {/* ── Tool & agent permissions, moved from Automation ─── */}
+                <h4 className="settings-group-head">Permissions</h4>
                 <div className="setting-row">
                   <label>Permission Requests</label>
                   <select className="setting-select" defaultValue="Always Ask">
@@ -708,6 +738,43 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   </select>
                 </div>
 
+                <p className="setting-desc" style={{ marginBottom: 8 }}>
+                  Every tool that writes to your machine asks before it runs
+                  {agentRoster.length > 0 && `, across all ${agentRoster.length} agents`}.
+                  Read-only tools don't — prompts that fire on harmless things
+                  train you to click Allow without looking.
+                </p>
+
+                <CanonicalLink
+                  label="Tool permissions"
+                  note="Which tools exist, who can use them, and which ones stop to ask."
+                  onOpen={() => goTo('Tools')}
+                />
+                <CanonicalLink
+                  label="Agents"
+                  note="Create, edit and scope the specialists that run your work."
+                  onOpen={() => goTo('Agents')}
+                />
+                <CanonicalLink
+                  label="Connected accounts"
+                  note="External services connected to Sakhi, and what each may do."
+                  onOpen={() => goTo('Integrations')}
+                />
+
+                <NotWired note="These per-capability switches aren't connected to the permission gate yet, so they report what the gate does rather than changing it.">
+                  {Object.entries(automation).map(([key, val]) => (
+                    <div key={key} className="setting-row toggle-row">
+                      <div>
+                        <label style={{ textTransform: 'capitalize' }}>{key.replace(/([A-Z])/g, ' $1')}</label>
+                      </div>
+                      <button className={`toggle-btn ${val ? 'on' : ''}`} disabled>
+                        {val ? 'ON' : 'OFF'}
+                      </button>
+                    </div>
+                  ))}
+                </NotWired>
+
+                <h4 className="settings-group-head">Your data</h4>
                 <div className="setting-row-btns" style={{ marginTop: '12px' }}>
                   <button className="btn-secondary"><Download size={14} /> Export Data</button>
                   <button className="btn-danger"><Trash2 size={14} /> Delete Data</button>
@@ -723,7 +790,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 {/* System & Hardware Metrics Panel */}
                 <div className="card-panel" style={{ marginBottom: '14px' }}>
                   <div className="card-title">
-                    <Cpu size={15} color="#10A37F" /> System & Hardware Telemetry
+                    <Cpu size={15} color="#E2E8F0" /> System & Hardware Telemetry
                   </div>
 
                   <div className="metric-box">
@@ -742,7 +809,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       <span className="metric-val">{metrics.mem}%</span>
                     </div>
                     <div className="progress-bar-bg">
-                      <div className="progress-bar-fill" style={{ width: `${Math.min(metrics.mem, 100)}%`, background: metrics.mem > 80 ? '#f59e0b' : '#10A37F' }} />
+                      <div className="progress-bar-fill" style={{ width: `${Math.min(metrics.mem, 100)}%`, background: metrics.mem > 80 ? '#f59e0b' : '#E2E8F0' }} />
                     </div>
                   </div>
 

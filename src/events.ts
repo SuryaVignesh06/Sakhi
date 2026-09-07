@@ -18,7 +18,22 @@ export interface Envelope<T extends string = string, P = unknown> {
   type: T;
   timestamp: number;
   payload: P;
+  /**
+   * Which conversation this event belongs to. Mirrors the server envelope.
+   *
+   * `'main'` (or absent) is the ordinary chat. A contextual "Ask Sakhi about
+   * this selection" turn runs on `ctx:<threadId>`, and each consumer reduces
+   * only its own channel — which is what keeps a contextual answer from
+   * streaming into the middle of the main thread.
+   */
+  channel?: string;
 }
+
+/** The channel every ordinary turn runs on. */
+export const MAIN_CHANNEL = 'main';
+
+/** An event's channel, with the default applied. */
+export const channelOf = (e: Envelope): string => e.channel ?? MAIN_CHANNEL;
 
 export type PlannerStage =
   | 'Understanding Request' | 'Analyzing Context' | 'Planning' | 'Selecting Agent'
@@ -38,7 +53,18 @@ export type AppEvent =
   | Envelope<'agent.selected', { agent: AgentName }>
   | Envelope<'tool.started', { tool: string; title?: string }>
   | Envelope<'tool.progress', { tool: string; progress: number; message?: string }>
-  | Envelope<'tool.completed', { tool: string; duration: number; status?: string }>
+  | Envelope<'tool.completed', {
+      tool: string;
+      duration: number;
+      status?: string;
+      /**
+       * This tool put something on screen for the user to look at.
+       *
+       * The desktop app stands down when it sees this — opening a browser
+       * behind a maximised window looks exactly like not opening it.
+       */
+      foreground?: boolean;
+    }>
   | Envelope<'tool.failed', { tool: string; error: string }>
   | Envelope<'thinking.chunk', { text: string }>
   | Envelope<'response.chunk', { text: string }>
@@ -85,6 +111,8 @@ export interface ToolCall {
   duration?: number;
   error?: string;
   startedAt: number;
+  /** This tool raised a window the user wants to look at. */
+  foreground?: boolean;
 }
 
 export interface TaskItem {
@@ -223,7 +251,13 @@ export function reduce(s: SessionState, e: AppEvent): SessionState {
         ...s,
         tools: {
           ...s.tools,
-          [cur.tool]: { ...cur, status: 'completed', progress: 100, duration: e.payload.duration },
+          [cur.tool]: {
+            ...cur,
+            status: 'completed',
+            progress: 100,
+            duration: e.payload.duration,
+            foreground: e.payload.foreground,
+          },
         },
       };
     }
@@ -387,34 +421,56 @@ export function connect({ wsUrl, sseUrl, onEvent, onState }: StreamOptions): () 
   let es: EventSource | null = null;
   let disposed = false;
 
-  let responseBuffer = '';
-  let thinkingBuffer = '';
+  /**
+   * Chunk coalescing, per channel.
+   *
+   * Thirty milliseconds of tokens are merged into one event so React re-renders
+   * at a readable rate rather than per token. The buffers are keyed by channel
+   * because two turns can now stream at once — the main conversation and a
+   * contextual panel — and a single shared buffer would splice one answer into
+   * the middle of the other.
+   */
+  interface Buffers { response: string; thinking: string }
+  const buffers = new Map<string, Buffers>();
   let flushTimer: ReturnType<typeof setTimeout> | null = null;
 
   const set = (s: ConnState) => !disposed && onState?.(s);
 
+  const bufferFor = (channel: string): Buffers => {
+    let b = buffers.get(channel);
+    if (!b) {
+      b = { response: '', thinking: '' };
+      buffers.set(channel, b);
+    }
+    return b;
+  };
+
   const flush = () => {
     flushTimer = null;
     if (disposed) return;
-    if (thinkingBuffer) {
-      const text = thinkingBuffer;
-      thinkingBuffer = '';
-      onEvent({
-        id: crypto.randomUUID(),
-        type: 'thinking.chunk',
-        timestamp: Date.now(),
-        payload: { text },
-      });
-    }
-    if (responseBuffer) {
-      const text = responseBuffer;
-      responseBuffer = '';
-      onEvent({
-        id: crypto.randomUUID(),
-        type: 'response.chunk',
-        timestamp: Date.now(),
-        payload: { text },
-      });
+    for (const [channel, b] of buffers) {
+      if (b.thinking) {
+        const text = b.thinking;
+        b.thinking = '';
+        onEvent({
+          id: crypto.randomUUID(),
+          type: 'thinking.chunk',
+          timestamp: Date.now(),
+          payload: { text },
+          channel,
+        });
+      }
+      if (b.response) {
+        const text = b.response;
+        b.response = '';
+        onEvent({
+          id: crypto.randomUUID(),
+          type: 'response.chunk',
+          timestamp: Date.now(),
+          payload: { text },
+          channel,
+        });
+      }
     }
   };
 
@@ -424,16 +480,24 @@ export function connect({ wsUrl, sseUrl, onEvent, onState }: StreamOptions): () 
     }
   };
 
+  const pending = () => {
+    for (const b of buffers.values()) if (b.response || b.thinking) return true;
+    return false;
+  };
+
   const handleEvent = (e: AppEvent) => {
     if (disposed) return;
+    const channel = channelOf(e);
     if (e.type === 'response.chunk') {
-      responseBuffer += e.payload.text;
+      bufferFor(channel).response += e.payload.text;
       scheduleFlush();
     } else if (e.type === 'thinking.chunk') {
-      thinkingBuffer += e.payload.text;
+      bufferFor(channel).thinking += e.payload.text;
       scheduleFlush();
     } else {
-      if (responseBuffer || thinkingBuffer) {
+      /* Anything that is not a chunk is a boundary: flush first so the text
+         that preceded it is delivered in order. */
+      if (pending()) {
         if (flushTimer) clearTimeout(flushTimer);
         flush();
       }

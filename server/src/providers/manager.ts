@@ -138,7 +138,8 @@ class ProviderManager {
    * assistant's job is to act on the machine, and a model that cannot call a
    * tool turns every automation request into an apology.
    */
-  private async firstModel(p: Provider): Promise<string> {
+  /** Public because the Supervisor builds a fallback list when a model fails. */
+  async firstModel(p: Provider): Promise<string> {
     const models = await p.listModels();
     if (!models.length) throw new ProviderUnavailable(p.id, `${p.label} returned no models.`);
 

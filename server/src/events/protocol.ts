@@ -12,7 +12,21 @@ export interface Envelope<T extends string = string, P = unknown> {
   type: T;
   timestamp: number;
   payload: P;
+  /**
+   * Which conversation this event belongs to.
+   *
+   * One socket, several independent turns. The main thread is `'main'`; a
+   * contextual "Ask Sakhi about this selection" turn is `ctx:<threadId>`.
+   * Consumers reduce only their own channel, which is what stops a contextual
+   * answer from streaming into the middle of the main conversation.
+   *
+   * Absent means `'main'` — every existing emitter keeps working untouched.
+   */
+  channel?: string;
 }
+
+/** The channel every ordinary turn runs on. */
+export const MAIN_CHANNEL = 'main';
 
 export type PlannerStage =
   | 'Understanding Request' | 'Analyzing Context' | 'Planning' | 'Selecting Agent'
@@ -32,7 +46,18 @@ export type AppEvent =
   | Envelope<'agent.selected', { agent: AgentName }>
   | Envelope<'tool.started', { tool: string; title?: string }>
   | Envelope<'tool.progress', { tool: string; progress: number; message?: string }>
-  | Envelope<'tool.completed', { tool: string; duration: number; status?: string }>
+  | Envelope<'tool.completed', {
+      tool: string;
+      duration: number;
+      status?: string;
+      /**
+       * This tool put something on screen for the user to look at.
+       *
+       * The desktop app stands down when it sees this — opening a browser
+       * behind a maximised window looks exactly like not opening it.
+       */
+      foreground?: boolean;
+    }>
   | Envelope<'tool.failed', { tool: string; error: string }>
   | Envelope<'thinking.chunk', { text: string }>
   | Envelope<'response.chunk', { text: string }>
@@ -63,11 +88,16 @@ export type EventType = AppEvent['type'];
 export type PayloadOf<T extends EventType> = Extract<AppEvent, { type: T }>['payload'];
 
 /** Builds a well-formed envelope. The only supported way to create an event. */
-export function makeEvent<T extends EventType>(type: T, payload: PayloadOf<T>): AppEvent {
+export function makeEvent<T extends EventType>(
+  type: T,
+  payload: PayloadOf<T>,
+  channel: string = MAIN_CHANNEL
+): AppEvent {
   return {
     id: crypto.randomUUID(),
     type,
     timestamp: Date.now(),
     payload,
+    channel,
   } as AppEvent;
 }

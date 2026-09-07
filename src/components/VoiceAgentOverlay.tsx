@@ -19,7 +19,24 @@ import './VoiceAgentOverlay.css';
  * not be drawn.
  */
 
-export type CallState = 'idle' | 'listening' | 'thinking' | 'speaking' | 'error';
+/**
+ * Mirrors the state machine in useVoiceCall.
+ *
+ * These are the conditions the call can actually distinguish and report, not
+ * a decorative set — every one of them is entered by a real transition, so a
+ * label here is never a guess about what the backend might be doing.
+ */
+export type CallState =
+  | 'idle'
+  | 'listening'
+  | 'processing'
+  | 'thinking'
+  | 'planning'
+  | 'executing'
+  | 'waiting_permission'
+  | 'speaking'
+  | 'interrupted'
+  | 'error';
 
 export interface TranscriptTurn {
   id: string;
@@ -57,8 +74,13 @@ interface Props {
 const LABEL: Record<CallState, string> = {
   idle: 'Voice mode',
   listening: 'Listening',
+  processing: 'Getting that down',
   thinking: 'Working on it',
-  speaking: 'Speaking — say anything to interrupt',
+  planning: 'Working out how',
+  executing: 'Doing it',
+  waiting_permission: 'Waiting on you',
+  speaking: 'Speaking — just talk to interrupt',
+  interrupted: 'Go ahead',
   error: 'Something went wrong',
 };
 

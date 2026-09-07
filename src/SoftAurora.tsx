@@ -168,7 +168,7 @@ export default function SoftAurora({
   scale = 1.4,
   brightness = 0.3,
   color1 = '#101010',
-  color2 = '#10A37F',
+  color2 = '#E2E8F0',
   noiseFrequency = 1.8,
   noiseAmplitude = 0.8,
   bandHeight = 0.4,

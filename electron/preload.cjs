@@ -22,4 +22,22 @@ contextBridge.exposeInMainWorld('sakhi', {
   },
   /** True only inside the widget window. */
   isWidget: () => ipcRenderer.invoke('widget:is'),
+  
+  /** Subscribe to global hotkey toggle */
+  onToggleVoice: (fn) => {
+    const h = () => fn();
+    ipcRenderer.on('shortcut:toggle-voice', h);
+    return () => ipcRenderer.removeListener('shortcut:toggle-voice', h);
+  },
+
+  /**
+   * Get out of the way: minimise the app and hand presence to the widget.
+   *
+   * Called when Sakhi opens something the user actually wants to look at.
+   * Launching a browser behind a maximised window is indistinguishable from
+   * not launching it at all.
+   */
+  standDown: () => ipcRenderer.invoke('window:standDown'),
+  /** Come back to the front. */
+  restore: () => ipcRenderer.invoke('window:restore'),
 });

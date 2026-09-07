@@ -1,9 +1,13 @@
 import type { RequestHandle } from '../orchestrator/orchestrator.js';
 import type { ChatMessage, Provider } from '../providers/types.js';
 import type { AgentName } from '../events/protocol.js';
+import { tools, type ToolName } from '../tools/registry.js';
 import { getAgent, roster } from './registry.js';
-import { runAgent } from './specialist.js';
-import type { AgentResult, AgentTask } from './types.js';
+import { routeByKeywords, type RouteHint } from './router.js';
+import { isConversational, isSmallTalk } from './triage.js';
+import { runAgent, type RunOptions } from './specialist.js';
+import { providers } from '../providers/manager.js';
+import type { AgentDefinition, AgentResult, AgentTask } from './types.js';
 
 /**
  * The Supervisor.
@@ -28,6 +32,27 @@ export interface SupervisorInput {
   model: string;
   baseSystem: string;
   history: ChatMessage[];
+  /**
+   * Whether the chosen model can actually issue tool calls.
+   *
+   * Provider support is not the same question: Ollama speaks the tools API for
+   * every tag it serves, while `gemma3n:e2b` has no tool training and simply
+   * answers. The Planner establishes this per model; the specialists need it,
+   * because handing schemas to a model that ignores them is how a turn ends
+   * with the assistant describing an action nobody performed.
+   */
+  toolsAllowed?: boolean;
+  /** What the user actually typed, before any retrieved context was appended. */
+  rawMessage?: string;
+  /**
+   * The keyword route, when the caller already worked it out.
+   *
+   * The Planner needs the same answer — an action request must not have web
+   * context stapled to it — so it computes the route once and passes it here
+   * rather than having it derived twice from the same string. `null` means
+   * "asked, and nothing matched"; omitted means "not asked".
+   */
+  routeHint?: RouteHint | null;
 }
 
 export interface SupervisorOutcome {
@@ -36,24 +61,149 @@ export interface SupervisorOutcome {
   toolRounds: number;
 }
 
-/* ── Triage ──────────────────────────────────────────────────────────
-   Most messages are conversation, and conversation should not pay for a
-   planning round-trip. This catches the obvious cases before any model call:
-   no imperative, no app or system noun, short. Anything else goes to the
-   model, because guessing from keywords is what the previous router did and
-   it could not tell "open the pod bay doors" from "how do I open a JAR". */
+/* ─── FAILURE IS AN ANSWER TOO ────────────────────────────────────────
+   `runAgent` reports a provider failure properly: status 'failed', the
+   message in `error`, and no text. Every call site here then returned
+   `r.text` alone and dropped it, so a rate-limited model, an unreachable
+   one and a misconfigured one all reached the user as the same thing —
+   nothing — which the frontend rendered as "the turn ended without a
+   reply". In a voice call it was worse: silence, and no way to find out why.
 
-const ACTION_HINT =
-  /\b(open|launch|start|run|play|search|find|look up|browse|go to|create|make|write|add|delete|remove|move|rename|fix|update|change|edit|install|send|post|commit|push|schedule|book|remind|check|read|list|show me|organise|organize|clean|sort|download|upload|close|click|type)\b/i;
+   Two changes. A model that cannot answer is retried once on whatever IS
+   configured, because the user asked a question and deserves an answer more
+   than they deserve the model they picked. If that fails too, the reason is
+   said out loud, briefly, and the full text goes to the notification
+   channel. */
 
-const SUBJECT_HINT =
-  /\b(file|files|folder|browser|chrome|tab|app|vs ?code|terminal|clipboard|repo|repository|git|github|notion|issue|pr|pull request|task|tasks|calendar|event|meeting|email|note|notes|project|screen|window|disk|battery|memory|song|music|video|youtube|website|page|url|http)\b/i;
+type AgentRun = AgentResult & { text: string };
 
-function obviouslyConversational(msg: string): boolean {
-  const m = msg.trim();
-  if (m.length > 180) return false;
-  if (ACTION_HINT.test(m) || SUBJECT_HINT.test(m)) return false;
-  return true;
+/** A model/provider problem, as opposed to the user declining something. */
+function isProviderFailure(r: AgentRun): boolean {
+  return r.status === 'failed' && Boolean(r.error) && r.error !== 'denied' && !r.text.trim();
+}
+
+/**
+ * Why it failed, in one speakable sentence.
+ *
+ * This is read aloud in a voice call, so it says what to DO rather than
+ * quoting a status code at someone who cannot see the screen.
+ */
+function explain(error: string): string {
+  const e = error.toLowerCase();
+  if (e.includes('429') || e.includes('rate limit') || e.includes('quota') || e.includes('too many requests')) {
+    return 'That model has hit its rate limit. Pick a different model and try again.';
+  }
+  if (e.includes('401') || e.includes('403') || e.includes('api key') || e.includes('not configured') || e.includes('unauthor')) {
+    return 'That model rejected the request. Check its API key in Settings.';
+  }
+  if (e.includes('timeout') || e.includes('fetch failed') || e.includes('network') || e.includes('enotfound') || e.includes('econnrefused')) {
+    return 'I could not reach that model. Check your connection, or switch to a local model.';
+  }
+  if (e.includes('404') || e.includes('not found') || e.includes('no endpoints')) {
+    return 'That model is not available right now. Pick a different one.';
+  }
+  return 'The model did not return an answer. Try again, or pick a different model.';
+}
+
+/** Turns a specialist result into the turn's answer, failure included. */
+function answer(h: RequestHandle, r: AgentRun, agentsUsed: AgentName[]): SupervisorOutcome {
+  if (!isProviderFailure(r)) {
+    return { text: r.text, agentsUsed, toolRounds: r.rounds };
+  }
+  const said = explain(r.error!);
+  h.emit('notification', { level: 'error', message: r.error! });
+  // Streamed like any other answer, so it is shown AND spoken.
+  h.emit('response.chunk', { text: said });
+  return { text: said, agentsUsed, toolRounds: r.rounds };
+}
+
+/** Provider errors arrive as a wall of JSON; a notification wants a sentence. */
+function short(error: string): string {
+  const m = error.match(/"(?:message|error)"\s*:\s*"([^"]{4,160})"/);
+  return (m ? m[1] : error).replace(/\s+/g, ' ').slice(0, 160);
+}
+
+/** How many substitutes to try before giving up. Each one costs a round trip. */
+const MAX_FALLBACKS = 2;
+
+/**
+ * Models worth trying after the chosen one failed, best first.
+ *
+ * A provider that is merely *configured* is not necessarily working, so the
+ * one that just failed is excluded outright and the rest are ordered by how
+ * likely they are to answer: the resolved default first, then anything else
+ * configured. Deduplicated, because retrying the same pair is not a fallback.
+ */
+async function fallbackCandidates(
+  opts: RunOptions
+): Promise<{ provider: Provider; model: string }[]> {
+  const out: { provider: Provider; model: string }[] = [];
+  const seen = new Set([`${opts.provider.id}/${opts.model}`]);
+
+  const add = (provider: Provider, model: string | null) => {
+    if (!model || out.length >= MAX_FALLBACKS) return;
+    // A different model on the provider that just failed is still worth a go,
+    // but never the identical pair.
+    const key = `${provider.id}/${model}`;
+    if (seen.has(key)) return;
+    seen.add(key);
+    out.push({ provider, model });
+  };
+
+  try {
+    const def = await providers.resolve({});
+    add(def.provider, def.model);
+  } catch { /* nothing resolvable; the loop below may still find one */ }
+
+  for (const p of providers.all()) {
+    if (out.length >= MAX_FALLBACKS) break;
+    if (p.id === opts.provider.id) continue;
+    if (!(await p.isConfigured().catch(() => false))) continue;
+    add(p, await providers.firstModel(p).catch(() => null));
+  }
+
+  return out;
+}
+
+/**
+ * Run a specialist; if the model itself could not answer, try one that can.
+ *
+ * The substitution is always announced — an unseen swap is worse than the
+ * failure, and it is the same rule `selectProvider` already follows for a
+ * provider that was never configured.
+ */
+async function runOrFallback(
+  h: RequestHandle,
+  agent: AgentDefinition,
+  task: AgentTask,
+  opts: RunOptions
+): Promise<AgentRun> {
+  const first = await runAgent(h, agent, task, opts);
+  if (!isProviderFailure(first)) return first;
+
+  /* More than one candidate, because the obvious one is often no better: a
+     rate-limited free model fell back to the default, which turned out to be
+     an Ollama `:cloud` tag that answers 403 without a subscription. Two dead
+     models in a row is still silence as far as the user is concerned. */
+  for (const alt of await fallbackCandidates(opts)) {
+    h.emit('notification', {
+      level: 'warn',
+      message:
+        `${opts.model} could not answer (${short(first.error!)}). ` +
+        `Retrying with ${alt.provider.label} · ${alt.model}.`,
+    });
+
+    const retry = await runAgent(h, agent, task, { ...opts, provider: alt.provider, model: alt.model });
+    if (!isProviderFailure(retry)) return retry;
+
+    h.emit('notification', {
+      level: 'warn',
+      message: `${alt.provider.label} · ${alt.model} also failed: ${short(retry.error!)}`,
+    });
+  }
+
+  // The answer names the model the user actually chose, not a substitute.
+  return first;
 }
 
 /** Collects a non-streamed completion. Used for the planning calls. */
@@ -143,6 +293,45 @@ async function makePlan(
   return { mode: 'direct', steps: [] };
 }
 
+/**
+ * Runs a routed action without a model in the loop.
+ *
+ * Reached only when the router already determined the whole call and the
+ * chosen model cannot issue tool calls at all. The alternative on such a model
+ * is a turn that talks about opening YouTube while nothing opens, which is the
+ * exact failure this path exists to remove.
+ */
+async function runFallback(
+  h: RequestHandle,
+  hint: RouteHint & { fallback: NonNullable<RouteHint['fallback']> }
+): Promise<SupervisorOutcome> {
+  const agent = getAgent(hint.agent);
+  h.emit('agent.selected', { agent: hint.agent });
+  h.emit('planner.stage', {
+    stage: 'Executing',
+    description: `${agent?.title ?? hint.agent} agent — ${hint.why}`,
+  });
+
+  const raw = await tools.invoke(hint.fallback.tool as ToolName, hint.fallback.args, h);
+
+  let ok = true;
+  let detail = '';
+  try {
+    const parsed = JSON.parse(raw);
+    ok = parsed?.success !== false && !parsed?.denied;
+    detail = String(parsed?.message ?? parsed?.error ?? '');
+  } catch {
+    detail = raw.slice(0, 300);
+  }
+
+  const text = ok
+    ? `${hint.why}.${detail ? ` ${detail}` : ''}`
+    : `I couldn't finish that.${detail ? ` ${detail}` : ''}`;
+
+  h.emit('response.chunk', { text });
+  return { text, agentsUsed: [hint.agent], toolRounds: 1 };
+}
+
 export async function supervise(
   h: RequestHandle,
   input: SupervisorInput
@@ -151,11 +340,83 @@ export async function supervise(
      the turn. Emitting it here too put the stage on screen twice. */
   const generalist = getAgent('planner')!;
 
+  /**
+   * Triage reads what the user typed, never the augmented message.
+   *
+   * `input.message` may have retrieved web context appended to it. Testing the
+   * fast paths against that was the bug behind "hi" taking seventeen seconds:
+   * the wrapper is long and full of URLs, so it failed every check here and
+   * bought a planning round-trip to decide who should say hello back.
+   */
+  const asked = input.rawMessage ?? input.message;
+
+  /* ── Small talk ────────────────────────────────────────────────
+     "hi", "thanks", "ok". No plan, no specialist, and no tools — a greeting
+     that reaches for a tool has misunderstood the greeting. Tools are forced
+     off rather than merely discouraged, because a prompt asking a model not
+     to use tools is a request, and the schemas are still in front of it. */
+  if (isSmallTalk(asked)) {
+    const r = await runOrFallback(
+      h, generalist,
+      { id: crypto.randomUUID(), agent: 'planner', objective: asked },
+      { provider: input.provider, model: input.model, stream: true,
+        baseSystem:
+          `${input.baseSystem}\n\n` +
+          'The user is making conversation. Reply briefly and warmly, in one or ' +
+          'two sentences. Do not offer a list of what you can do unless asked.',
+        history: input.history, toolsAllowed: false }
+    );
+    return answer(h, r, ['planner']);
+  }
+
+  /* ── Keyword route ─────────────────────────────────────────────
+     Matched against what the user typed, not against the retrieved-context
+     wrapper the Planner may have built around it. "Open youtube and play
+     perfect" is a browser job on any machine and in any model's opinion;
+     asking a model to confirm that costs a round trip, and on a small local
+     model it is a round trip that comes back as prose and routes nowhere.
+
+     Anything ambiguous still returns null here and goes to `makePlan`. */
+  const routed =
+    input.routeHint !== undefined
+      ? input.routeHint
+      : await routeByKeywords(asked);
+  if (routed) {
+    const agent = getAgent(routed.agent);
+    if (agent) {
+      /* A model that cannot call tools cannot be the thing that acts. Where
+         the wording already determined the call, run it. */
+      if (input.toolsAllowed === false && routed.fallback) {
+        return runFallback(h, routed as RouteHint & { fallback: NonNullable<RouteHint['fallback']> });
+      }
+
+      h.emit('planner.stage', {
+        stage: 'Executing',
+        description: `${agent.title} agent — ${routed.why}`,
+      });
+
+      const r = await runOrFallback(
+        h, agent,
+        { id: crypto.randomUUID(), agent: routed.agent, objective: routed.objective },
+        { provider: input.provider, model: input.model, stream: true,
+          baseSystem: input.baseSystem, history: input.history,
+          toolsAllowed: input.toolsAllowed }
+      );
+
+      /* A specialist that produced nothing is not an answer. Falling back to
+         the generalist keeps a failed route from costing the user their turn. */
+      if (r.status !== 'failed' || r.error === 'denied') {
+        return answer(h, r, [routed.agent]);
+      }
+    }
+  }
+
   /* ── Fast path ─────────────────────────────────────────────────
      Conversation goes straight to the generalist, streaming, with no
-     planning call in front of it. */
-  if (obviouslyConversational(input.message)) {
-    const r = await runAgent(
+     planning call in front of it. Judged on what was asked, not on the
+     augmented message — see `asked` above. */
+  if (isConversational(asked)) {
+    const r = await runOrFallback(
       h, generalist,
       { id: crypto.randomUUID(), agent: 'planner', objective: input.message },
       { provider: input.provider, model: input.model, stream: true,
@@ -168,22 +429,23 @@ export async function supervise(
           'This looks like conversation or a question you can answer from what you ' +
           'already know. Answer directly. Reach for a tool only if the answer truly ' +
           'depends on this machine, on a specific page, or on something recent.',
-        history: input.history }
+        history: input.history, toolsAllowed: input.toolsAllowed }
     );
-    return { text: r.text, agentsUsed: ['planner'], toolRounds: r.rounds };
+    return answer(h, r, ['planner']);
   }
 
   h.emit('planner.stage', { stage: 'Planning', description: 'Deciding who should handle this' });
   const plan = await makePlan(h, input);
 
   if (plan.mode === 'direct') {
-    const r = await runAgent(
+    const r = await runOrFallback(
       h, generalist,
       { id: crypto.randomUUID(), agent: 'planner', objective: input.message },
       { provider: input.provider, model: input.model, stream: true,
-        baseSystem: input.baseSystem, history: input.history }
+        baseSystem: input.baseSystem, history: input.history,
+        toolsAllowed: input.toolsAllowed }
     );
-    return { text: r.text, agentsUsed: ['planner'], toolRounds: r.rounds };
+    return answer(h, r, ['planner']);
   }
 
   /* ── Single specialist ─────────────────────────────────────────
@@ -194,14 +456,15 @@ export async function supervise(
     const agent = getAgent(step.agent)!;
     h.emit('planner.stage', { stage: 'Executing', description: `${agent.title} agent` });
 
-    const r = await runAgent(
+    const r = await runOrFallback(
       h, agent,
       { id: crypto.randomUUID(), agent: step.agent, objective: step.objective,
         successCriteria: step.successCriteria },
       { provider: input.provider, model: input.model, stream: true,
-        baseSystem: input.baseSystem, history: input.history }
+        baseSystem: input.baseSystem, history: input.history,
+        toolsAllowed: input.toolsAllowed }
     );
-    return { text: r.text, agentsUsed: [step.agent], toolRounds: r.rounds };
+    return answer(h, r, [step.agent]);
   }
 
   /* ── Several specialists ───────────────────────────────────────
@@ -235,6 +498,7 @@ export async function supervise(
       model: input.model,
       stream: false,
       baseSystem: input.baseSystem,
+      toolsAllowed: input.toolsAllowed,
     });
 
     results.push(r);
@@ -285,18 +549,34 @@ async function compose(
   ];
 
   let out = '';
-  const it = input.provider.stream({
-    model: input.model,
-    messages,
-    signal: h.signal,
-  });
-  while (true) {
-    const { value, done } = await it.next();
-    if (done) break;
-    if (value.text) {
-      out += value.text;
-      h.emit('response.chunk', { text: value.text });
+  try {
+    const it = input.provider.stream({
+      model: input.model,
+      messages,
+      signal: h.signal,
+    });
+    while (true) {
+      const { value, done } = await it.next();
+      if (done) break;
+      if (value.text) {
+        out += value.text;
+        h.emit('response.chunk', { text: value.text });
+      }
     }
+  } catch (e) {
+    h.emit('notification', { level: 'error', message: (e as Error).message });
   }
-  return out;
+
+  if (out.trim()) return out;
+
+  /* The composing call failed or said nothing — but the specialists already
+     did the work, and their summaries are right here. Reporting those is far
+     better than ending a turn that genuinely ran in silence. */
+  const fallback = results
+    .map((r) => (r.status === 'success' ? r.summary : `${r.summary} (${r.status})`))
+    .join(' ')
+    .trim();
+  const text = fallback || 'I ran the steps but could not put together a summary.';
+  h.emit('response.chunk', { text });
+  return text;
 }

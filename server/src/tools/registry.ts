@@ -9,7 +9,8 @@ import { MEMORY_SCHEMA, runMemory, type MemoryArgs } from './memory.js';
 import { RESEARCH_SCHEMA, runResearch, type ResearchArgs } from './research.js';
 import { FS_SCHEMA, runFs, type FsArgs } from './filesystem.js';
 import { APPS_SCHEMA, runApps, type AppsArgs } from './apps.js';
-import { requestPermission } from './permissions.js';
+import { MEDIA_SCHEMA, runMedia, type MediaArgs } from './media.js';
+import { needsApproval, requestPermission, riskOf } from './permissions.js';
 import {
   verifyLaunch, verifyClipboard, verifyFiles, verifyFilesystem, verifyBrowser,
   LAUNCH_RECOVERY, BROWSER_RECOVERY, WRITE_RECOVERY, CLIPBOARD_RECOVERY,
@@ -26,7 +27,7 @@ import {
 
 export type BuiltinToolName =
   | 'browser' | 'desktop' | 'terminal' | 'clipboard' | 'files' | 'memory'
-  | 'research' | 'filesystem' | 'apps';
+  | 'research' | 'filesystem' | 'apps' | 'media';
 
 /**
  * Built-in names still autocomplete, but the type admits any string because
@@ -154,6 +155,21 @@ const BUILTIN: ToolDefinition[] = [
     recoveries: LAUNCH_RECOVERY,
   },
   {
+    name: 'media',
+    title: 'Media Controls',
+    description:
+      'Pause, resume or skip whatever is playing anywhere on the computer, and change ' +
+      'the system volume. Use this for "pause the video", "pause the music", "resume", ' +
+      '"next track", "turn it down" — it works on any player, including one the user ' +
+      'opened themselves, because it sends the computer\'s own media keys.',
+    /* Sends the same key a keyboard's pause button sends. Nothing it does
+       outlives the moment — a paused video can be unpaused — so gating it
+       would be a prompt that protects nothing and interrupts everything. */
+    requiresPermission: false,
+    schema: MEDIA_SCHEMA as unknown as Record<string, unknown>,
+    run: (args, ctx) => runMedia(args as MediaArgs, ctx),
+  },
+  {
     name: 'terminal',
     title: 'System Check',
     description:
@@ -258,6 +274,64 @@ class ToolRegistry {
     this.tools.set(tool.name, tool);
   }
 
+  /** Loads custom tools from the database and registers them dynamically. */
+  async loadCustomTools() {
+    try {
+      const { db } = await import('../db/client.js');
+      const customTools = await db.raw.customTool.findMany({ where: { status: 'active' } });
+      
+      for (const t of customTools) {
+        let schemaParams = {};
+        try {
+          schemaParams = JSON.parse(t.schema);
+        } catch (e) {
+          console.warn(`Invalid JSON schema for custom tool ${t.name}`);
+        }
+
+        this.register({
+          name: t.name,
+          title: t.name,
+          description: t.description,
+          requiresPermission: t.executionType === 'terminal',
+          schema: schemaParams as Record<string, unknown>,
+          run: async (args: Record<string, any>, ctx: ToolContext) => {
+            ctx.progress(10, `Running custom tool ${t.name}...`);
+            if (t.executionType === 'terminal') {
+              let cmd = t.executionConfig;
+              for (const [k, v] of Object.entries(args)) {
+                cmd = cmd.replace(new RegExp(`{{${k}}}`, 'g'), String(v));
+              }
+              const { exec } = await import('node:child_process');
+              const { promisify } = await import('node:util');
+              const execAsync = promisify(exec);
+              try {
+                const { stdout, stderr } = await execAsync(cmd);
+                return { success: true, output: stdout || stderr };
+              } catch (e: any) {
+                return { success: false, error: e.message, output: e.stdout || e.stderr };
+              }
+            } else if (t.executionType === 'http') {
+              let url = t.executionConfig;
+              for (const [k, v] of Object.entries(args)) {
+                url = url.replace(new RegExp(`{{${k}}}`, 'g'), encodeURIComponent(String(v)));
+              }
+              try {
+                const res = await fetch(url);
+                const text = await res.text();
+                return { success: res.ok, status: res.status, body: text };
+              } catch (e: any) {
+                return { success: false, error: e.message };
+              }
+            }
+            return { success: false, error: 'Unknown execution type' };
+          }
+        });
+      }
+    } catch (e) {
+      console.error('Failed to load custom tools:', e);
+    }
+  }
+
   /**
    * Withdraws every tool a connection contributed.
    *
@@ -339,7 +413,13 @@ class ToolRegistry {
     const started = Date.now();
     h.emit('tool.started', { tool: name, title: tool.title });
 
-    if (tool.requiresPermission) {
+    /* The gate is on RISK now, not merely on "this tool can change things".
+       Opening a document and deleting a folder are both `desktop`/`filesystem`
+       calls and used to raise the identical prompt; the first now runs
+       straight through at the default autonomy level, and the second still
+       stops dead no matter what that level is. */
+    const risk = riskOf(name, args);
+    if (tool.requiresPermission && needsApproval(risk)) {
       /* Phrased as a question, because it is one, and the answer can now be
          spoken or typed as well as clicked. `action=launch_app app_name=chrome`
          was accurate and unreadable — a consent prompt nobody parses is a
@@ -357,7 +437,7 @@ class ToolRegistry {
 
       h.emit('tool.progress', { tool: name, progress: 0, message: 'Waiting for your go-ahead…' });
 
-      const decision = await requestPermission(name, ask, h.signal);
+      const decision = await requestPermission(name, ask, h.signal, h.channel);
       if (!decision.granted) {
         const why = decision.reason === 'cancelled' ? 'Request was cancelled.' : 'User denied permission.';
         h.emit('tool.failed', { tool: name, error: why });
@@ -447,6 +527,7 @@ class ToolRegistry {
 
         h.emit('tool.completed', {
           tool: name, duration: Date.now() - started, status: 'success',
+          foreground: opensSomething(name, args),
         });
         const payload = typeof result === 'string' ? safeParse(result) : result;
         return JSON.stringify({
@@ -456,7 +537,10 @@ class ToolRegistry {
         });
       }
 
-      h.emit('tool.completed', { tool: name, duration: Date.now() - started, status: 'success' });
+      h.emit('tool.completed', {
+        tool: name, duration: Date.now() - started, status: 'success',
+        foreground: opensSomething(name, args),
+      });
       return typeof result === 'string' ? result : JSON.stringify(result);
     } catch (e) {
       const msg = (e as Error).message;
@@ -486,6 +570,25 @@ class ToolRegistry {
       return { verified: true, evidence: `Could not be checked (${(e as Error).message}).` };
     }
   }
+}
+
+/**
+ * Did this call put something on screen the user wants to look at?
+ *
+ * Only the actions that actually raise a window count. `list_apps` and
+ * `notify` run on the same tool and must not make the app stand down — a
+ * window that minimises itself because a list was fetched is worse than one
+ * that never moves.
+ */
+const FOREGROUND_ACTIONS = new Set(['launch_app', 'open_file', 'open_url', 'open', 'navigate', 'goto', 'play', 'search']);
+
+function opensSomething(tool: string, args: unknown): boolean {
+  if (tool !== 'browser' && tool !== 'desktop') return false;
+  const action = (args as { action?: unknown } | null)?.action;
+  /* The browser tool navigates by default, so a call with no named action
+     still counts; the desktop tool has no default worth standing down for. */
+  if (typeof action !== 'string') return tool === 'browser';
+  return FOREGROUND_ACTIONS.has(action);
 }
 
 export const tools = new ToolRegistry();
