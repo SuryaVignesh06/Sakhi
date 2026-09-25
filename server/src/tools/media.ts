@@ -1,25 +1,15 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import type { ToolContext } from './registry.js';
+import { controlSpotify } from './desktopControl.js';
 
 const execFileAsync = promisify(execFile);
 
 /**
  * Media transport control — pause, skip, volume.
  *
- * "Pause the video" had no way to happen. The browser tool can press keys, but
- * only inside the page IT is driving; a video the user opened themselves, or
- * one playing in Spotify or VLC, was unreachable. Asked to pause, Sakhi could
- * only talk about pausing.
- *
- * This sends the machine's own media keys instead, which is what the buttons
- * on a keyboard send. Whatever currently holds media focus responds — the
- * browser, the music player, the video app — with no need to know which
- * application it is or to have opened it.
- *
- * Nothing here changes state that outlives the moment: a paused video can be
- * unpaused, and the volume can be put back. So it does not ask permission,
- * for the same reason reading the clipboard does not.
+ * This sends media keys or directly targets player applications like Spotify,
+ * VLC, or the web browser.
  */
 
 export type MediaAction =
@@ -28,6 +18,8 @@ export type MediaAction =
 
 export interface MediaArgs {
   action: MediaAction;
+  /** Optional target app, e.g. "spotify". */
+  app?: string;
   /** For volume_up / volume_down: how many steps. Each step is ~2%. */
   steps?: number;
 }
@@ -139,8 +131,26 @@ export async function runMedia(args: MediaArgs, ctx: ToolContext): Promise<strin
   const steps = Math.min(10, Math.max(1, Math.round(args.steps ?? 1)));
   ctx.progress?.(40, SPOKEN[action] + '…');
 
+  if (args.app?.toLowerCase() === 'spotify') {
+    const sRes = await controlSpotify(action as any);
+    if (sRes.success) {
+      ctx.progress?.(100, 'Done.');
+      return JSON.stringify({ success: true, action, message: sRes.message });
+    }
+  }
+
   try {
-    if (process.platform === 'win32') await sendWindows(action, steps);
+    if (process.platform === 'win32') {
+      // First try Spotify directly if it's playback action
+      if (['play', 'pause', 'play_pause', 'next', 'previous'].includes(action)) {
+        const sRes = await controlSpotify(action as any);
+        if (sRes.success) {
+          ctx.progress?.(100, 'Done.');
+          return JSON.stringify({ success: true, action, message: sRes.message });
+        }
+      }
+      await sendWindows(action, steps);
+    }
     else if (process.platform === 'darwin') await sendMac(action, steps);
     else await sendLinux(action, steps);
 

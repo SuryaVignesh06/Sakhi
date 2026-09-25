@@ -1,0 +1,341 @@
+/* Sakhi Connect — pairing.
+   Built from the design tokens only: deep ground, hairline outlines, one
+   accent that is white. Nothing here introduces a colour the rest of the app
+   does not already use. */
+
+.sc-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 300;
+  display: grid;
+  place-items: center;
+  padding: var(--s-6, 24px);
+  background: color-mix(in srgb, var(--bg-base, #000) 82%, transparent);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  animation: sc-fade var(--dur) var(--ease) both;
+}
+
+@keyframes sc-fade { from { opacity: 0 } to { opacity: 1 } }
+
+.sc-panel {
+  position: relative;
+  width: min(420px, 100%);
+  max-height: calc(100vh - 48px);
+  overflow-y: auto;
+  padding: var(--s-8, 32px) var(--s-6, 24px) var(--s-6, 24px);
+  border: 1px solid var(--line, #1F1F1F);
+  border-radius: 14px;
+  background: var(--bg-base, #000);
+  animation: sc-rise var(--dur-slow) var(--ease) both;
+}
+
+@keyframes sc-rise {
+  from { opacity: 0; transform: translateY(10px) scale(0.985) }
+  to   { opacity: 1; transform: none }
+}
+
+.sc-close {
+  position: absolute;
+  top: 12px; right: 12px;
+  display: grid;
+  place-items: center;
+  width: 32px; height: 32px;
+  border: 0;
+  border-radius: var(--r-md, 8px);
+  background: transparent;
+  color: var(--text-3, #6E6E6E);
+  cursor: pointer;
+  transition: color var(--dur-fast), background var(--dur-fast);
+}
+.sc-close:hover { color: var(--text-1, #fff); background: var(--bg-hover, #141414); }
+
+.sc-brand {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-bottom: var(--s-6, 24px);
+  font-family: var(--font-ui);
+  font-size: 11px;
+  letter-spacing: 0.34em;
+  line-height: 1.5;
+  color: var(--text-3, #6E6E6E);
+  text-transform: uppercase;
+}
+.sc-brand span:first-child { color: var(--text-1, #fff); }
+
+.sc-body { display: flex; flex-direction: column; gap: var(--s-4, 16px); }
+.sc-centred { align-items: center; text-align: center; }
+
+.sc-lead {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.45;
+  color: var(--text-1, #fff);
+}
+
+.sc-sub {
+  margin: 0;
+  max-width: 34ch;
+  font-size: 12.5px;
+  line-height: 1.6;
+  color: var(--text-2, #A0A0A0);
+}
+
+.sc-eyebrow {
+  margin: 0;
+  font-size: 10.5px;
+  letter-spacing: 0.22em;
+  text-transform: uppercase;
+  color: var(--text-3, #6E6E6E);
+}
+
+/* ─── QR ─────────────────────────────────────────────────────────── */
+
+.sc-qr-frame {
+  position: relative;
+  align-self: center;
+  width: 216px; height: 216px;
+  padding: 12px;
+  overflow: hidden;
+  border: 1px solid var(--line-2, #2E2E2E);
+  border-radius: 12px;
+  background: #fff;
+}
+
+.sc-qr { display: block; width: 100%; height: 100%; image-rendering: pixelated; }
+
+.sc-qr-empty {
+  display: grid;
+  place-content: center;
+  gap: 6px;
+  height: 100%;
+  padding: 16px;
+  text-align: center;
+  background: var(--bg-base, #000);
+  border-radius: 8px;
+}
+.sc-qr-empty p { margin: 0; font-size: 13px; color: var(--text-1, #fff); }
+.sc-qr-empty span { font-size: 11.5px; line-height: 1.5; color: var(--text-3, #6E6E6E); }
+
+/* The scan sweep. Subtle and slow — it says "live", not "loading". */
+.sc-scanline {
+  position: absolute;
+  left: 0; right: 0; top: 0;
+  height: 30%;
+  pointer-events: none;
+  background: linear-gradient(180deg, transparent, rgba(0, 0, 0, 0.09) 55%, transparent);
+  animation: sc-sweep 2.8s var(--ease) infinite;
+}
+@keyframes sc-sweep {
+  0%   { transform: translateY(-40%); opacity: 0 }
+  12%  { opacity: 1 }
+  88%  { opacity: 1 }
+  100% { transform: translateY(330%); opacity: 0 }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sc-scanline { animation: none; opacity: 0; }
+}
+
+/* ─── CODE ───────────────────────────────────────────────────────── */
+
+.sc-or {
+  margin: var(--s-2, 8px) 0 0;
+  text-align: center;
+  font-size: 11.5px;
+  color: var(--text-3, #6E6E6E);
+}
+
+.sc-code {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-family: var(--font-ui);
+  font-size: 34px;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.14em;
+  color: var(--text-1, #fff);
+}
+.sc-code-gap { width: 16px; }
+
+.sc-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-3, 12px);
+  padding-top: var(--s-3, 12px);
+  border-top: 1px solid var(--line, #1F1F1F);
+  font-size: 11.5px;
+  color: var(--text-3, #6E6E6E);
+}
+.sc-clock { font-variant-numeric: tabular-nums; }
+.sc-clock--low { color: var(--text-1, #fff); }
+
+.sc-waiting { display: inline-flex; align-items: center; gap: 7px; }
+.sc-waiting--down { color: var(--danger, #e5484d); }
+.sc-waiting--down .sc-dot { background: currentColor; animation: none; }
+
+.sc-dot {
+  width: 6px; height: 6px;
+  border-radius: 50%;
+  background: var(--text-1, #fff);
+  animation: sc-blink 1.6s ease-in-out infinite;
+}
+@keyframes sc-blink { 0%, 100% { opacity: 0.25 } 50% { opacity: 1 } }
+
+.sc-hint {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.6;
+  color: var(--text-3, #6E6E6E);
+}
+.sc-hint code {
+  padding: 1px 5px;
+  border-radius: 4px;
+  background: var(--bg-hover, #141414);
+  color: var(--text-2, #A0A0A0);
+  font-size: 10.5px;
+  word-break: break-all;
+}
+
+/* ─── CONFIRM ────────────────────────────────────────────────────── */
+
+.sc-device-card {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3, 12px);
+  width: 100%;
+  padding: var(--s-4, 16px);
+  border: 1px solid var(--line, #1F1F1F);
+  border-radius: 10px;
+  text-align: left;
+  color: var(--text-1, #fff);
+}
+.sc-device-name { font-size: 14px; }
+.sc-device-meta { margin-top: 2px; font-size: 11.5px; color: var(--text-3, #6E6E6E); }
+
+.sc-actions {
+  display: flex;
+  gap: var(--s-2, 8px);
+  width: 100%;
+  margin-top: var(--s-2, 8px);
+}
+
+.sc-btn {
+  flex: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  min-height: 42px;
+  padding: 0 var(--s-4, 16px);
+  border: 1px solid var(--line-2, #2E2E2E);
+  border-radius: var(--r-md, 8px);
+  background: transparent;
+  color: var(--text-1, #fff);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  transition: background var(--dur-fast), border-color var(--dur-fast);
+}
+.sc-btn:hover { background: var(--bg-hover, #141414); }
+
+.sc-btn--primary {
+  border-color: var(--fill-1, #fff);
+  background: var(--fill-1, #fff);
+  color: var(--on-fill, #000);
+}
+.sc-btn--primary:hover { opacity: 0.88; background: var(--fill-1, #fff); }
+
+/* ─── PROGRESS + SUCCESS ─────────────────────────────────────────── */
+
+.sc-pulse {
+  width: 40px; height: 40px;
+  border: 1px solid var(--line-2, #2E2E2E);
+  border-top-color: var(--text-1, #fff);
+  border-radius: 50%;
+  animation: sc-spin 900ms linear infinite;
+}
+@keyframes sc-spin { to { transform: rotate(360deg) } }
+
+.sc-check {
+  display: grid;
+  place-items: center;
+  width: 44px; height: 44px;
+  border: 1px solid var(--line-2, #2E2E2E);
+  border-radius: 50%;
+  color: var(--text-1, #fff);
+}
+
+.sc-link {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3, 12px);
+  width: 100%;
+  padding: var(--s-4, 16px) 0;
+}
+.sc-link-node {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--text-2, #A0A0A0);
+}
+.sc-link-node svg { color: var(--text-1, #fff); }
+.sc-link-line {
+  flex: 0 0 40px;
+  height: 1px;
+  background: linear-gradient(90deg, var(--line, #1F1F1F), var(--text-3, #6E6E6E), var(--line, #1F1F1F));
+}
+
+.sc-synced {
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  border-top: 1px solid var(--line, #1F1F1F);
+}
+.sc-synced li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 9px 2px;
+  border-bottom: 1px solid var(--line, #1F1F1F);
+  font-size: 12.5px;
+  color: var(--text-2, #A0A0A0);
+}
+.sc-synced li svg { color: var(--text-1, #fff); }
+
+@media (max-width: 420px) {
+  .sc-panel { padding: var(--s-6, 24px) var(--s-4, 16px); }
+  .sc-qr-frame { width: 190px; height: 190px; }
+  .sc-code { font-size: 28px; }
+}
+
+/* Scopes decided at pairing time, in the "Connect phone?" step. */
+.sc-grants {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin: 4px 0 8px;
+  text-align: left;
+}
+.sc-grant {
+  display: grid;
+  grid-template-columns: 18px 1fr auto;
+  align-items: center;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--line-1, #232323);
+  border-radius: 10px;
+  cursor: pointer;
+}
+.sc-grant span { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.sc-grant b { font-weight: 500; font-size: 13px; color: var(--text-1, #fff); }
+.sc-grant small { font-size: 11.5px; line-height: 1.35; color: var(--text-3, #8a8a8a); }
+.sc-grant input { width: 16px; height: 16px; accent-color: var(--text-1, #fff); cursor: pointer; }
+.sc-grant-note { margin: 0; font-size: 11px; color: var(--text-3, #8a8a8a); }

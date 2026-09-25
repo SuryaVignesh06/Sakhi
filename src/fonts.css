@@ -1,0 +1,72 @@
+/* SF Pro Rounded — Apple's rounded system face.
+   It ships with macOS and iOS and is reached there through `ui-rounded`. It
+   cannot be served from a CDN (Apple's licence), so on Windows and Android the
+   stack falls through to Nunito, the closest free rounded grotesque. Anyone
+   who installs SF Pro Rounded from developer.apple.com/fonts gets the real
+   thing on Windows too, through the local() aliases below. */
+@font-face { font-family: "SF Pro Rounded Web"; font-weight: 400; src: local("SF Pro Rounded Regular"), local("SFProRounded-Regular"), local("SF Pro Rounded"); }
+@font-face { font-family: "SF Pro Rounded Web"; font-weight: 500; src: local("SF Pro Rounded Medium"), local("SFProRounded-Medium"); }
+@font-face { font-family: "SF Pro Rounded Web"; font-weight: 600; src: local("SF Pro Rounded Semibold"), local("SFProRounded-Semibold"); }
+@font-face { font-family: "SF Pro Rounded Web"; font-weight: 700; src: local("SF Pro Rounded Bold"), local("SFProRounded-Bold"); }
+
+/* ─── COOLVETICA REGULAR WEBFONT DEFINITIONS ────────────────────────── */
+@font-face {
+  font-family: 'Coolvetica';
+  font-style: normal;
+  font-weight: 400;
+  src: local('Coolvetica Regular'),
+       local('Coolvetica'),
+       local('coolvetica rg'),
+       url('/fonts/coolvetica.woff') format('woff'),
+       url('https://fonts.cdnfonts.com/s/13277/coolvetica.woff') format('woff');
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Coolvetica Regular';
+  font-style: normal;
+  font-weight: 400;
+  src: local('Coolvetica Regular'),
+       local('Coolvetica'),
+       local('coolvetica rg'),
+       url('/fonts/coolvetica.woff') format('woff'),
+       url('https://fonts.cdnfonts.com/s/13277/coolvetica.woff') format('woff');
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Coolvetica';
+  font-style: normal;
+  font-weight: 500;
+  src: local('Coolvetica Regular'),
+       local('Coolvetica'),
+       local('coolvetica rg'),
+       url('/fonts/coolvetica.woff') format('woff'),
+       url('https://fonts.cdnfonts.com/s/13277/coolvetica.woff') format('woff');
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Coolvetica';
+  font-style: normal;
+  font-weight: 600;
+  src: local('Coolvetica Regular'),
+       local('Coolvetica'),
+       local('coolvetica rg'),
+       url('/fonts/coolvetica.woff') format('woff'),
+       url('https://fonts.cdnfonts.com/s/13277/coolvetica.woff') format('woff');
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Coolvetica';
+  font-style: normal;
+  font-weight: 700;
+  src: local('Coolvetica Bold'),
+       local('Coolvetica Regular'),
+       local('Coolvetica'),
+       local('coolvetica rg'),
+       url('/fonts/coolvetica.woff') format('woff'),
+       url('https://fonts.cdnfonts.com/s/13277/coolvetica.woff') format('woff');
+  font-display: swap;
+}

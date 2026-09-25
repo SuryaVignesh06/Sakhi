@@ -22,6 +22,26 @@ contextBridge.exposeInMainWorld('sakhi', {
   },
   /** True only inside the widget window. */
   isWidget: () => ipcRenderer.invoke('widget:is'),
+  /** Widget: the pointer is over the card (clickable) or not (click-through). */
+  setWidgetInteractive: (on) => ipcRenderer.send('widget:interactive', Boolean(on)),
+  /** Widget: move the window by a pointer delta while the grip is dragged. */
+  dragWidget: (dx, dy) => ipcRenderer.send('widget:drag', Number(dx) || 0, Number(dy) || 0),
+  /** Widget: send a typed message to the conversation. */
+  widgetChat: (text) => ipcRenderer.send('widget:chat', String(text ?? '')),
+  /** Widget: close the voice session. */
+  dismissWidget: () => ipcRenderer.send('widget:dismiss'),
+  /** Main window: messages typed into the widget. */
+  onWidgetChat: (fn) => {
+    const h = (_e, text) => fn(text);
+    ipcRenderer.on('widget:chat', h);
+    return () => ipcRenderer.removeListener('widget:chat', h);
+  },
+  /** Main window: the widget was dismissed. */
+  onWidgetDismiss: (fn) => {
+    const h = () => fn();
+    ipcRenderer.on('widget:dismiss', h);
+    return () => ipcRenderer.removeListener('widget:dismiss', h);
+  },
   
   /** Subscribe to global hotkey toggle */
   onToggleVoice: (fn) => {

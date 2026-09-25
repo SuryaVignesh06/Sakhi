@@ -1,7 +1,9 @@
 import type { AgentName } from '../events/protocol.js';
 import type { ToolName } from '../tools/registry.js';
 import { findInstalledApp } from '../tools/installed.js';
-import { listAgents } from './registry.js';
+import { listAgents, listCustomAgents } from './registry.js';
+import { quickClassify } from '../intents/workspaceIntent.js';
+import { currentSite } from '../remote/screenContext.js';
 
 /**
  * Keyword routing — the fast path in front of the Supervisor's planning call.
@@ -46,6 +48,12 @@ export interface RouteHint {
    * carries it, and the turn does the thing rather than describing it.
    */
   fallback?: { tool: ToolName; args: Record<string, unknown> };
+  /**
+   * Run `fallback` directly even when the model could call tools. For
+   * commands whose wording already fixes the whole call ("type hello in
+   * Claude"), a model round trip adds seconds and nothing else.
+   */
+  direct?: boolean;
 }
 
 /* ── Guards ───────────────────────────────────────────────────────────
@@ -55,6 +63,87 @@ export interface RouteHint {
 /** "Write a script that opens YouTube" — the object is a script, not a browser. */
 const DESCRIBES_RATHER_THAN_ASKS =
   /\b(write|generate|explain|describe|summari[sz]e|compare|translate|draft|teach|show me how|what does|what is the difference|how (?:do|would|can|should) (?:i|you|we)|example of|tutorial|documentation|pros and cons)\b/i;
+
+const IMAGE_NOUN =
+  '(?:image|picture|pic|photo|photograph|illustration|logo|poster|wallpaper|artwork|art|drawing|painting|icon|banner|thumbnail|avatar|sticker|render|portrait|mockup)s?';
+
+const IMAGE_ASK = new RegExp(
+  `^(?:please\\s+|hey\\s+|sakhi[,\\s]+|can you\\s+|could you\\s+|would you\\s+|i want\\s+(?:you\\s+to\\s+)?|i need\\s+)*` +
+  `(?:generate|create|make|draw|design|paint|render|imagine|sketch|produce|give me)\\s+(?:me\\s+)?` +
+  `(?:an?\\s+|the\\s+|some\\s+|one\\s+|\\d+\\s+)?(?:[\\w-]+\\s+){0,3}?${IMAGE_NOUN}\\b\\s*(?:of|for|showing|with|about|that shows|where)?\\s*(.*)$`,
+  'i'
+);
+
+/** "draw a cat", "paint a sunset over Goa" — the verb alone means a picture. */
+const DRAW_ASK = /^(?:please\s+|hey\s+|can you\s+|could you\s+)*(draw|paint|sketch|illustrate)\s+(?:me\s+)?(.{3,})$/i;
+
+export function matchImageRequest(text: string): { prompt: string; aspect: 'square' | 'portrait' | 'landscape' | 'wide' } | null {
+  const t = text.trim().replace(/[.!?]+$/, '');
+  const m = t.match(IMAGE_ASK) ?? t.match(DRAW_ASK);
+  if (!m) return null;
+  /* "make a logo for my app in Python" is code, not a picture. */
+  if (/\b(code|script|function|program|css|svg code|html|react component|in python|in javascript)\b/i.test(t)) return null;
+  const aspect = /\b(wallpaper|desktop background|banner|landscape|wide|16:9|thumbnail|youtube)\b/i.test(t)
+    ? (/\b(phone|mobile|portrait|9:16|story|stories|reel)\b/i.test(t) ? 'portrait' : 'wide')
+    : /\b(portrait|poster|phone wallpaper|9:16|story|stories|reel)\b/i.test(t) ? 'portrait' : 'square';
+  /* The request minus its verb: "generate an image of a fox" → "image of a fox". */
+  const prompt = t
+    .replace(/^(?:please\s+|hey\s+|sakhi[,\s]+|can you\s+|could you\s+|would you\s+|i want\s+(?:you\s+to\s+)?|i need\s+)*/i, '')
+    .replace(/^(?:generate|create|make|design|render|imagine|produce|give me)\s+(?:me\s+)?(?:an?\s+|the\s+|some\s+|one\s+)?/i, '')
+    .trim();
+  return { prompt: prompt || t, aspect };
+}
+
+/** The app the user last worked inside, for follow-ups that do not name one. */
+let lastApp: string | null = null;
+
+/* Browsers are left to the browser agent: their page content is not
+   reachable this way, and "search X in chrome" is a web search. */
+const BROWSERS = /^(chrome|google chrome|edge|microsoft edge|brave|firefox|opera|browser|the browser)$/i;
+const APP_WORD = '([a-z][\\w .+-]{1,30}?)';
+
+/**
+ * Commands that act inside an app:
+ *   type/write/enter "<text>" in|on|into <app> [and send]
+ *   go to|open|click|switch to|navigate to <target> [page|tab|section] in|on <app>
+ *   click <target>                      (in the app used last)
+ */
+export function matchInAppCommand(raw: string):
+  | { kind: 'type'; text: string; app: string | null; submit: boolean }
+  | { kind: 'click'; target: string; app: string | null }
+  | null {
+  const t = raw.trim().replace(/[.!?]+$/, '').replace(/^(?:please\s+|hey\s+|sakhi[,\s]+|can you\s+|could you\s+|now\s+|then\s+|and\s+)+/i, '');
+
+  const typed = t.match(new RegExp(`^(?:type|write|enter|put)\\s+(?:out\\s+)?["“]?(.+?)["”]?\\s+(?:in|on|into)\\s+(?:the\\s+)?${APP_WORD}(?:'s)?(?:\\s+(?:app|chat ?box|chat|message box|text box|search box|window|input))?(\\s+and\\s+(?:send|submit|enter|press enter)(?:\\s+it)?)?$`, 'i'));
+  /* "write an email in Word" asks for writing, not for these exact words. */
+  const generative = /^(?:write|put)\b/i.test(t) && /^(?:a|an|me|some|my|the)\b/i.test(typed?.[1] ?? '');
+  if (typed && !generative && !BROWSERS.test(typed[2].trim())) {
+    return { kind: 'type', text: typed[1].trim(), app: typed[2].trim().toLowerCase(), submit: Boolean(typed[3]) };
+  }
+  /* "type hello and send it" / "type thanks" — the app used last. */
+  const bare = t.match(/^(?:type|write|enter)\s+["“]?(.+?)["”]?(\s+and\s+(?:send|submit|press enter)(?:\s+it)?)?$/i);
+  if (bare && lastApp && !/\b(in|on|into)\s+\w+$/i.test(bare[1])) {
+    return { kind: 'type', text: bare[1].trim(), app: null, submit: Boolean(bare[2]) };
+  }
+
+  /* "open" only with a page-like word ("open the projects page in Claude"):
+     "open report.docx in Word" is opening a file, not clicking something. */
+  const nav =
+    t.match(new RegExp(`^(?:go\\s+to|goto|click(?:\\s+on)?|press|tap|switch\\s+to|navigate\\s+to|show(?:\\s+me)?)\\s+(?:the\\s+|my\\s+)?(.+?)(?:\\s+(?:page|tab|section|screen|button|menu|option|view))?\\s+(?:in|on|inside)\\s+(?:the\\s+)?${APP_WORD}(?:\\s+app)?$`, 'i')) ??
+    t.match(new RegExp(`^open\\s+(?:the\\s+|my\\s+)?(.+?)\\s+(?:page|tab|section|screen|menu|view|settings)\\s+(?:in|on|inside)\\s+(?:the\\s+)?${APP_WORD}(?:\\s+app)?$`, 'i'));
+  if (nav && !BROWSERS.test(nav[2].trim()) && !/^(a|an|new)\s+(tab|window)$/i.test(nav[1])) {
+    return { kind: 'click', target: nav[1].trim(), app: nav[2].trim().toLowerCase() };
+  }
+  /* "click New chat" — only the explicit click verbs, and only with an app in play. */
+  const click = t.match(/^(?:click(?:\s+on)?|press|tap)\s+(?:the\s+)?(.+?)(?:\s+button)?$/i);
+  if (click && lastApp) return { kind: 'click', target: click[1].trim(), app: null };
+  return null;
+}
+
+const FILE_FORMAT =
+  /\b(pdf|docx|word (?:doc|document|file)|ms word|excel|xlsx|spreadsheet|pptx|powerpoint|slide ?deck|presentation|csv|markdown file|\.md\b|html (?:file|page)|json file)\b/i;
+const FILE_VERB =
+  /\b(create|make|generate|write|export|save|convert|give me|prepare|build|draft|produce|turn .+ into)\b/i;
 
 /** A question about a thing, not an instruction to open it. */
 const IS_QUESTION = /^(?:what|who|when|where|why|how|which|is|are|was|were|can|could|should|does|do|did)\b/i;
@@ -194,9 +283,14 @@ function songQuery(message: string): string {
     .replace(PLAY_VERB, ' ')
     .replace(/\b(?:on|in|from|using|via)\s+(?:youtube|yt|spotify|browser|chrome)\b/gi, ' ')
     .replace(/\b(?:the|a|an|some|my|for me|right now|now)\b/gi, ' ')
-    .replace(MEDIA_NOUN, ' ')
     .replace(/[.?!,]+/g, ' ')
     .replace(/\s+/g, ' ')
+    .trim()
+    /* Only a LEADING media noun is grammar ("play the song Perfect"). Inside
+       the name it is the most useful word there is: stripping it turned
+       "paradise movie song" into "paradise", and YouTube's first hit for that
+       is not a song from the film. */
+    .replace(/^(?:song|songs|music|track|video|audio|tune)\s+(?:called\s+|named\s+)?(?=\S)/i, '')
     .trim();
 }
 
@@ -298,8 +392,149 @@ function matchTransport(text: string): { action: string; why: string } | null {
   return null;
 }
 
+/**
+ * A request addressed to one of the user's own agents by name.
+ *
+ *   "@Email Writer draft a reply to Sam"
+ *   "ask email writer to draft a reply to Sam"
+ *   "Email Writer, draft a reply to Sam"
+ *
+ * Checked before every other rule: when the user names the agent, that is
+ * the routing decision, whatever the rest of the sentence contains.
+ */
+export function routeToCustomAgent(
+  message: string,
+  roster: { id: string; title: string }[] = listCustomAgents(),
+): RouteHint | null {
+  const text = message.trim();
+  const esc = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  /* Longest names first, so "Email Writer Pro" is not taken for "Email Writer". */
+  const agents = [...roster].sort((a, b) => b.title.length - a.title.length);
+  for (const a of agents) {
+    const name = esc(a.title).replace(/\s+/g, '\\s+');
+    const patterns = [
+      new RegExp(`^@${name}\\b[\\s,:-]*(.*)$`, 'is'),
+      new RegExp(`^(?:hey\\s+|ok\\s+)?${name}(?:\\s+agent)?\\s*[,:]\\s*(.+)$`, 'is'),
+      new RegExp(`^(?:please\\s+)?(?:ask|use|tell|have|get|let)\\s+(?:my\\s+|the\\s+)?${name}(?:\\s+agent)?\\s+(?:to\\s+)?(.+)$`, 'is'),
+    ];
+    for (const re of patterns) {
+      const m = text.match(re);
+      if (m) {
+        const objective = (m[1] ?? '').trim() || text;
+        return { agent: a.id as AgentName, objective, why: `Handing this to ${a.title}` };
+      }
+    }
+  }
+  return null;
+}
+
 export async function routeByKeywords(message: string): Promise<RouteHint | null> {
   const text = message.trim();
+
+  const named = routeToCustomAgent(text);
+  if (named) return named;
+
+  /* "@Research what changed in DPDP?" — the built-in agents answer to the
+     names the Agents page shows. Only the explicit @ form: a sentence that
+     merely starts with "research" is left to the rules below. */
+  if (text.startsWith('@')) {
+    const builtIn = listAgents().filter((a) => !a.name.startsWith('custom-'));
+    const hit = routeToCustomAgent(text, builtIn.map((a) => ({ id: a.name, title: a.title })));
+    if (hit && /^@/.test(text)) return hit;
+  }
+
+  /* ── Images ─────────────────────────────────────────────────────
+     Checked before the "describes rather than asks" guard, because the way
+     people ask for a picture — "generate an image of…", "draw a…" — is
+     exactly the wording that guard exists to catch for everything else. The
+     fallback means a model that cannot call tools still produces the image. */
+  const image = matchImageRequest(text);
+  if (image) {
+    return {
+      agent: 'planner',
+      objective: `${text}\n\nCreate this with the image tool. Write a rich, specific prompt (subject, composition, lighting, style).`,
+      why: 'Generating an image',
+      fallback: { tool: 'image', args: { prompt: image.prompt, aspect: image.aspect } },
+    };
+  }
+
+  /* ── Inside an app ───────────────────────────────────────────────
+     "Type hello in Claude", "go to projects in Claude", "click New chat".
+     These act on another app's own buttons and text boxes (desktop
+     click_element / type_into), so they work mid-task and by voice without a
+     model deciding anything. An app named once is remembered, so "now type
+     thanks" goes to the same place. */
+  const inApp = matchInAppCommand(text);
+
+  /* ── The page or screen in front ─────────────────────────────────
+     "Open the first video", "play the second one", "pause", "go back",
+     "search for lofi" on an open site — a follow-up to what is on screen.
+     Run straight away through the desktop tool's page action, which uses the
+     browser helper, Sakhi's own browser, or a look at the screen. An app
+     named explicitly ("click Projects in Claude") is left to the in-app
+     route below. */
+  if (!inApp?.app) {
+    const plan = quickClassify(text, { site: currentSite() });
+    const step = plan?.steps.length === 1 ? plan.steps[0] : null;
+    const action = typeof step?.fields.action === 'string' ? step.fields.action : '';
+    /* Play / pause / next stay with the transport route below: the media
+       keys reach whatever is playing, in a page or not. */
+    if (step && /^(page\.|screen\.click$)/.test(action) && action !== 'page.media') {
+      const f = step.fields as Record<string, unknown>;
+      const op = action.slice(5);
+      const args: Record<string, unknown> = action === 'screen.click'
+        ? { action: 'screen_click', target: f.target }
+        : { action: 'page', command: op, index: f.nth, kind: f.kind, target: f.target, text: f.text, submit: f.submit, query: f.query, direction: f.direction };
+      for (const k of Object.keys(args)) if (args[k] === undefined) delete args[k];
+      return {
+        agent: 'desktop',
+        objective: text,
+        why: 'Acting on the page in front',
+        direct: true,
+        fallback: { tool: 'desktop', args },
+      };
+    }
+  }
+
+  if (inApp) {
+    if (inApp.app) lastApp = inApp.app;
+    const app = inApp.app ?? lastApp;
+    if (app) {
+      return inApp.kind === 'type'
+        ? {
+            agent: 'desktop',
+            objective: `Type "${inApp.text}" into ${app}${inApp.submit ? ' and send it' : ''}.`,
+            why: `Typing into ${app}`,
+            direct: true,
+            fallback: { tool: 'desktop', args: { action: 'type_into', app_name: app, text: inApp.text, submit: inApp.submit } },
+          }
+        : {
+            agent: 'desktop',
+            objective: `In ${app}, click "${inApp.target}".`,
+            why: `Opening ${inApp.target} in ${app}`,
+            direct: true,
+            fallback: { tool: 'desktop', args: { action: 'click_element', app_name: app, target: inApp.target } },
+          };
+    }
+  }
+
+  /* ── Files in a named format ─────────────────────────────────────
+     "Make my resume as a PDF", "export this table to Excel". Content has to
+     come from a model, so there is no fallback — but routing here means the
+     generalist, which holds create_file, does it rather than a chat reply. */
+  if (
+    FILE_FORMAT.test(text) && FILE_VERB.test(text) &&
+    !/^(?:what|how|why|which|where|when|is|are|does|do)\b/i.test(text) &&
+    !/\b(research|latest|news)\b/i.test(text)
+  ) {
+    return {
+      agent: 'planner',
+      objective:
+        `${text}\n\nDeliver this as a real file using the create_file tool, with complete, polished content ` +
+        '(no placeholders). Then reply with one short line about what was created.',
+      why: 'Creating a file',
+    };
+  }
 
   /* Prose is prose however many keywords it contains. A request long enough to
      be a paragraph is not "open youtube". */
@@ -336,6 +571,60 @@ export async function routeByKeywords(message: string): Promise<RouteHint | null
     };
   }
 
+  /* ── Track selection ─────────────────────────────────────────── */
+  const selectMatch = text.match(/\b(?:select|play|choose|pick)\s+(?:the\s+)?(first|1st|second|2nd|third|3rd|fourth|4th|fifth|5th|\d+)(?:st|nd|rd|th)?\s+(?:track|song|result|item|one)\b/i);
+  if (selectMatch) {
+    const wordMap: Record<string, number> = {
+      first: 1, '1st': 1, second: 2, '2nd': 2, third: 3, '3rd': 3,
+      fourth: 4, '4th': 4, fifth: 5, '5th': 5,
+    };
+    const idx = wordMap[selectMatch[1].toLowerCase()] ?? parseInt(selectMatch[1], 10) ?? 1;
+    return {
+      agent: 'desktop',
+      objective: `Select and play track #${idx} in Spotify.`,
+      why: `Selecting track #${idx}`,
+      fallback: { tool: 'desktop', args: { action: 'control_app', app_name: 'spotify', command: 'select', index: idx } },
+    };
+  }
+
+  /* ── Switch / Focus Window ─────────────────────────────────────── */
+  const switchMatch = text.match(/^(?:please\s+|hey\s+|ok(?:ay)?\s+)?(?:switch\s+to|focus|bring\s+up|show)\s+(?:the\s+)?([a-z0-9\s]+?)(?:\s+(?:app|application|window))?[.!]?$/i);
+  if (switchMatch && !DESCRIBES_RATHER_THAN_ASKS.test(text)) {
+    const target = switchMatch[1].trim();
+    if (target && !/^(here|there|this|that|it)$/i.test(target)) {
+      return {
+        agent: 'desktop',
+        objective: `Switch to and bring ${target} into focus.`,
+        why: `Focusing ${target}`,
+        fallback: { tool: 'desktop', args: { action: 'focus_window', app_name: target } },
+      };
+    }
+  }
+
+  /* ── Close Application / Window ───────────────────────────────── */
+  const closeMatch = text.match(/^(?:please\s+|hey\s+|ok(?:ay)?\s+)?(?:close|quit|exit)\s+(?:the\s+)?([a-z0-9\s]+?)(?:\s+(?:app|application|window))?[.!]?$/i);
+  if (closeMatch && !DESCRIBES_RATHER_THAN_ASKS.test(text)) {
+    const target = closeMatch[1].trim();
+    if (target && !/^(down|here|there|this|that|it|tab)$/i.test(target)) {
+      return {
+        agent: 'desktop',
+        objective: `Close the ${target} application window.`,
+        why: `Closing ${target}`,
+        fallback: { tool: 'desktop', args: { action: 'close_window', app_name: target } },
+      };
+    }
+  }
+
+  /* ── Screen Inspection ────────────────────────────────────────── */
+  if (/^(?:please\s+|hey\s+|ok(?:ay)?\s+)?(?:what(?:'s| is)?\s+(?:on\s+)?(?:my\s+)?(?:screen|desktop)|read\s+(?:the\s+)?screen|what\s+apps?\s+are\s+open)[.?!]?$/i.test(text)) {
+    return {
+      agent: 'desktop',
+      objective: 'Inspect what windows and applications are currently visible on the screen.',
+      why: 'Inspecting screen',
+      fallback: { tool: 'desktop', args: { action: 'inspect_screen' } },
+    };
+  }
+
   /* ── Play a song or video ───────────────────────────────────────
      Checked before the service rule, because "open youtube and play perfect"
      names YouTube but is not a request to look at YouTube's home page. */
@@ -344,12 +633,33 @@ export async function routeByKeywords(message: string): Promise<RouteHint | null
     /* Either the sentence names the medium, or it opens with the verb —
        "play perfect by ed sheeran" says neither "song" nor "youtube", and it
        is still unmistakably a request to play a song. */
+    const namesSpotify = /\b(spotify)\b/i.test(text);
     const namesMedia =
       MEDIA_NOUN.test(text) ||
-      /\b(youtube|yt|spotify)\b/i.test(text) ||
+      /\b(youtube|yt)\b/i.test(text) ||
+      namesSpotify ||
       /^\s*(?:please\s+|hey\s+|ok(?:ay)?\s+)?(?:play|put on|listen to|stream)\b/i.test(text);
 
     if (query.length >= 3 && namesMedia) {
+      if (namesSpotify) {
+        const local = await findInstalledApp('spotify');
+        if (local) {
+          return {
+            agent: 'desktop',
+            objective: `Launch the installed Spotify application on this machine and play "${query}".`,
+            why: `Spotify is installed on this desktop, so opening the app and playing`,
+            fallback: { tool: 'desktop', args: { action: 'control_app', app_name: 'spotify', command: 'search_and_play', query } },
+          };
+        }
+        const spotifyUrl = `https://open.spotify.com/search/${encodeURIComponent(query)}`;
+        return {
+          agent: 'browser',
+          objective: `Open ${spotifyUrl} in the browser and play "${query}".`,
+          why: `Spotify desktop app is not installed, so opening in browser`,
+          fallback: { tool: 'browser', args: { action: 'open', url: spotifyUrl } },
+        };
+      }
+
       return {
         agent: 'browser',
         objective: `Play "${query}" — search for it and start playback, do not merely open a page.`,
@@ -474,4 +784,4 @@ export async function routeByKeywords(message: string): Promise<RouteHint | null
   return null;
 }
 
-export const _internals = { findService, findUrl, findLocalApp, songQuery, scoreByAgentKeywords };
+export const _internals = { findService, findUrl, findLocalApp, songQuery, scoreByAgentKeywords, SERVICES };

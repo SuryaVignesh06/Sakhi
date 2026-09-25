@@ -1,0 +1,344 @@
+.remote-view {
+  width: 100%;
+  height: 100%;
+  overflow-y: auto;
+  padding: 28px clamp(16px, 4vw, 48px);
+  box-sizing: border-box;
+}
+.remote-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 18px;
+  max-width: 1100px;
+  margin: 0 auto;
+}
+.remote-card {
+  border: 1px solid var(--line-2, #2a2a2a);
+  border-radius: 16px;
+  background: var(--surface-2, rgba(255, 255, 255, 0.02));
+  padding: 18px;
+}
+.remote-card-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 14px;
+}
+.remote-card-head h2 {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  margin: 0;
+  font-size: 15px;
+  font-weight: 500;
+  color: var(--text-1, #fff);
+}
+.remote-refresh {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  border: 1px solid var(--line-2, #2a2a2a);
+  border-radius: 9px;
+  background: transparent;
+  color: var(--text-3, #6e6e6e);
+  cursor: pointer;
+}
+.remote-refresh:hover { color: var(--text-1, #fff); }
+.remote-empty { margin: 6px 2px; font-size: 13px; line-height: 1.6; color: var(--text-3, #6e6e6e); }
+.remote-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.remote-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  padding: 11px 13px;
+  border: 1px solid var(--line-2, #2a2a2a);
+  border-radius: 12px;
+  background: var(--surface-1, transparent);
+}
+.remote-row.is-busy { opacity: 0.5; }
+.remote-ico { flex: 0 0 auto; color: var(--text-2, #b8b8b8); display: inline-flex; }
+.remote-text { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.remote-app { font-size: 13.5px; color: var(--text-1, #fff); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.remote-name { font-size: 12px; color: var(--text-3, #6e6e6e); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.remote-x {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border: 1px solid var(--line-2, #2a2a2a);
+  border-radius: 9px;
+  background: transparent;
+  color: var(--text-2, #b8b8b8);
+  cursor: pointer;
+}
+.remote-x:hover { color: var(--danger, #ff6b6b); border-color: var(--danger, #ff6b6b); }
+.remote-menu { flex: 0 0 auto; display: flex; gap: 6px; }
+.remote-menu button {
+  min-height: 32px;
+  padding: 0 11px;
+  font-size: 12px;
+  border: 1px solid var(--line-2, #2a2a2a);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text-1, #fff);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.remote-menu button.is-strong { border-color: var(--danger, #ff6b6b); color: var(--danger, #ff6b6b); }
+.remote-dot { flex: 0 0 auto; width: 9px; height: 9px; border-radius: 50%; background: var(--line-2, #444); }
+.remote-dot.is-on { background: #3fb950; box-shadow: 0 0 8px rgba(63, 185, 80, 0.4); }
+.remote-fine { margin: 14px 2px 0; font-size: 12px; line-height: 1.6; color: var(--text-3, #6e6e6e); }
+
+/* Phone Remote Control Hub */
+.remote-phone-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px;
+  border: 1px solid var(--line-2, #2a2a2a);
+  border-radius: 14px;
+  background: var(--surface-1, rgba(255, 255, 255, 0.02));
+  transition: border-color 0.2s;
+}
+
+.remote-phone-card:hover {
+  border-color: var(--line-3, #3a3a3a);
+}
+
+.remote-phone-head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.remote-badges-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.remote-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 4px 10px;
+  border-radius: 20px;
+  font-size: 11.5px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.remote-badge.is-locked {
+  background: rgba(244, 63, 94, 0.12);
+  color: #fb7185;
+  border: 1px solid rgba(244, 63, 94, 0.3);
+}
+
+.remote-badge.is-unlocked {
+  background: rgba(16, 185, 129, 0.1);
+  color: #34d399;
+  border: 1px solid rgba(16, 185, 129, 0.25);
+}
+
+.remote-ctrl-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.remote-ctrl-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 12px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-2, #b8b8b8);
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--line-2, #2a2a2a);
+  border-radius: 9px;
+  cursor: pointer;
+  transition: var(--t-ui);
+}
+
+.remote-ctrl-btn:hover {
+  color: var(--text-1, #fff);
+  background: rgba(255, 255, 255, 0.09);
+  border-color: rgba(255, 255, 255, 0.2);
+}
+
+.remote-ctrl-btn.is-warn {
+  color: #fb7185;
+  background: rgba(244, 63, 94, 0.08);
+  border-color: rgba(244, 63, 94, 0.25);
+}
+
+.remote-ctrl-btn.is-warn:hover {
+  background: rgba(244, 63, 94, 0.18);
+  border-color: #f43f5e;
+  color: #fff;
+}
+
+.remote-ctrl-btn.is-success {
+  color: #34d399;
+  background: rgba(16, 185, 129, 0.08);
+  border-color: rgba(16, 185, 129, 0.25);
+}
+
+.remote-ctrl-btn.is-success:hover {
+  background: rgba(16, 185, 129, 0.18);
+  border-color: #10b981;
+  color: #fff;
+}
+
+.remote-phone-feedback {
+  font-size: 11.5px;
+  color: #38bdf8;
+  margin-top: 2px;
+}
+
+/* Remote Control Modals */
+.remote-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  background: rgba(0, 0, 0, 0.7);
+  backdrop-filter: blur(12px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+}
+
+.remote-modal-card {
+  width: 100%;
+  max-width: 380px;
+  background: #12141c;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  border-radius: 18px;
+  padding: 22px;
+  box-shadow: 0 20px 40px rgba(0, 0, 0, 0.5);
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  color: #fff;
+}
+
+.remote-modal-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.remote-modal-head h3 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.remote-modal-close {
+  background: none;
+  border: none;
+  color: rgba(255, 255, 255, 0.5);
+  cursor: pointer;
+  padding: 4px;
+}
+
+.remote-modal-close:hover {
+  color: #fff;
+}
+
+.remote-modal-desc {
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.65);
+  margin: 0;
+  line-height: 1.45;
+}
+
+.remote-modal-input {
+  width: 100%;
+  padding: 12px 14px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 10px;
+  color: #fff;
+  font-size: 14px;
+  box-sizing: border-box;
+  outline: none;
+}
+
+.remote-modal-input:focus {
+  border-color: #38bdf8;
+  box-shadow: 0 0 12px rgba(56, 189, 248, 0.25);
+}
+
+.remote-modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.remote-modal-btn {
+  padding: 8px 16px;
+  font-size: 13px;
+  font-weight: 500;
+  border-radius: 9px;
+  cursor: pointer;
+  border: none;
+  transition: var(--t-ui);
+}
+
+.remote-modal-btn.is-cancel {
+  background: transparent;
+  color: rgba(255, 255, 255, 0.6);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.remote-modal-btn.is-cancel:hover {
+  color: #fff;
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.remote-modal-btn.is-primary {
+  background: #0284c7;
+  color: #fff;
+}
+
+.remote-modal-btn.is-primary:hover {
+  background: #0369a1;
+}
+
+.remote-modal-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+
+/* The phone mirror wants the whole width: it is a tall portrait frame with
+   its own controls under it, and half a 1100px grid squeezes both. */
+.remote-span {
+  grid-column: 1 / -1;
+  scroll-margin-top: 16px;
+}
+
+/* Two cards side by side, filling the row. With 320px minimums a 1100px
+   grid made three columns, so the two cards sat on the left two thirds and
+   the phone-control card looked pushed aside. */
+.remote-grid { grid-template-columns: repeat(auto-fit, minmax(max(320px, calc(50% - 9px)), 1fr)); }
+
+/* Browser helper status, under the open windows. */
+.remote-helper { display: flex; align-items: flex-start; gap: 8px; }
+.remote-helper .remote-dot { flex: none; margin-top: 6px; }

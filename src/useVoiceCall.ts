@@ -3,6 +3,9 @@ import { PcmRecorder, SAMPLE_RATE, transcribe, type SttEngine } from './speech';
 import { VoiceOutput } from './voice/output';
 import { Vad } from './voice/vad';
 
+/** Words that correct or stop what is already happening. */
+const INTERRUPT = /^(?:(?:no|nope|wait|stop|cancel|hold on|never ?mind|actually|instead|not that|change (?:it|that)|scratch that|forget (?:it|that))\b|.*\binstead\b)/i;
+
 /**
  * A hands-free voice conversation.
  *
@@ -52,6 +55,11 @@ interface Options {
   replyDone?: boolean;
   /** True while the backend is still working on the current turn. */
   busy: boolean;
+  /**
+   * Called instead of queueing when the user corrects or stops a task that
+   * is still running — "stop", "no, open Notepad instead", "actually…".
+   */
+  onInterrupt?: (text: string) => Promise<void>;
   /** What the backend is doing, when it is more specific than "working". */
   activity?: 'planning' | 'executing' | null;
   /** Offline picks Moonshine; online picks Parakeet. */
@@ -123,7 +131,7 @@ function looksIncomplete(text: string): boolean {
 }
 
 export function useVoiceCall({
-  active, onUtterance, reply, replyDone, busy, activity = null,
+  active, onUtterance, onInterrupt, reply, replyDone, busy, activity = null,
   engine = 'moonshine', bargeIn = true, voice, speed,
   pendingPermissionId, onAnswerPermission, pendingPermissionPrompt,
 }: Options) {
@@ -157,6 +165,8 @@ export function useVoiceCall({
   /** How much of the streaming reply has already been handed to the speaker. */
   const spokenPrefix = useRef('');
 
+  const onInterruptRef = useRef(onInterrupt);
+  onInterruptRef.current = onInterrupt;
   const busyRef = useRef(busy);
   busyRef.current = busy;
   const activityRef = useRef(activity);
@@ -253,6 +263,14 @@ export function useVoiceCall({
          one is how a voice loop ends up answering the wrong question. It
          waits, and goes as soon as the current turn lands. */
       if (busyRef.current) {
+        /* A correction or a stop changes the task under way, so it cuts in:
+           the running turn is cancelled and this one takes its place.
+           Anything else ("also send it") waits its turn as before. */
+        if (INTERRUPT.test(said) && onInterruptRef.current) {
+          held.current = null;
+          await onInterruptRef.current(said);
+          return;
+        }
         held.current = said;
         return;
       }

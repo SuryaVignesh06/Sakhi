@@ -10,6 +10,8 @@ import { RESEARCH_SCHEMA, runResearch, type ResearchArgs } from './research.js';
 import { FS_SCHEMA, runFs, type FsArgs } from './filesystem.js';
 import { APPS_SCHEMA, runApps, type AppsArgs } from './apps.js';
 import { MEDIA_SCHEMA, runMedia, type MediaArgs } from './media.js';
+import { ASK_USER_SCHEMA, runAskUser, type AskUserArgs } from './askUser.js';
+import { CREATE_FILE_SCHEMA, IMAGE_SCHEMA, runCreateFile, runImage, type CreateFileArgs, type ImageArgs } from './create.js';
 import { needsApproval, requestPermission, riskOf } from './permissions.js';
 import {
   verifyLaunch, verifyClipboard, verifyFiles, verifyFilesystem, verifyBrowser,
@@ -27,7 +29,7 @@ import {
 
 export type BuiltinToolName =
   | 'browser' | 'desktop' | 'terminal' | 'clipboard' | 'files' | 'memory'
-  | 'research' | 'filesystem' | 'apps' | 'media';
+  | 'research' | 'filesystem' | 'apps' | 'media' | 'ask_user' | 'image' | 'create_file';
 
 /**
  * Built-in names still autocomplete, but the type admits any string because
@@ -47,6 +49,8 @@ export interface ToolContext {
   progress(percent: number, message?: string): void;
   /** Aborts when the user cancels the request. */
   signal: AbortSignal;
+  /** The event stream of the turn running this tool, for tool-specific events. */
+  channel?: string;
 }
 
 /**
@@ -141,9 +145,9 @@ const BUILTIN: ToolDefinition[] = [
   },
   {
     name: 'desktop',
-    title: 'Desktop & File Opener',
+    title: 'Desktop & Application Controller',
     description:
-      'Launch an application or open ANY file, document, or directory on the user\'s computer by name (e.g. "report.pdf", "notes.docx", "image.png"). Use action "open_file" or "launch_app". If multiple files match, it reports the choices so you can ask the user.',
+      'Launch, control, and interact with ANY desktop application (Spotify, Notepad, Calculator, Chrome, etc.), switch/focus windows, type text, send keyboard shortcuts, click, scroll, and inspect the screen.',
     requiresPermission: true,
     schema: DESKTOP_SCHEMA as unknown as Record<string, unknown>,
     // The first tool with a real body. See tools/desktop.ts for why it uses
@@ -259,6 +263,44 @@ const BUILTIN: ToolDefinition[] = [
     requiresPermission: false,
     schema: MEMORY_SCHEMA as unknown as Record<string, unknown>,
     run: (args, ctx) => runMemory(args as MemoryArgs, ctx),
+  },
+  {
+    name: 'image',
+    title: 'Image Generator',
+    description:
+      'Generate an image from a text description — pictures, illustrations, logos, posters, wallpapers, ' +
+      'concept art, diagrams-as-art. Use it whenever the user asks to draw, create, generate, design or ' +
+      'imagine an image. Expand a short request into a rich, specific prompt.',
+    // Writes one new file into ~/Sakhi/Generated and changes nothing else.
+    requiresPermission: false,
+    schema: IMAGE_SCHEMA as unknown as Record<string, unknown>,
+    run: (args, ctx) => runImage(args as ImageArgs, ctx),
+  },
+  {
+    name: 'create_file',
+    title: 'File Creator',
+    description:
+      'Create a real file the user can open: PDF, Word (docx), Excel (xlsx), PowerPoint (pptx), Markdown, ' +
+      'HTML, CSV, JSON, text, or any source-code file. Use it whenever the user asks for a document, report, ' +
+      'resume, letter, spreadsheet, table, slides, notes or code "as a file" / "in <format>". Put the COMPLETE ' +
+      'content in `content` (markdown for documents), or rows in `sheets` for spreadsheets.',
+    // New files only, inside ~/Sakhi/Generated, never an overwrite.
+    requiresPermission: false,
+    schema: CREATE_FILE_SCHEMA as unknown as Record<string, unknown>,
+    run: (args, ctx) => runCreateFile(args as CreateFileArgs, ctx),
+  },
+  {
+    name: 'ask_user',
+    title: 'Ask a question',
+    description:
+      'Ask the user ONE short question when their request is missing something that ' +
+      'would change the result — which account, which file, who it is for, what tone ' +
+      'or length — and you cannot sensibly assume it. Offer 2–4 likely answers. The ' +
+      'turn ends and their reply arrives as the next message. Do not use it for things ' +
+      'you can default reasonably, or to confirm an action (consent is handled separately).',
+    requiresPermission: false,
+    schema: ASK_USER_SCHEMA as unknown as Record<string, unknown>,
+    run: (args) => runAskUser(args as AskUserArgs),
   },
 ];
 
@@ -468,6 +510,7 @@ class ToolRegistry {
       progress: (percent, message) =>
         h.emit('tool.progress', { tool: name, progress: Math.round(percent), message }),
       signal: h.signal,
+      channel: h.channel,
     };
 
     try {
@@ -541,7 +584,16 @@ class ToolRegistry {
         tool: name, duration: Date.now() - started, status: 'success',
         foreground: opensSomething(name, args),
       });
-      return typeof result === 'string' ? result : JSON.stringify(result);
+      const text = typeof result === 'string' ? result : JSON.stringify(result);
+      /* A made thing is shown as a card by the UI, independent of whether the
+         model's reply mentions it. */
+      if (text.includes('"artifact"')) {
+        try {
+          const art = (JSON.parse(text) as { artifact?: Record<string, unknown> }).artifact;
+          if (art?.url) h.emit('artifact.created', art as any);
+        } catch { /* not JSON after all */ }
+      }
+      return text;
     } catch (e) {
       const msg = (e as Error).message;
       h.emit('tool.failed', { tool: name, error: msg });
@@ -580,7 +632,7 @@ class ToolRegistry {
  * window that minimises itself because a list was fetched is worse than one
  * that never moves.
  */
-const FOREGROUND_ACTIONS = new Set(['launch_app', 'open_file', 'open_url', 'open', 'navigate', 'goto', 'play', 'search']);
+const FOREGROUND_ACTIONS = new Set(['launch_app', 'open_file', 'open_url', 'open_in_profile', 'open', 'play_youtube', 'navigate', 'goto', 'play', 'search']);
 
 function opensSomething(tool: string, args: unknown): boolean {
   if (tool !== 'browser' && tool !== 'desktop') return false;

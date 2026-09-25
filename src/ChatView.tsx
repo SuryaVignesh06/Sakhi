@@ -1,4 +1,4 @@
-import React, { memo, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle, AudioLines, Check, ChevronDown, ChevronRight, Clipboard, Code2, Copy, Eye, FolderOpen,
   Globe, HardDrive, Loader2, Mic, Monitor, RotateCcw, Search, Send, Share2, Shield,
@@ -11,15 +11,24 @@ import { useMicLevel } from './useMicLevel';
 import { Response } from './components/ui/response';
 import { TextAnimate } from './components/ui/text-animate';
 import { Notice as NoticeType, ToolCall, SessionState, emptySession, reduce, CrawlState, PlannerStage } from './events';
+import type { ArtifactInfo, ClarifyChoice, ResearchPackage, StepTiming } from './events';
+import { QuestionCard } from './components/chat-extras/QuestionCard';
+import { ArtifactCards } from './components/chat-extras/ArtifactCards';
+import { ResearchChip } from './components/chat-extras/ResearchDossier';
 import type { Project } from './api';
 
 import { SearchTrace } from './components/search-trace/SearchTrace';
 import { SourceHistoryPanel } from './components/search-trace/SourceHistoryPanel';
 import { LocalMemoryIndicator } from './components/search-trace/LocalMemoryIndicator';
-import { Markdown, cleanChatText } from './AssistantStream';
+import { Markdown, cleanChatText, type Citations } from './AssistantStream';
 import { speak as speakNow, stopSpeaking } from './speech';
 import { ShimmeringText } from './components/ui/shimmering-text';
 import PlusMenu, { type Attachment } from './PlusMenu';
+import { LiveWaveform } from './components/ui/LiveWaveform';
+import VoicePill from './components/reactbits/VoicePill';
+import ShineBorder from '@/registry/magicui/shine-border';
+import { LiveProcess } from './components/LiveProcess';
+import { useSmoothStream } from './useSmoothStream';
 import './ChatView.css';
 
 /**
@@ -41,6 +50,16 @@ export interface ChatMessageItem {
   steps?: { tool: string; title: string; status: ToolCall['status']; duration?: number }[];
   meta?: { model?: string; provider?: string; duration?: number; tokens?: number };
   error?: boolean;
+  /** One-tap answers to a question this message asked. Each label IS the reply. */
+  choices?: ClarifyChoice[];
+  /** The question those choices answer, shown as the card's heading. */
+  question?: string;
+  /** The research package this answer was written from. */
+  research?: ResearchPackage;
+  /** Files and images made during the turn. */
+  artifacts?: ArtifactInfo[];
+  /** How long each step of the turn took. */
+  timings?: StepTiming[];
 }
 
 /* ─── ICONS ───────────────────────────────────────────────────────── */
@@ -66,6 +85,11 @@ const STAGE_LABEL: Record<PlannerStage, string> = {
   'Executing': 'Automating',
   'Generating Response': 'Writing',
   'Completed': 'Finishing',
+  'Planning research': 'Planning research',
+  'Searching': 'Searching',
+  'Reading sources': 'Reading sources',
+  'Cross-checking': 'Cross-checking',
+  'Writing report': 'Writing report',
 };
 
 export function activityOf(s: SessionState): { label: string; detail?: string; progress?: number } {
@@ -200,15 +224,32 @@ const ThinkingPanel = memo(function ThinkingPanel({ text }: { text: string }) {
   );
 });
 
+/** [S#] → source, for turning citations into links. Cached per package. */
+const citeCache = new WeakMap<ResearchPackage, Citations>();
+function citationsOf(pkg?: ResearchPackage): Citations | undefined {
+  if (!pkg) return undefined;
+  let c = citeCache.get(pkg);
+  if (!c) {
+    c = Object.fromEntries(
+      pkg.sources.filter((s) => s.retrieval !== 'failed').map((s) => [s.id, { url: s.url, title: s.title, domain: s.domain }])
+    );
+    citeCache.set(pkg, c);
+  }
+  return c;
+}
+
 /* ─── FINISHED MESSAGE ────────────────────────────────────────────── */
 
 const AssistantMessage = memo(function AssistantMessage({
-  m, logoSrc, promptText, onRegenerate,
+  m, logoSrc, promptText, onRegenerate, onChoose, onOpenResearchDetail,
 }: {
   m: ChatMessageItem;
   logoSrc: string;
   promptText?: string;
   onRegenerate?: (text: string) => void;
+  /** Present only on the latest message: an old question is no longer open. */
+  onChoose?: (label: string) => void;
+  onOpenResearchDetail?: (detail: any) => void;
 }) {
   const [copied, setCopied] = useState(false);
   const [shared, setShared] = useState(false);
@@ -248,6 +289,16 @@ const AssistantMessage = memo(function AssistantMessage({
     }
   };
 
+  /* The question is the card's heading, so it is not printed twice: once in
+     the reply and again above the options. */
+  const shownText = useMemo(() => {
+    const q = m.question?.trim();
+    const t = m.text.trim();
+    if (!q || !m.choices?.length) return m.text;
+    if (t === q) return '';
+    return t.endsWith(q) ? t.slice(0, -q.length).trim() : m.text;
+  }, [m.text, m.question, m.choices]);
+
   const handleVote = (type: 'up' | 'down') => {
     const next = vote === type ? null : type;
     setVote(next);
@@ -273,14 +324,37 @@ const AssistantMessage = memo(function AssistantMessage({
         <MessageAvatar src={logoSrc} fallback="SK" />
         <MessageContent variant="flat" from="assistant">
           {m.steps && m.steps.length > 0 && (
-            <TraceRecord steps={m.steps} />
+            <TraceRecord
+              steps={m.steps}
+              onOpenDetail={(step) => {
+                onOpenResearchDetail?.({
+                  title: step.title || step.tool,
+                  query: promptText || m.text?.slice(0, 100),
+                  duration: step.duration,
+                  messageId: m.id,
+                  research: m.research,
+                });
+              }}
+            />
           )}
 
-          <Response>
-            <TextAnimate animation="blurInUp" by="character" once>
-              <Markdown text={m.text} />
-            </TextAnimate>
-          </Response>
+          {shownText && (
+            <Response>
+              <TextAnimate animation="blurInUp" by="character" once>
+                <Markdown text={shownText} citations={citationsOf(m.research)} />
+              </TextAnimate>
+            </Response>
+          )}
+
+          {m.artifacts && m.artifacts.length > 0 && <ArtifactCards items={m.artifacts} />}
+
+          {m.choices && m.choices.length > 0 && (
+            <QuestionCard question={m.question} choices={m.choices} onChoose={onChoose} />
+          )}
+
+          {m.research && (
+            <ResearchChip pkg={m.research} onOpen={() => onOpenResearchDetail?.({ research: m.research, messageId: m.id })} />
+          )}
 
           <div className="cv-msg-actions">
             <button
@@ -333,9 +407,23 @@ const AssistantMessage = memo(function AssistantMessage({
   );
 });
 
-import { LiveWaveform } from './components/ui/LiveWaveform';
-
-/* ─── COMPOSER ────────────────────────────────────────────────────── */
+/**
+ * Looping white shining line border animation for the dark chat composer.
+ * Uses an SVG pathLength normalized rect for a precise 1.8px white stroke with
+ * rounded caps, coupled with an offset-path neon specular head that travels
+ * around the perimeter continuously.
+ */
+export function ComposerShiningLine() {
+  return (
+    <div className="composer-shine-wrap" aria-hidden="true">
+      <svg className="composer-shine-svg">
+        <rect className="composer-shine-track" rx="26" ry="26" />
+        <rect className="composer-shine-beam" rx="26" ry="26" pathLength="100" />
+      </svg>
+      <div className="composer-shine-head" />
+    </div>
+  );
+}
 
 function Composer({
   value, onChange, onSend, onStop, busy, focused, setFocused, textareaRef,
@@ -370,6 +458,9 @@ function Composer({
    * it, so a spoken phrase inserts there and the caret moves past it.
    */
   const appendFinal = (text: string) => {
+    /* A slide-to-cancel still lets the last phrase finish transcribing; its
+       words must not land in the box the user just threw away. */
+    if (discardDictation.current) return;
     const el = ta.current;
     const at = el && el.selectionStart != null ? el.selectionStart : value.length;
     const before = value.slice(0, at);
@@ -388,8 +479,26 @@ function Composer({
     });
   };
 
-  const dictation = useDictation({ onFinal: appendFinal, offline: offlineMode });
+  /* The phrase being spoken right now, shown faded after the settled text. */
+  const [interim, setInterim] = useState('');
+  const dictation = useDictation({ onFinal: appendFinal, onInterim: setInterim, offline: offlineMode });
   const { level } = useMicLevel(dictation.recording);
+  const discardDictation = useRef(false);
+  const valueAtDictation = useRef('');
+  /* The pill keeps its own listening state; when dictation dies underneath it
+     (mic refused, engine down) it is remounted, which closes the capsule. */
+  const [pillKey, setPillKey] = useState(0);
+  useEffect(() => {
+    if (dictation.error) setPillKey((k) => k + 1);
+  }, [dictation.error]);
+  /* The canvas cannot read CSS variables, so the ink is resolved once here. */
+  const pillInk = useMemo(() => {
+    try {
+      const v = getComputedStyle(document.documentElement).getPropertyValue('--text-primary').trim();
+      return v || '#f5f5f5';
+    } catch { return '#f5f5f5'; }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pillKey]);
 
   /* Grow with the text up to 200px, then let it scroll. Measured from
      scrollHeight on every change rather than counting lines, which cannot
@@ -409,11 +518,32 @@ function Composer({
         dictation.recording ? 'composer--recording' : ''
       }`}
     >
+      {/* The travelling border.
+
+          This was a WebGL shader (PulsatingBorder) until the glow came off
+          it. Once softness, bloom and smoke were all zero the shader was
+          drawing a plain hairline — a full GPU canvas, a ResizeObserver and
+          a scroll listener, for something two masked gradients do. ShineBorder
+          is that, in CSS, and it runs on the same three hues.
+
+          `glow` is off for the same reason the shader's bloom was: this
+          surface wants a line and nothing else. */}
+      <ShineBorder
+        className="composer-shine"
+        shineColor={["#F9A8D4", "#FFFFFF", "#7DD3FC"]}
+        borderRadius={32}
+        borderWidth={1}
+        duration={9}
+        glow={false}
+      />
       {/* Dictation transcript above the input/footer */}
       {dictation.recording && !voiceActive && (
-        <div className="cv-dictation-top" style={{ padding: '8px 12px 0 12px', color: dictation.recording ? 'rgba(255, 255, 255, 0.6)' : '#FFF', fontSize: '14px', lineHeight: '1.5', whiteSpace: 'pre-wrap', wordBreak: 'break-word', transition: 'color 0.3s ease' }}>
-          {value ? (
-            <span>{value}</span>
+        <div className="cv-dictation-top" style={{ padding: '8px 12px 0 12px', color: 'var(--text-2, #a1a1aa)', fontSize: '14px', lineHeight: '1.5', whiteSpace: 'pre-wrap', wordBreak: 'break-word', transition: 'color 0.3s ease' }}>
+          {value || interim ? (
+            <span>
+              {value}
+              {interim && <span className="cv-interim">{value ? ' ' : ''}{interim}</span>}
+            </span>
           ) : (
             <span style={{ opacity: 0.5, fontStyle: 'italic' }}>Listening...</span>
           )}
@@ -465,48 +595,62 @@ function Composer({
           onOpenSettings={onOpenSettings}
         />
 
+        {/* While dictating, the chat box itself becomes the waveform: the
+            ElevenLabs live waveform in its static mode — mirrored frequency
+            bars from the real microphone, fading at both edges — across the
+            whole row. It turns into the gentle "processing" wave while a
+            finished phrase is with the transcriber. */}
         {dictation.recording && (
-          <div className="composer-center-waveform" style={{ flex: 1, margin: '0 4px', height: '28px', display: 'flex', alignItems: 'center' }}>
+          <div className="cv-live-wave" aria-hidden="true">
             <LiveWaveform
-              active={dictation.recording}
+              active={dictation.recording && !dictation.transcribing}
               processing={dictation.transcribing}
-              level={level}
-              height={28}
+              mode="static"
+              height={40}
               barWidth={3}
               barGap={2}
-              sensitivity={4}
-              fadeEdges={false}
-              mode="static"
-              barColor="var(--waveform-color, var(--text-primary))"
+              barRadius={1.5}
+              fadeEdges
+              fadeWidth={48}
+              sensitivity={1.6}
+              smoothingTimeConstant={0.85}
+              historySize={120}
+              barColor={pillInk}
             />
           </div>
         )}
 
         <div className="cv-composer-right">
-          {dictation.recording && (
-            <button
-              className="btn-mic-discard"
-              type="button"
-              onClick={() => { dictation.stop(); onChange(''); }}
-              title="Discard transcript"
-              aria-label="Discard transcript"
-            >
-              <X size={15} strokeWidth={2} />
-            </button>
-          )}
-
-          <button
-            className={`btn-mic ${dictation.recording ? 'active is-recording' : ''}`}
-            type="button"
-            onClick={dictation.toggle}
-            aria-pressed={dictation.recording}
-            title={dictation.recording ? 'Stop dictating' : 'Dictate a message'}
-            aria-label={dictation.recording ? 'Stop dictating' : 'Dictate a message'}
-          >
-            {dictation.recording
-              ? <Square size={14} fill="currentColor" />
-              : <Mic size={18} strokeWidth={1.75} />}
-          </button>
+          {/* Tap to dictate, or press and hold and let go to finish. While held,
+              sliding left cancels and throws the words away. The pill itself
+              is only the control — timer and stop — the waveform is drawn
+              across the box beside it. */}
+          <VoicePill
+            key={pillKey}
+            className="cv-voice-pill"
+            reactive="simulated"
+            waveform={false}
+            mode="auto"
+            size={38}
+            shape="pill"
+            openDuration={240}
+            accentColor={pillInk}
+            iconColor="var(--text-secondary, #a1a1aa)"
+            background="transparent"
+            ariaLabel={dictation.recording ? 'Stop dictating' : 'Dictate a message'}
+            onStart={() => {
+              discardDictation.current = false;
+              valueAtDictation.current = value;
+              if (!dictation.recording) void dictation.start();
+            }}
+            onStop={({ reason }) => {
+              if (reason === 'cancel' || reason === 'escape') {
+                discardDictation.current = true;
+                onChange(valueAtDictation.current);
+              }
+              dictation.stop();
+            }}
+          />
 
           {!dictation.recording && (
             <>
@@ -565,6 +709,7 @@ const SUGGESTIONS = [
 
 import { LiquidGlassCard } from './components/ui/liquid-glass';
 import { SelectionAssistant } from './selection/SelectionAssistant';
+import VideoRail from './components/VideoRail';
 
 export default function ChatView({
   messages, session, busy, startedAt, connected,
@@ -573,9 +718,11 @@ export default function ChatView({
   voiceActive, onToggleVoice, onAttach, webSearch, onToggleWebSearch, onOpenSettings,
   offlineMode = false,
   activeProject,
+  bare,
   conversationId,
   model,
   provider,
+  onOpenResearchDetail,
 }: {
   offlineMode?: boolean;
   messages: ChatMessageItem[];
@@ -600,6 +747,8 @@ export default function ChatView({
   onToggleWebSearch: (b: boolean) => void;
   onOpenSettings?: () => void;
   activeProject?: Project | null;
+  /** Rendered inside a project workspace, which draws its own header and panel. */
+  bare?: boolean;
   /** Which conversation a text selection belongs to. */
   conversationId?: string;
   /** Passed through so a contextual turn runs on the model the user picked. */
@@ -607,10 +756,16 @@ export default function ChatView({
   /** The backend provider id for that model. Without it the server falls back
       to its default, which is rarely the model the user is looking at. */
   provider?: string;
+  onOpenResearchDetail?: (detail: any) => void;
 }) {
   /* Whether the "Ask Sakhi" panel is docked. The chat column gives up width
      rather than being covered, so this has to be known out here. */
   const [ctxOpen, setCtxOpen] = useState(false);
+
+  /* Whether the video rail found anything. Same bargain as the panel above:
+     the thread gives up width rather than being covered, so the column has to
+     be known out here where the layout is decided. */
+  const [videoOpen, setVideoOpen] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
   const [pinned, setPinned] = useState(true);
@@ -643,6 +798,43 @@ export default function ChatView({
 
   const empty = messages.length === 0;
 
+  /**
+   * The question the rail is about: the last thing the user said.
+   *
+   * Read off the thread rather than off the composer, so it changes once, when
+   * the message is actually sent, instead of on every keystroke. The rail is
+   * suppressed inside a project — a project thread is about the user's own
+   * work, and a stranger's tutorial beside it is noise, not help.
+   */
+  const lastQuestion = useMemo(() => {
+    if (activeProject) return '';
+    for (let i = messages.length - 1; i >= 0; i--) {
+      if (messages[i].sender === 'user') return messages[i].text;
+    }
+    return '';
+  }, [messages, activeProject]);
+
+  /**
+   * The user turns before it, oldest first.
+   *
+   * A follow-up like "i want them in order" names nothing searchable; the
+   * backend resolves it against these. Capped at four — beyond that an older
+   * subject is more likely to contaminate the query than to explain it.
+   */
+  const priorQuestions = useMemo(() => {
+    if (activeProject) return [];
+    const all = messages.filter((m) => m.sender === 'user').map((m) => m.text);
+    return all.slice(0, -1).slice(-4);
+  }, [messages, activeProject]);
+
+  /* Stable across renders, so the rail's effect does not re-run on every
+     streamed chunk of the answer next to it. */
+  const onHasVideos = useCallback((has: boolean) => setVideoOpen(has), []);
+
+  /* The live answer is drawn from a cursor that walks the received text at a
+     steady rate, so provider chunking does not show as stutter. */
+  const streamedResponse = useSmoothStream(session.response);
+
   const chatContent = (
     <>
       <div className="cv-scroll" ref={scrollRef}>
@@ -652,40 +844,7 @@ export default function ChatView({
               styles were both already here and both unreferenced, so the
               opening state existed in the codebase but never on screen. Each
               chip sends a real prompt through the same path as typing it. */}
-          {empty && !busy && (
-            <div className="cv-empty">
-              <AgentMark src={logoSrc} active={false} size={40} />
-              {activeProject ? (
-                <>
-                  <h2>What's on your mind for {activeProject.name}?</h2>
-                  <p>
-                    I am your dedicated Project Agent. I can help architect, build, debug, and plan this project.
-                  </p>
-                  <div className="cv-suggest">
-                    <button type="button" onClick={() => onSend('Review my architecture.')}>Review my architecture</button>
-                    <button type="button" onClick={() => onSend('What should I build next?')}>What should I build next?</button>
-                    <button type="button" onClick={() => onSend('Analyze the tech stack.')}>Analyze the tech stack</button>
-                    <button type="button" onClick={() => onSend('Research optimization strategies.')}>Research optimization strategies</button>
-                  </div>
-                </>
-              ) : (
-                <>
-                  <h2>What can I do for you?</h2>
-                  <p>
-                    Ask a question, or point me at something on this machine — I can browse,
-                    run commands, read and write files, and remember what matters.
-                  </p>
-                  <div className="cv-suggest">
-                    {SUGGESTIONS.map((s) => (
-                      <button key={s.label} type="button" onClick={() => onSend(s.prompt)}>
-                        {s.label}
-                      </button>
-                    ))}
-                  </div>
-                </>
-              )}
-            </div>
-          )}
+          {/* Messages render in the thread */}
 
 
           {messages.map((m, i) => {
@@ -703,6 +862,8 @@ export default function ChatView({
                 logoSrc={logoSrc}
                 promptText={prevUserMessage}
                 onRegenerate={(t) => onSend(t)}
+                onChoose={i === messages.length - 1 && !busy ? (label) => onSend(label) : undefined}
+                onOpenResearchDetail={onOpenResearchDetail}
               />
             );
           })}
@@ -710,19 +871,11 @@ export default function ChatView({
           {/* ── the live turn ── */}
           {busy && (
             <div className="message-demo-lists w-full flex-shrink-0">
-              {session.crawl.mode && <SearchTrace crawl={session.crawl} />}
-              {/* The indicator sits OUTSIDE the message card and flush with
-                  the thread's left edge. Inside the card it was inset by the
-                  avatar column, so it read as floating in the middle of the
-                  bubble rather than as the turn starting.
-                  Keyed on the turn so a rapid follow-up cannot inherit the
-                  previous turn's open trace panel. */}
-              <ProcessingStatus
+              <LiveProcess
                 key={startedAt}
-                session={session}
                 startedAt={startedAt}
-                onStop={onStop}
-                logoSrc={logoSrc}
+                session={session}
+                userPrompt={messages.filter((m) => m.sender === 'user').slice(-1)[0]?.text}
               />
 
               {/* The card only appears once there is something to put in it —
@@ -738,7 +891,7 @@ export default function ChatView({
                     {session.response ? (
                       <>
                         <Response>
-                          <Markdown text={session.response} />
+                          <Markdown text={streamedResponse} citations={citationsOf(session.research)} />
                           <span className="cv-caret" aria-hidden />
                         </Response>
                         {session.crawl.mode === 'online' && session.crawl.sources.length > 0 && (
@@ -770,30 +923,44 @@ export default function ChatView({
         </div>
       </div>
 
-      {!connected && (
-        <div className="cv-offline">
-          <AlertTriangle size={13} />
-          Backend not connected — start it with <code>npm run dev</code> in <code>server/</code>.
-        </div>
-      )}
+      {/* The bar floats over the thread, so anything meant to sit above it has
+          to travel with it. The offline notice was a static sibling of an
+          absolutely-positioned bar: on a short thread the two resolved to the
+          same few pixels and the pill landed across the bar's lit top edge.
+          One dock holds both, and the stacking is ordinary flow again. */}
+      <div className={`cv-composer-dock ${empty && !busy ? 'is-centered' : ''}`}>
+        {empty && !busy && (
+          <div className="cv-dock-hero-logo">
+            <div className="cv-hero-logo-wrap">
+              <img src={logoSrc} alt="Sakhi" className="cv-hero-logo" />
+            </div>
+          </div>
+        )}
+        {!connected && (
+          <div className="cv-offline">
+            <AlertTriangle size={13} />
+            Backend not connected — start it with <code>npm run dev</code> in <code>server/</code>.
+          </div>
+        )}
 
-      <Composer
-        value={chatInput}
-        onChange={setChatInput}
-        onSend={() => onSend()}
-        onStop={onStop}
-        busy={busy}
-        focused={composerFocused}
-        setFocused={setComposerFocused}
-        textareaRef={textareaRef}
-        onAttach={onAttach}
-        webSearch={webSearch}
-        onToggleWebSearch={onToggleWebSearch}
-        voiceActive={voiceActive}
-        onToggleVoice={onToggleVoice}
-        onOpenSettings={onOpenSettings}
-        offlineMode={offlineMode}
-      />
+        <Composer
+          value={chatInput}
+          onChange={setChatInput}
+          onSend={() => onSend()}
+          onStop={onStop}
+          busy={busy}
+          focused={composerFocused}
+          setFocused={setComposerFocused}
+          textareaRef={textareaRef}
+          onAttach={onAttach}
+          webSearch={webSearch}
+          onToggleWebSearch={onToggleWebSearch}
+          voiceActive={voiceActive}
+          onToggleVoice={onToggleVoice}
+          onOpenSettings={onOpenSettings}
+          offlineMode={offlineMode}
+        />
+      </div>
     </>
   );
 
@@ -808,6 +975,11 @@ export default function ChatView({
   const body = (
     <>
       <div className="cv-chat-col">{chatContent}</div>
+      {/* Hidden while the selection panel is docked: two rails either side of
+          a 400px thread leaves no thread. */}
+      {!ctxOpen && (
+        <VideoRail question={lastQuestion} prior={priorQuestions} onHasVideos={onHasVideos} />
+      )}
       <SelectionAssistant
         conversationId={conversationId ?? 'local'}
         projectId={activeProject?.id ?? null}
@@ -819,7 +991,7 @@ export default function ChatView({
     </>
   );
 
-  if (activeProject) {
+  if (activeProject && !bare) {
     return (
       <div className="cv-project-root">
         <div className="cv-project-header">
@@ -828,7 +1000,7 @@ export default function ChatView({
         </div>
         <div className="cv-project-body">
           <div
-            className={`cv-root ${ctxOpen ? 'cv-root--ctx-open' : ''}`}
+            className={`cv-root ${ctxOpen ? 'cv-root--ctx-open' : ''} ${videoOpen ? 'cv-root--video-open' : ''}`}
             style={{ flex: 1 }}
           >
             {body}
@@ -851,5 +1023,9 @@ export default function ChatView({
     );
   }
 
-  return <div className={`cv-root ${ctxOpen ? 'cv-root--ctx-open' : ''}`}>{body}</div>;
+  return (
+    <div className={`cv-root ${ctxOpen ? 'cv-root--ctx-open' : ''} ${videoOpen ? 'cv-root--video-open' : ''}`}>
+      {body}
+    </div>
+  );
 }

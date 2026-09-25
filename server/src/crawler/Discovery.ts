@@ -20,47 +20,88 @@ function extractText(html: string): string {
  */
 export async function discoverLinks(
   query: string,
-  limit = 10,
+  limit = 25,
   channel?: string
 ): Promise<DiscoveryResult[]> {
   hub.emit('discovery_start', { query }, channel);
 
+  let hits: DiscoveryResult[] = [];
+
+  // Primary: DDG HTML
   try {
     const r = await fetch('https://html.duckduckgo.com/html/', {
       method: 'POST',
       headers: {
         'User-Agent': UA,
         'Content-Type': 'application/x-www-form-urlencoded',
+        Accept: 'text/html,application/xhtml+xml',
       },
       body: new URLSearchParams({ q: query }),
-      signal: AbortSignal.timeout(15_000),
+      signal: AbortSignal.timeout(3_500),
     });
     
-    if (!r.ok) throw new Error(`Search returned ${r.status}`);
-    const html = await r.text();
+    if (r.ok) {
+      const html = await r.text();
+      const re = /<a[^>]+class="result__a"[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi;
+      let m: RegExpExecArray | null;
 
-    const hits: DiscoveryResult[] = [];
-    const re = /<a[^>]+class="result__a"[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>/gi;
-    let m: RegExpExecArray | null;
+      while ((m = re.exec(html)) && hits.length < limit) {
+        let url = m[1];
+        const wrapped = url.match(/[?&]uddg=([^&]+)/);
+        if (wrapped) url = decodeURIComponent(wrapped[1]);
+        if (!/^https?:/i.test(url)) continue;
 
-    while ((m = re.exec(html)) && hits.length < limit) {
-      let url = m[1];
-      const wrapped = url.match(/[?&]uddg=([^&]+)/);
-      if (wrapped) url = decodeURIComponent(wrapped[1]);
-      if (!/^https?:/i.test(url)) continue;
+        hits.push({ title: extractText(m[2]), url, snippet: '' });
+      }
 
-      hits.push({ title: extractText(m[2]), url, snippet: '' });
+      const snips = [...html.matchAll(/class="result__snippet"[^>]*>([\s\S]*?)<\/a>/gi)];
+      hits.forEach((h, i) => {
+        if (snips[i]) h.snippet = extractText(snips[i][1]).slice(0, 300);
+      });
     }
-
-    const snips = [...html.matchAll(/class="result__snippet"[^>]*>([\s\S]*?)<\/a>/gi)];
-    hits.forEach((h, i) => {
-      if (snips[i]) h.snippet = extractText(snips[i][1]).slice(0, 300);
-    });
-
-    hub.emit('discovery_complete', { query, candidate_count: hits.length }, channel);
-    return hits;
-  } catch (error) {
-    hub.emit('discovery_complete', { query, candidate_count: 0 }, channel);
-    return [];
+  } catch {
+    // Proceed to fallback
   }
+
+  // Fallback: DDG Lite
+  if (hits.length === 0) {
+    try {
+      const r = await fetch('https://lite.duckduckgo.com/lite/', {
+        method: 'POST',
+        headers: {
+          'User-Agent': UA,
+          'Content-Type': 'application/x-www-form-urlencoded',
+          Accept: 'text/html',
+        },
+        body: new URLSearchParams({ q: query }),
+        signal: AbortSignal.timeout(3_500),
+      });
+
+      if (r.ok) {
+        const html = await r.text();
+        const linkRe = /<a[^>]+class=[\"']result-link[\"'][^>]+href=[\"']([^\"']+)[\"'][^>]*>([\s\S]*?)<\/a>/gi;
+        let m: RegExpExecArray | null;
+
+        while ((m = linkRe.exec(html)) && hits.length < limit) {
+          let url = m[1];
+          const wrapped = url.match(/[?&]uddg=([^&]+)/);
+          if (wrapped) url = decodeURIComponent(wrapped[1]);
+          if (!/^https?:/i.test(url)) continue;
+
+          hits.push({ title: extractText(m[2]), url, snippet: '' });
+        }
+
+        const snipRe = /<td[^>]+class=[\"']result-snippet[\"'][^>]*>([\s\S]*?)<\/td>/gi;
+        const snips = [...html.matchAll(snipRe)];
+        hits.forEach((h, i) => {
+          if (snips[i]) h.snippet = extractText(snips[i][1]).slice(0, 300);
+        });
+      }
+    } catch {
+      // Proceed with what was found
+    }
+  }
+
+  hub.emit('discovery_complete', { query, candidate_count: hits.length }, channel);
+  return hits;
 }

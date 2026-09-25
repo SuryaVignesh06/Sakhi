@@ -74,20 +74,28 @@ export class OpenAICompatibleProvider implements Provider {
   private wireMessages(messages: ChatMessage[]) {
     return messages.map((m) => {
       if (m.role === 'tool') {
-        return { role: 'tool', tool_call_id: m.toolCallId, content: m.content };
+        const toolCallId = m.toolCallId?.startsWith('call_')
+          ? m.toolCallId
+          : `call_${m.toolCallId || '0'}`;
+        return { role: 'tool', tool_call_id: toolCallId, content: m.content || '' };
       }
       if (m.toolCalls?.length) {
         return {
           role: 'assistant',
-          content: m.content || null,
-          tool_calls: m.toolCalls.map((t) => ({
-            id: t.id,
-            type: 'function',
-            function: { name: t.name, arguments: JSON.stringify(t.args) },
-          })),
+          content: m.content || '',
+          tool_calls: m.toolCalls.map((t) => {
+            const id = t.id?.startsWith('call_')
+              ? t.id
+              : `call_${t.id || crypto.randomUUID().replace(/-/g, '').slice(0, 16)}`;
+            return {
+              id,
+              type: 'function',
+              function: { name: t.name, arguments: JSON.stringify(t.args ?? {}) },
+            };
+          }),
         };
       }
-      return { role: m.role, content: m.content };
+      return { role: m.role, content: m.content || '' };
     });
   }
 
@@ -167,11 +175,108 @@ export class OpenAICompatibleProvider implements Provider {
    this /v1 shim drops — see providers/ollama.ts for the measurement. */
 
 /**
+ * How long an answer is allowed to be.
+ *
+ * Chat models default to essay length: a restatement of the question, three
+ * headed sections, a bulleted recap, and an offer to go deeper. In a desktop
+ * assistant that is the wrong shape. The answer is read on the way to doing
+ * something else, so every line the user has to skip is a line that cost them
+ * time.
+ *
+ * Written as a BUDGET with an escape hatch rather than a prohibition. "Never
+ * write more than X" makes a model truncate a genuinely long answer
+ * mid-thought -- a whole file, a step-by-step install -- so naming the cases
+ * where length is earned is what lets it spend words where they are worth
+ * spending and stay short everywhere else.
+ *
+ * Stated positively for the same reason the tool block below is: a stack of
+ * "do not" reads to an instruction-following model as "be cautious here",
+ * which comes back as hedged, padded prose -- the exact thing this removes.
+ */
+/**
+ * How code is written.
+ *
+ * The length contract below is right for chat and wrong for code: a model
+ * told to be brief ships a sketch with "// rest of implementation" in it. So
+ * code gets its own contract, stated as the standard a senior engineer would
+ * hold a pull request to — complete, runnable, and the best approach rather
+ * than the first one that comes to mind.
+ */
+const CODE_CONTRACT =
+  '\n\nWhen you write code:\n' +
+  '- Choose the best approach before writing: when an algorithm is involved, state its time and space ' +
+  'complexity in one line, and prefer the optimal approach over the obvious one when they differ.\n' +
+  '- Deliver complete, runnable code: every import, every function body, real error handling at system ' +
+  'boundaries, and the edge cases (empty input, nulls, overflow, concurrency, invalid data). Never write ' +
+  'placeholders like "// ... rest of code", "TODO" or "implement here".\n' +
+  '- Match the user\'s language, framework and version; if unstated, pick the mainstream modern choice and say so in a few words.\n' +
+  '- Clear names, small focused functions, idiomatic style for the language. Comment only the non-obvious why.\n' +
+  '- For multi-file work, give each file its own fenced block headed with its path. For a change to existing ' +
+  'code, show the full updated function or file, not a fragment to merge by hand.\n' +
+  '- After the code, give the command to run it and, when useful, a minimal test or the expected output.\n' +
+  '- Before answering, trace the code against one normal case and one edge case, and fix anything that fails.';
+
+/**
+ * Making files and images — named so the model reaches for the real
+ * capability instead of pasting a document into chat and calling it a PDF.
+ */
+const CREATE_CONTRACT =
+  '\n\nMaking things:\n' +
+  '- When the user wants a document, report, resume, letter, notes, spreadsheet, slides or code AS A FILE, or ' +
+  'names a format (PDF, Word/DOCX, Excel/XLSX, PowerPoint/PPTX, Markdown, HTML, CSV, JSON…), call create_file ' +
+  'with the complete, polished content. They get a real file with Open and Show-in-folder buttons.\n' +
+  '- When the user wants a picture, illustration, logo, poster or any image, call the image tool with a rich, specific prompt.\n' +
+  '- After either, reply with one short line — the card already shows the result.';
+
+const LENGTH_CONTRACT =
+  '\n\nHow long your answers are:\n' +
+  '- Answer first, in the fewest words that are actually complete. A factual ' +
+  'question gets one or two sentences. A yes/no question gets the yes or the ' +
+  'no, then the one thing that qualifies it.\n' +
+  '- Three short paragraphs is the ceiling for an ordinary chat reply. Stop ' +
+  'the moment the question is answered: a short answer is finished, not lazy.\n' +
+  '- Do not restate the question, do not preface ("Great question", "Sure, ' +
+  'let me explain"), and do not close by summarising what you just said or ' +
+  'offering to elaborate. If more detail would help, the user will ask.\n' +
+  '- Use markdown only where it carries meaning: fenced code for code, a ' +
+  'short list for genuinely parallel items, a table for real rows and ' +
+  'columns. No heading on a two-paragraph answer, and no turning prose into ' +
+  'bullets to look organised.\n' +
+  '- Spend the words when the question earns them: full code or config the ' +
+  'user will run, ordered steps they will follow, a real comparison, or an ' +
+  'explicit ask to go deep, be thorough, or write something long. There, ' +
+  'completeness beats brevity -- give the whole thing rather than a sketch.\n' +
+  '- Never pad to seem thorough, and never cut something the user needs in ' +
+  'order to seem brisk.';
+
+/**
  * The system prompt.
  *
  * `toolNames` is passed rather than hardcoded so the prompt can never advertise
  * a capability the registry did not actually offer this turn.
  */
+/**
+ * Asking for context, stated positively and briefly — see the note further
+ * down on why long lists of prohibitions suppress tool calls.
+ *
+ * The balance is Claude's: ask when an answer would genuinely change what you
+ * do and you cannot reasonably assume it; otherwise get on with it, stating
+ * any assumption in a few words. One question at a time, with likely answers,
+ * so replying is a tap or a word.
+ */
+const ASK_CORE =
+  '\n\nAsking for context:\n' +
+  '- If the request is missing something that would change the result — who it is ' +
+  'for, which account or file, the tone, length or format, a choice between very ' +
+  'different approaches — and you cannot reasonably assume it, ask before doing the work.\n' +
+  '- Ask ONE short question at a time, with 2–4 likely answers, most likely first.\n' +
+  '- If a sensible default exists, use it and mention the assumption in a few words instead of asking.\n' +
+  '- Use what the conversation and what you know about the user already tell you; never ask for it again.';
+const ASK_WITH_TOOL = ASK_CORE + '\n- To ask, call the ask_user tool; the turn ends and their answer comes back as the next message.';
+const ASK_IN_PROSE =
+  ASK_CORE +
+  '\n- To ask, end your reply with the question on its own line followed by the answers as a short bulleted list.';
+
 export function systemPrompt(
   toolNames: string[] = [],
   memories: string[] = [],
@@ -189,8 +294,14 @@ export function systemPrompt(
 ): ChatMessage {
   const base =
     'You are Sakhi, an AI assistant that runs on the user\'s own computer. ' +
-    'Be direct and concise. Use markdown when it aids readability — headings, ' +
-    'lists, tables, fenced code.';
+    'Be direct and concise.' +
+    /* The date, every turn. Without it a model treats its training cutoff
+       as "now": it hedges about anything newer, and second-guesses live
+       research that reports events after that date. */
+    `\n\nToday is ${new Date().toLocaleDateString('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}. ` +
+    'Information from live research or tools in this conversation is current and takes precedence over what you remember from training.' +
+    LENGTH_CONTRACT +
+    CODE_CONTRACT;
 
   /**
    * What is already known about this user.
@@ -233,7 +344,7 @@ export function systemPrompt(
     return {
       role: 'system',
       content:
-        `${base}${project}${recall}\n\n` +
+        `${base}${project}${recall}${ASK_IN_PROSE}\n\n` +
         'You have NO ability to act on this computer right now — no browser, ' +
         'no files, no clipboard, no applications. If the user asks you to DO ' +
         'something, say plainly that you cannot perform it and that a ' +
@@ -241,10 +352,13 @@ export function systemPrompt(
     };
   }
 
+  const ask = toolNames.includes('ask_user') ? ASK_WITH_TOOL : ASK_IN_PROSE;
+  const create = toolNames.includes('create_file') || toolNames.includes('image') ? CREATE_CONTRACT : '';
+
   return {
     role: 'system',
     content:
-      `${base}${project}${apps}${recall}${learn}\n\n` +
+      `${base}${project}${apps}${recall}${learn}${ask}${create}\n\n` +
       `You are running on this ${process.platform} machine and can act on it.
 ` +
       /**

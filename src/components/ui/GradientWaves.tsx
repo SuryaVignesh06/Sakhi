@@ -184,8 +184,8 @@ type GradientWavesCtx = {
 const ctxMap = new WeakMap<HTMLDivElement, GradientWavesCtx>();
 
 const GradientWaves: React.FC<GradientWavesProps> = ({
-  horizonColor = '#5227FF',
-  waveColor = '#FF9FFC',
+  horizonColor = '#404040',
+  waveColor = '#BABABA',
   crestColor = '#FFFFFF',
   speed = 0.4,
   amplitude = 2.5,

@@ -63,11 +63,10 @@ export function setAutonomy(level: Autonomy) {
 /** Actions that destroy or overwrite. Matched on the action name. */
 const DESTRUCTIVE = /^(delete|remove|rm|trash|move|rename|overwrite|drop|kill|uninstall|format|wipe|purge|clear)/i;
 /** Actions that write but do not destroy. */
-const WRITING = /^(write|create|save|append|edit|update|copy|download|install|send|post|mkdir|set_)/i;
+const WRITING = /^(write|create|save|append|edit|update|copy|download|install|send|post|mkdir|set_|organi[sz]e|undo_organi[sz]e)/i;
 /** Actions that only look. Checked before the fallback, never after. */
-const READING = /^(read|list|get|find|stat|exists|info|describe|inspect|status|preview|summar)/i;
-/** Actions that only raise a window. */
-const OPENING = /^(launch|open|navigate|goto|play|search|show|notify|type|click|scroll|press)/i;
+const READING = /^(read|list|get|find|stat|exists|info|describe|inspect|status|preview|summar|analy[sz]e)/i;
+const OPENING = /^(launch|open|navigate|goto|play|search|show|notify|type|click|scroll|press|focus|control|switch|shortcut|close)/i;
 
 export function riskOf(tool: string, args: unknown): Risk {
   const action = String((args as { action?: unknown } | null)?.action ?? '');

@@ -1,25 +1,28 @@
 import { pipeline } from '@huggingface/transformers';
+import { existsSync, readFileSync } from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { fork, type ChildProcess } from 'node:child_process';
+import { fileURLToPath } from 'node:url';
 
 /**
- * Speech recognition, in two engines.
+ * Speech recognition.
  *
- *   offline — Moonshine, ONNX in this process. Small, fast on CPU, no network.
- *   online  — Parakeet TDT 0.6B, through NVIDIA's hosted ASR endpoint.
+ *   parakeet-local — NVIDIA Parakeet TDT 0.6B v2, run on this machine through
+ *                    sherpa-onnx. The first choice whenever it is installed:
+ *                    the most accurate, no key, no network.
+ *   moonshine      — small local ONNX model; the fallback when Parakeet is not
+ *                    installed.
+ *   deepgram / parakeet (hosted) / gemini — remote engines, used only when
+ *                    named or as fallbacks.
  *
- * A note on why the online path is remote: transformers.js ships
- * `ParakeetForCTC`, and Parakeet *TDT* uses a Token-and-Duration Transducer
- * decoder, which it does not implement. The TDT weights therefore cannot run
- * locally through this stack — the hosted endpoint is the only way to get the
- * model that was actually asked for. If offline Parakeet matters more than
- * TDT specifically, the CTC variant would run here alongside Moonshine.
- *
- * Both engines take the same input: 16 kHz mono float PCM. The client
+ * Every engine takes the same input: 16 kHz mono float PCM. The client
  * resamples before sending, so the server needs no audio codec at all.
  */
 
 export const SAMPLE_RATE = 16_000;
 
-export type SttEngine = 'moonshine' | 'parakeet' | 'gemini' | 'deepgram';
+export type SttEngine = 'moonshine' | 'parakeet' | 'gemini' | 'deepgram' | 'parakeet-local';
 
 /* ─── OFFLINE: MOONSHINE ──────────────────────────────────────────── */
 
@@ -44,6 +47,225 @@ async function transcribeMoonshine(pcm: Float32Array): Promise<string> {
   const asr = await moonshineEngine();
   const out = await asr(pcm);
   return String(Array.isArray(out) ? out[0]?.text ?? '' : out?.text ?? '').trim();
+}
+
+/* ─── LOCAL: PARAKEET TDT 0.6B (NVIDIA), THROUGH SHERPA-ONNX ─────────
+   NVIDIA's Parakeet TDT 0.6B v2, exported to ONNX (int8) by the sherpa-onnx
+   project and run in this process. It is the most accurate English model
+   this app can reach, and running it locally means no API key, no network,
+   and a transcript in a few hundred milliseconds — fast enough to re-run on
+   the phrase in progress for a live preview.
+
+   The model lives outside the project (it is ~600 MB and the project folder
+   syncs to OneDrive): %LOCALAPPDATA%\Sakhi\models by default, or wherever
+   SAKHI_MODELS_DIR points. When it is absent this engine reports itself
+   unavailable and the chain below falls through exactly as before. */
+
+
+const MODELS_DIR =
+  process.env.SAKHI_MODELS_DIR ??
+  (process.platform === 'win32'
+    ? path.join(process.env.LOCALAPPDATA ?? path.join(os.homedir(), 'AppData', 'Local'), 'Sakhi', 'models')
+    : path.join(os.homedir(), '.sakhi', 'models'));
+
+const PARAKEET_DIR = path.join(
+  MODELS_DIR,
+  process.env.PARAKEET_LOCAL_MODEL ?? 'sherpa-onnx-nemo-parakeet-tdt-0.6b-v2-int8'
+);
+
+/** The files the recognizer needs. */
+function parakeetFiles() {
+  const f = (n: string) => path.join(PARAKEET_DIR, n);
+  return {
+    encoder: f('encoder.int8.onnx'),
+    decoder: f('decoder.int8.onnx'),
+    joiner: f('joiner.int8.onnx'),
+    tokens: f('tokens.txt'),
+  };
+}
+
+export const localParakeetInstalled = () =>
+  Object.values(parakeetFiles()).every((p) => existsSync(p));
+
+/**
+ * The words this app most needs to hear right, given to the decoder as
+ * hotwords. A general model has never been told "Sakhi" is a word, and
+ * without a nudge it writes "Saki", "Sucky" or "Socky". Biasing is applied
+ * through modified beam search, which is also slightly more accurate than
+ * greedy decoding on its own.
+ *
+ * Each phrase is spelt in the model's own sub-word pieces (see tokens.txt),
+ * found by longest match so it does not depend on a tokenizer being present.
+ */
+const HOTWORDS = (process.env.SAKHI_HOTWORDS ?? 'Sakhi:3.0/Hey Sakhi:2.5/YouTube:1.5')
+  .split('/')
+  .map((s) => s.trim())
+  .filter(Boolean);
+
+function spellWithPieces(phrase: string, pieces: Set<string>): string | null {
+  const out: string[] = [];
+  for (const word of phrase.split(/\s+/)) {
+    let rest = word;
+    let first = true;
+    while (rest) {
+      let hit = '';
+      for (let n = rest.length; n > 0; n--) {
+        const cand = (first ? '▁' : '') + rest.slice(0, n);
+        if (pieces.has(cand)) { hit = cand; break; }
+        if (first && pieces.has(rest.slice(0, n)) && n === rest.length) { hit = rest.slice(0, n); break; }
+      }
+      if (!hit) return null;
+      out.push(hit);
+      rest = rest.slice(hit.replace(/^▁/, '').length);
+      first = false;
+    }
+  }
+  return out.join(' ');
+}
+
+let hotwordSpec: string | undefined;
+function hotwordsFor(tokensPath: string): string | undefined {
+  if (hotwordSpec !== undefined) return hotwordSpec || undefined;
+  try {
+    const pieces = new Set(
+      readFileSync(tokensPath, 'utf8')
+        .split(/\r?\n/)
+        .map((l) => l.split(/\s+/)[0])
+        .filter(Boolean)
+    );
+    const spelled: string[] = [];
+    for (const entry of HOTWORDS) {
+      const [phrase, score] = entry.split(':');
+      /* Try the phrase as written, then lowercased — the vocabulary is
+         case-sensitive and a capitalised piece may not exist. */
+      const s = spellWithPieces(phrase, pieces) ?? spellWithPieces(phrase.toLowerCase(), pieces);
+      if (s) spelled.push(score ? `${s} :${score}` : s);
+    }
+    hotwordSpec = spelled.join('/');
+  } catch {
+    hotwordSpec = '';
+  }
+  return hotwordSpec || undefined;
+}
+
+/* ─── The worker process ──────────────────────────────────────────────
+   Parakeet runs in a child process (parakeet-worker.cjs), not here. The
+   server also runs Kokoro and Moonshine on transformers.js, which loads ONNX
+   Runtime 1.21; sherpa-onnx needs a newer one, and a Windows process gets a
+   single onnxruntime.dll — sharing crashed the server outright. A separate
+   process also keeps a half-second decode off the event loop that streams
+   every chat reply. */
+
+interface Pending { resolve: (t: string) => void; reject: (e: Error) => void }
+
+let worker: ChildProcess | null = null;
+let workerReady: Promise<void> | null = null;
+const inflight = new Map<number, Pending>();
+let nextId = 1;
+
+function workerScript(): string {
+  const here = path.dirname(fileURLToPath(import.meta.url));
+  /* Next to this file when run from source (tsx); from the source tree when
+     run from a tsc build, which does not copy .cjs files. */
+  for (const c of [path.join(here, 'parakeet-worker.cjs'), path.join(here, '..', '..', 'src', 'audio', 'parakeet-worker.cjs')]) {
+    if (existsSync(c)) return c;
+  }
+  return path.join(here, 'parakeet-worker.cjs');
+}
+
+function recognizerConfig() {
+  const files = parakeetFiles();
+  return {
+    featConfig: { sampleRate: SAMPLE_RATE, featureDim: 80 },
+    modelConfig: {
+      transducer: { encoder: files.encoder, decoder: files.decoder, joiner: files.joiner },
+      tokens: files.tokens,
+      numThreads: Math.max(2, Math.min(6, (os.cpus()?.length ?? 4) - 2)),
+      provider: 'cpu',
+      debug: 0,
+      modelType: 'nemo_transducer',
+    },
+    decodingMethod: 'modified_beam_search',
+    maxActivePaths: 4,
+    hotwordsScore: 2.0,
+  };
+}
+
+function startWorker(): Promise<void> {
+  if (workerReady) return workerReady;
+  workerReady = new Promise<void>((resolve, reject) => {
+    const child = fork(workerScript(), [], {
+      serialization: 'advanced',
+      env: { ...process.env, PARAKEET_CONFIG: JSON.stringify(recognizerConfig()) },
+      stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
+    });
+    worker = child;
+    child.stderr?.on('data', () => { /* sherpa logs to stderr; not ours to surface */ });
+
+    child.on('message', (m: any) => {
+      if (m?.ready) return resolve();
+      if (m?.fatal) return reject(new Error(`Parakeet failed to load: ${m.fatal}`));
+      const p = inflight.get(m?.id);
+      if (!p) return;
+      inflight.delete(m.id);
+      if (m.error) p.reject(new Error(m.error));
+      else p.resolve(String(m.text ?? ''));
+    });
+
+    child.on('exit', (code) => {
+      /* Everything waiting on this process fails, and the next request
+         starts a fresh one — a crash costs one utterance, not the feature. */
+      for (const p of inflight.values()) p.reject(new Error(`Parakeet stopped (exit ${code}).`));
+      inflight.clear();
+      worker = null;
+      workerReady = null;
+      reject(new Error(`Parakeet stopped while loading (exit ${code}).`));
+    });
+  });
+  workerReady.catch(() => { workerReady = null; });
+  return workerReady;
+}
+
+/**
+ * Microphones differ by 20 dB, and a quiet capture costs the model accuracy
+ * it never needed to lose. Speech is brought to a consistent level before
+ * decoding; loud audio is left alone.
+ */
+function normalise(pcm: Float32Array): Float32Array {
+  let peak = 0;
+  for (let i = 0; i < pcm.length; i++) {
+    const a = Math.abs(pcm[i]);
+    if (a > peak) peak = a;
+  }
+  if (peak < 1e-4 || peak >= 0.5) return pcm;
+  const gain = Math.min(8, 0.7 / peak);
+  const out = new Float32Array(pcm.length);
+  for (let i = 0; i < pcm.length; i++) out[i] = pcm[i] * gain;
+  return out;
+}
+
+async function transcribeParakeetLocal(pcm: Float32Array): Promise<string> {
+  await startWorker();
+  /* A short lead-in of silence: the encoder clips the first syllable of audio
+     that starts mid-word, which is exactly where the name sits. */
+  const padded = new Float32Array(pcm.length + Math.floor(SAMPLE_RATE * 0.25));
+  padded.set(normalise(pcm), Math.floor(SAMPLE_RATE * 0.15));
+  const id = nextId++;
+  return new Promise<string>((resolve, reject) => {
+    inflight.set(id, { resolve, reject });
+    worker!.send({ id, pcm: padded, hotwords: hotwordsFor(parakeetFiles().tokens) });
+  });
+}
+
+/** Load Parakeet ahead of first use, when it is installed. Never throws. */
+export async function warmParakeet(): Promise<boolean> {
+  if (!localParakeetInstalled()) return false;
+  try {
+    await startWorker();
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 /* ─── ONLINE: PARAKEET TDT 0.6B ───────────────────────────────────── */
@@ -241,6 +463,9 @@ export const deepgramSttReady = () => Boolean(process.env.DEEPGRAM_API_KEY);
  * measured accuracy on this task, not by preference.
  */
 export function bestOnlineEngine(): SttEngine {
+  /* NVIDIA Parakeet on this machine outranks every hosted engine: it is the
+     model asked for, it needs no key, and it answers without a round trip. */
+  if (localParakeetInstalled()) return 'parakeet-local';
   if (deepgramSttReady()) return 'deepgram';
   if (parakeetReady()) return 'parakeet';
   if (geminiSttReady()) return 'gemini';
@@ -255,11 +480,56 @@ export function bestOnlineEngine(): SttEngine {
  * reported in `fellBack` so the UI can say which engine actually answered
  * instead of quietly pretending the requested one did.
  */
+/**
+ * The assistant's name, spelt right.
+ *
+ * No recogniser has "Sakhi" in its vocabulary. Measured on this machine,
+ * Parakeet writes it "Sakai" every time, and others produce "Saki", "Sakhee"
+ * or "Sokhi". Hotword biasing does not fix it: Parakeet's vocabulary is
+ * case-sensitive and has no capitalised piece to bias toward. So the forms
+ * that actually come back are mapped to the name after recognition — which
+ * is also what lets the wake word match the name itself rather than a loose
+ * sound-alike pattern that fired on "set" and "sake".
+ */
+const NAME_FORMS =
+  /\b(?:sakhi|sakai|saki|sakhee|sakee|sakhy|sakky|sakki|sakhie|saakhi|saakhee|sokhi|sokhee|sachi|sakhai|sukhi|sakhe)\b/gi;
+
+export function fixName(text: string): string {
+  return text.replace(NAME_FORMS, 'Sakhi');
+}
+
 export async function transcribe(
   pcm: Float32Array,
   engine: SttEngine,
   signal?: AbortSignal
 ): Promise<{ text: string; engine: SttEngine; fellBack?: string }> {
+  const out = await transcribeRaw(pcm, engine, signal);
+  return { ...out, text: fixName(out.text) };
+}
+
+async function transcribeRaw(
+  pcm: Float32Array,
+  engine: SttEngine,
+  signal?: AbortSignal
+): Promise<{ text: string; engine: SttEngine; fellBack?: string }> {
+  /* Local Parakeet answers for 'parakeet', 'moonshine' and 'online' alike when
+     it is installed — it is more accurate than all of them and just as
+     offline as Moonshine, which is what the offline path was protecting. The
+     remote engines are only reached when named outright, or as fallbacks. */
+  if (
+    localParakeetInstalled() &&
+    (engine === 'parakeet-local' || engine === 'parakeet' || engine === 'moonshine')
+  ) {
+    try {
+      return { text: await transcribeParakeetLocal(pcm), engine: 'parakeet-local' };
+    } catch (e) {
+      if (engine === 'moonshine') {
+        return { text: await transcribeMoonshine(pcm), engine: 'moonshine', fellBack: (e as Error).message };
+      }
+      /* Fall through to the remote chain below for 'parakeet'. */
+    }
+  }
+
   if (engine === 'deepgram') {
     try {
       return { text: await transcribeDeepgram(pcm, signal), engine: 'deepgram' };

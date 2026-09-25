@@ -56,6 +56,24 @@ export async function projectBrief(projectId?: string): Promise<string> {
     }
     
     parts.push(`\nUse this context to be the technical brain that continuously understands this one project.`);
+
+    /* A project Sakhi barely knows gets questions, not guesses. Each answer
+       is saved to THIS project's memory (the memory tool is scoped to the
+       active project), so the questions stop once the picture is complete. */
+    const known = await db.raw.memory.count({ where: { projectId } }).catch(() => 0);
+    parts.push(
+      `\n## Getting to know this project` +
+      `\nYou currently hold ${known} remembered fact${known === 1 ? '' : 's'} about "${p.name}".` +
+      (known < 8
+        ? `\nYou do not know this project well yet. When the user's message is about the project (or is a greeting, or asks you to learn about it), ` +
+          `ask ONE short question at a time that fills the most important gap — the goal and the problem it solves, who it is for, the current stage, ` +
+          `the tech stack or tools, constraints and deadlines, what "done" looks like. Use the ask_user tool with 2–4 likely answers when you can. ` +
+          `Skip anything the brief, knowledge or memory above already answers. When the user answers, save it with the memory tool ` +
+          `(action "store", kind "project") before continuing, then ask the next question only if it still matters. ` +
+          `If the user asked for something concrete, do that first and ask at most one question at the end.`
+        : `\nYou know this project well. Ask a question only when the answer would change what you do; save anything new and durable ` +
+          `with the memory tool (kind "project").`)
+    );
     return parts.join('\n');
   } catch {
     return '';
@@ -89,11 +107,14 @@ import { supervise } from '../agents/supervisor.js';
 import { routeByKeywords } from '../agents/router.js';
 import { isSmallTalk, needsFreshSources } from '../agents/triage.js';
 import { tryLocalIntent } from '../intents/local.js';
+import { tryTask } from '../intents/tasks.js';
+import { askedInProse } from '../tools/askUser.js';
 import { db } from '../db/client.js';
 import { setActiveProject } from '../tools/memory.js';
 import { determineMode } from '../mode/connectivity.js';
-import { runAgenticCrawl } from '../crawler/Frontier.js';
+import { briefFor, packageSummary, runDeepResearch, saveReport, sourcesFooter, type ResearchPackage } from '../research/engine.js';
 import { retrieveContext } from '../rag/Retriever.js';
+import { finalizeResearchAnswer } from '../research/compose.js';
 
 /**
  * The Planner reasons about a request and drives it to an answer, running any
@@ -113,6 +134,8 @@ export interface PlanInput {
   model?: string;
   /** Scopes memory recall to one project's workspace. */
   projectId?: string;
+  /** The composer's "Deep research" switch: a full multi-source report. */
+  deepResearch?: boolean;
 }
 
 /* The tool-round and nudge budgets moved to agents/specialist.ts, where the
@@ -158,6 +181,18 @@ export async function selectProvider(h: RequestHandle, input: PlanInput) {
   }
 }
 
+/** The file format a message asks the answer to be delivered in, if any. */
+function requestedFormat(message: string): string | null {
+  const m = message.toLowerCase();
+  if (/\bpdf\b/.test(m)) return 'pdf';
+  if (/\b(docx|word (?:doc|document|file)|ms word)\b/.test(m)) return 'docx';
+  if (/\b(xlsx|excel|spreadsheet)\b/.test(m)) return 'xlsx';
+  if (/\b(pptx|powerpoint|slides|slide deck|presentation)\b/.test(m)) return 'pptx';
+  if (/\b(markdown|\.md)\b/.test(m)) return 'md';
+  if (/\bhtml (?:file|page|report)\b/.test(m)) return 'html';
+  return null;
+}
+
 export async function plan(
   h: RequestHandle,
   input: PlanInput
@@ -182,6 +217,38 @@ export async function plan(
     await db.addMessage(conversationId, 'user', input.message);
     await db.addMessage(conversationId, 'assistant', local.text, { provider: 'local', model: local.intent });
     return { text: local.text, toolRounds: 0 };
+  }
+
+  /* ── Tasks, and questions back ──────────────────────────────────
+     Opening YouTube in the right Chrome profile, "open notepad, type this,
+     save it as that", "why is my Downloads folder so messy". Each is
+     unambiguous about WHAT is wanted and at most one fact short — which
+     profile, which folder — so it is asked for rather than guessed, and the
+     answer to a question parked on the last turn is picked up here first. */
+  const task = await tryTask(h, input.message, {
+    conversationId,
+    generate: async (prompt) => {
+      const { provider: p, model: m } = await providers
+        .resolve({ provider: input.provider, model: input.model })
+        .catch(() => providers.resolve({}));
+      const it = p.stream({ model: m, messages: [{ role: 'user', content: prompt }], signal: h.signal, temperature: 0.7 });
+      let out = '';
+      for (;;) {
+        const { value, done } = await it.next();
+        if (done) break;
+        if (value?.text) out += value.text;
+      }
+      return out;
+    },
+  });
+  if (task) {
+    h.emit('response.chunk', { text: task.text });
+    if (task.clarify) h.emit('clarify.required', task.clarify);
+    h.emit('planner.stage', { stage: 'Completed' });
+
+    await db.addMessage(conversationId, 'user', input.message);
+    await db.addMessage(conversationId, 'assistant', task.text, { provider: 'local', model: task.intent });
+    return { text: task.text, toolRounds: 0 };
   }
 
   h.emit('planner.stage', { stage: 'Selecting Model' });
@@ -299,37 +366,57 @@ export async function plan(
      before the model was asked anything — and then stapling the results onto
      the prompt, which made the turn look complicated enough to need a plan.
      There is no page on the internet that improves the answer to "hi". */
-  const isAction = routeHint !== null;
+  /* A route to the Research agent is a question, not an action — it is
+     exactly the case that most needs the web. */
+  const researchRoute = routeHint?.agent === 'research';
+  const isAction = routeHint !== null && !researchRoute;
   const smallTalk = isSmallTalk(input.message);
   const needsContext = !isAction && !smallTalk;
 
-  /* Reading the live web is the expensive half and now has to be earned —
-     see `needsFreshSources`. Local retrieval below still runs on every
-     question, because it is an embedding and a vector search, not a network
-     round trip, and it surfaces whatever was already crawled. */
-  if (modeStatus.mode === 'online' && needsContext && needsFreshSources(input.message)) {
-    h.emit('planner.stage', { stage: 'Analyzing Context', description: 'Reading current sources' });
-    await runAgenticCrawl({
-      query: input.message, maxSources: 5, maxHops: 2,
-      projectId: input.projectId,
-      /* So the search trace lands on this turn's stream rather than always on
-         the main one — see CrawlOptions.channel. */
-      channel: h.channel,
-    });
+  /* ── Live research ───────────────────────────────────────────────
+     The research engine (research/engine.ts) runs every search angle in
+     parallel on a fixed budget and hands back ranked, cited evidence. It
+     replaced a crawl that followed navigation links and embedded every page
+     BEFORE the model was asked anything, which is where most of the wait
+     went.
+
+     Deep mode is the composer switch: more angles, more sources, a
+     structured report. Otherwise a quick pass runs only when the question
+     needs fresh facts. */
+  let research: ResearchPackage | null = null;
+  const wantsResearch =
+    modeStatus.mode === 'online' && !smallTalk &&
+    (input.deepResearch || researchRoute || (needsContext && needsFreshSources(input.message)));
+  if (wantsResearch) {
+    h.emit('agent.selected', { agent: 'research' });
+    try {
+      research = await runDeepResearch(input.message, {
+        mode: input.deepResearch ? 'deep' : 'quick',
+        channel: h.channel,
+        signal: h.signal,
+        projectId: input.projectId,
+        stage: (stage, description) => h.emit('planner.stage', { stage, description }),
+      });
+      h.emit('research.package', packageSummary(research) as any);
+      if (!research.sources.some((s) => s.retrieval !== 'failed')) research = null;
+    } catch (e) {
+      if (h.signal.aborted) throw e;
+      research = null;
+    }
   }
 
   let augmentedMessage = input.message;
   const ragChunks = [];
-  if (needsContext) {
+  if (needsContext && !research) {
     if (input.projectId) {
       // In a project, get project-specific chunks and also book chunks
-      const projContext = await retrieveContext(input.message, 5, input.projectId, undefined, 'project');
-      const bookContext = await retrieveContext(input.message, 3, undefined, undefined, 'book');
+      const projContext = await retrieveContext(input.message, 8, input.projectId, undefined, 'project');
+      const bookContext = await retrieveContext(input.message, 4, undefined, undefined, 'book');
       ragChunks.push(...projContext, ...bookContext);
     } else {
       // In general chat, get general project chunks and book chunks
-      const genContext = await retrieveContext(input.message, 5, undefined, undefined, 'project');
-      const bookContext = await retrieveContext(input.message, 5, undefined, undefined, 'book');
+      const genContext = await retrieveContext(input.message, 8, undefined, undefined, 'project');
+      const bookContext = await retrieveContext(input.message, 6, undefined, undefined, 'book');
       ragChunks.push(...genContext, ...bookContext);
     }
   }
@@ -341,7 +428,11 @@ export async function plan(
     }
 
     const contextText = ragChunks.map((c, i) => `[Source ${i + 1}: ${c.url}]\n${c.text}`).join('\n\n');
-    augmentedMessage = `User Query: ${input.message}\n\nRetrieved Context:\n${contextText}\n\nPlease answer the query thoroughly using the context provided.`;
+    augmentedMessage = `User Query: ${input.message}\n\nRetrieved Web Context & Crawled Sources (${ragChunks.length} citations):\n${contextText}\n\nPlease answer the query thoroughly using the context provided. When analyzing multi-source information, synthesize a clear structured plan, cite sources accurately, and highlight any discrepancies/conflicts between sources if present.`;
+  }
+
+  if (research) {
+    augmentedMessage = `${input.message}\n\n${briefFor(research)}`;
   }
 
   /* ── Hand off to the Supervisor ──────────────────────────────────
@@ -349,19 +440,68 @@ export async function plan(
      once per specialist. This function keeps what is genuinely per-turn —
      provider choice, memory, persistence — and stops being the thing that
      also does the work. */
-  const outcome = await supervise(h, {
+  /* Noticed so a question asked in prose (below) is not offered twice when
+     the ask_user tool already put choices on screen. */
+  let clarified = false;
+  /* Research a specialist ran through the tool, rather than the planner. */
+  let toolResearch: ResearchPackage | null = null;
+  let madeFile = false;
+  const watched: RequestHandle = Object.create(h, {
+    emit: {
+      value: ((type: any, payload: any) => {
+        if (type === 'clarify.required') clarified = true;
+        if (type === 'research.package') toolResearch = payload as ResearchPackage;
+        if (type === 'artifact.created') madeFile = true;
+        h.emit(type, payload);
+      }) as RequestHandle['emit'],
+    },
+  });
+
+  const outcome = await supervise(watched, {
     message: augmentedMessage,
     rawMessage: input.message,
     routeHint,
     toolsAllowed: modelCanUseTools,
+    researched: research !== null,
     provider,
     model,
     baseSystem,
     history,
   });
 
+  /* A model that cannot call tools asks in prose. When the reply ends on a
+     question with a short list of answers, those become the same one-tap
+     choices the tool would have given. */
+  if (!clarified) {
+    const asked = askedInProse(outcome.text);
+    if (asked && asked.choices.length >= 2) h.emit('clarify.required', asked);
+  }
+
   let finalText = outcome.text;
-  if (ragChunks.length > 0) {
+  if (!research && toolResearch) research = toolResearch;
+  if (research) {
+    /* The answer layer: whatever the model wrote is cleaned of the research
+       note, and rebuilt from the package if it leaked raw data, came back
+       empty or is too thin to be an answer. What streamed is then replaced
+       when it had to change, so the raw version never stays on screen. */
+    const final = finalizeResearchAnswer(outcome.text, research);
+    const footer = sourcesFooter(research, final.text);
+    finalText = final.text + footer;
+    if (final.text !== outcome.text.trim()) {
+      h.emit('response.replace', { text: finalText });
+    } else if (footer) {
+      h.emit('response.chunk', { text: footer });
+    }
+    void saveReport(research, finalText);
+
+    /* "Research X and give me a PDF": the report IS the file's content, so
+       it is written straight from the answer rather than asking the model to
+       repeat the whole report into a tool call. */
+    const format = requestedFormat(input.message);
+    if (format && outcome.text.trim() && !madeFile) {
+      await tools.invoke('create_file', { format, title: research.plan.core, filename: research.plan.core, content: finalText }, h);
+    }
+  } else if (ragChunks.length > 0) {
     const urls = Array.from(new Set(ragChunks.map(c => c.url)));
     finalText += `\n\n**Sources Consulted:**\n` + urls.map(url => {
       try { return `- [${new URL(url).hostname}](${url})`; } 

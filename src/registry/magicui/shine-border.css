@@ -1,0 +1,121 @@
+/**
+ * MagicUI ShineBorder Styles
+ * Pure CSS implementation supporting both WebKit and standard mask-composite.
+ */
+
+.shine-border-container {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  border-radius: inherit;
+  overflow: visible;
+  z-index: 1;
+}
+
+.shine-border-element {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border-radius: var(--border-radius, 8px);
+  padding: var(--border-width, 1.5px);
+  box-sizing: border-box;
+  pointer-events: none;
+  z-index: 1;
+
+  /* Dual-layer mask: subtract content-box from border-box to create the border path */
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  mask-composite: exclude;
+
+  background-image: var(--background-radial-gradient);
+  background-size: 300% 300%;
+  will-change: background-position;
+  animation: magic-shine var(--duration, 14s) infinite linear;
+}
+
+.shine-border-glow {
+  position: absolute;
+  inset: -1px;
+  width: calc(100% + 2px);
+  height: calc(100% + 2px);
+  border-radius: var(--border-radius, 8px);
+  padding: var(--border-width, 1.5px);
+  box-sizing: border-box;
+  pointer-events: none;
+  z-index: 0;
+  opacity: 0.6;
+  filter: blur(8px);
+
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  mask-composite: exclude;
+
+  background-image: var(--background-radial-gradient);
+  background-size: 300% 300%;
+  will-change: background-position;
+  animation: magic-shine var(--duration, 14s) infinite linear;
+}
+
+@keyframes magic-shine {
+  0% {
+    background-position: 0% 0%;
+  }
+  50% {
+    background-position: 100% 100%;
+  }
+  100% {
+    background-position: 0% 0%;
+  }
+}
+
+
+/* ─── SWEEP ───────────────────────────────────────────────────────────
+   A lit arc travelling around the border.
+
+   Why this exists: the radial mode above animates background-position, which
+   only reads as a shine on a small, roughly square element. Stretched over a
+   wide card the gradient puts nearly one colour along the whole perimeter, so
+   the position changes every frame and the border still looks frozen.
+
+   A conic gradient rotated about the centre is the shape the effect actually
+   wants. Rotating one means animating the angle, and an angle inside a
+   gradient is not animatable unless the custom property holding it is
+   registered with a type — hence @property. Without it (an engine that does
+   not support registration) the angle simply never interpolates and the
+   border sits at its initial value: a static coloured ring, which is a fair
+   thing to degrade to. */
+
+@property --shine-angle {
+  syntax: '<angle>';
+  inherits: false;
+  initial-value: 0deg;
+}
+
+/* The gradient is written HERE, not handed in as a variable, so that
+   `var(--shine-angle)` is substituted on this element — the one the animation
+   runs on. Composed on the container it resolves against the container, whose
+   angle never changes. */
+.shine-border-container--sweep .shine-border-element,
+.shine-border-container--sweep .shine-border-glow {
+  background-image: conic-gradient(from var(--shine-angle), var(--shine-stops));
+  background-size: 100% 100%;
+  background-position: 0 0;
+  will-change: --shine-angle;
+  animation: shine-sweep var(--duration, 14s) infinite linear;
+}
+
+@keyframes shine-sweep {
+  to { --shine-angle: 360deg; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .shine-border-element,
+  .shine-border-glow {
+    animation: none;
+  }
+}

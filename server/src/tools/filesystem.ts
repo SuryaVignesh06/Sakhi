@@ -163,8 +163,12 @@ const MAX_WRITE = 2_000_000;
 const MAX_HITS = 200;
 
 export interface FsArgs {
-  action: 'read' | 'write' | 'append' | 'list' | 'move' | 'copy' | 'delete' | 'mkdir' | 'find' | 'info';
+  action:
+    | 'read' | 'write' | 'append' | 'list' | 'move' | 'copy' | 'delete' | 'mkdir' | 'find' | 'info'
+    | 'analyze' | 'organize' | 'undo_organize';
   path?: string;
+  /** For organize: report the plan without moving anything. */
+  dry_run?: boolean;
   to?: string;
   content?: string;
   /** For find: a glob-ish name pattern, e.g. "*.pdf". */
@@ -212,6 +216,57 @@ async function walk(
 
 export async function runFs(args: FsArgs, ctx: ToolContext): Promise<string> {
   const fail = (error: string) => JSON.stringify({ success: false, error });
+
+  /* Whole-folder judgement lives in organize.ts. Loaded lazily: it imports
+     resolvePath from here, and a static import both ways is a cycle. */
+  if (args.action === 'analyze' || args.action === 'organize' || args.action === 'undo_organize') {
+    try {
+      const o = await import('./organize.js');
+      if (args.action === 'undo_organize') {
+        ctx.progress(40, 'Putting files back…');
+        const folder = args.path ? (await o.resolveFolderArg(args.path)).path : undefined;
+        const r = await o.undoOrganize(folder);
+        return JSON.stringify({
+          success: r.restored > 0,
+          ...r,
+          message: r.restored
+            ? `Put ${r.restored} file${r.restored === 1 ? '' : 's'} back where they were in ${r.folder}.`
+            : 'There was no organise to undo.',
+        });
+      }
+      /* Several folders in one call — "organise all my files" is one decision
+         for the user, so it is one approval, not six. */
+      const targets = await Promise.all(
+        String(args.path ?? '').split(',').map((p) => p.trim()).filter(Boolean)
+          .concat(args.path ? [] : ['Downloads'])
+          .map((p) => o.resolveFolderArg(p))
+      );
+      const out: Record<string, unknown>[] = [];
+      const text: string[] = [];
+      for (const [i, { path: dir, label }] of targets.entries()) {
+        const pct = 10 + Math.round((80 * i) / targets.length);
+        if (args.action === 'analyze') {
+          ctx.progress(pct, `Looking through ${label}…`);
+          const r = await o.analyzeFolder(dir, label);
+          text.push(o.formatReport(r));
+          out.push({ ...r, preview: undefined });
+        } else {
+          ctx.progress(pct, `Sorting ${label}…`);
+          const r = await o.organizeFolder(dir, { label, dryRun: args.dry_run });
+          text.push(o.formatOrganize(r));
+          out.push({ ...r, preview: args.dry_run ? r.preview : undefined });
+        }
+      }
+      ctx.progress(100, 'Done.');
+      return JSON.stringify({
+        success: true,
+        [args.action === 'analyze' ? 'report' : 'summary']: text.join('\n\n'),
+        folders: out,
+      });
+    } catch (e) {
+      return fail((e as Error).message);
+    }
+  }
 
   try {
     const writes = ['write', 'append', 'move', 'copy', 'delete', 'mkdir'].includes(args.action);
@@ -355,11 +410,18 @@ export const FS_SCHEMA = {
   properties: {
     action: {
       type: 'string',
-      enum: ['read', 'write', 'append', 'list', 'move', 'copy', 'delete', 'mkdir', 'find', 'info'],
+      enum: [
+        'read', 'write', 'append', 'list', 'move', 'copy', 'delete', 'mkdir', 'find', 'info',
+        'analyze', 'organize', 'undo_organize',
+      ],
       description:
         'Manage the user\'s own files anywhere under their home folder. move/copy accept a ' +
         'destination folder and will place the item inside it. delete goes to the Recycle Bin. ' +
-        'find searches by name pattern and/or file contents.',
+        'find searches by name pattern and/or file contents. analyze reports why a folder is ' +
+        'messy (loose files, duplicates, installers, stale files). organize sorts a folder\'s ' +
+        'loose files into category and topic subfolders (duplicates go to "Duplicates", nothing ' +
+        'is deleted); undo_organize reverses the last organize. For these three, path may be a ' +
+        'standard folder name: Downloads, Desktop, Documents, Pictures, Videos, Music.',
     },
     path: {
       type: 'string',
@@ -371,6 +433,7 @@ export const FS_SCHEMA = {
     pattern: { type: 'string', description: 'For find: a name glob such as "*.pdf".' },
     contains: { type: 'string', description: 'For find: text that must appear inside the file.' },
     recursive: { type: 'boolean', description: 'For find: search subfolders. Default true.' },
+    dry_run: { type: 'boolean', description: 'For organize: return the plan without moving anything.' },
   },
   required: ['action'],
 } as const;

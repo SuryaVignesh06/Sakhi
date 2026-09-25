@@ -1,0 +1,261 @@
+.app-lock-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 99999;
+  background: rgba(7, 8, 12, 0.94);
+  backdrop-filter: blur(28px);
+  -webkit-backdrop-filter: blur(28px);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 24px 20px;
+  color: #fff;
+  font-family: inherit;
+  user-select: none;
+  animation: appLockFadeIn 0.3s var(--ease) forwards;
+}
+
+@keyframes appLockFadeIn {
+  from { opacity: 0; transform: scale(0.98); }
+  to { opacity: 1; transform: scale(1); }
+}
+
+.app-lock-card {
+  width: 100%;
+  max-width: 340px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+}
+
+.app-lock-icon-wrap {
+  width: 68px;
+  height: 68px;
+  border-radius: 50%;
+  background: rgba(244, 63, 94, 0.12);
+  border: 1px solid rgba(244, 63, 94, 0.3);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #f43f5e;
+  margin-bottom: 18px;
+  box-shadow: 0 0 30px rgba(244, 63, 94, 0.2);
+  animation: appLockPulse 3s infinite ease-in-out;
+}
+
+@keyframes appLockPulse {
+  0%, 100% { transform: scale(1); box-shadow: 0 0 24px rgba(244, 63, 94, 0.2); }
+  50% { transform: scale(1.05); box-shadow: 0 0 36px rgba(244, 63, 94, 0.35); }
+}
+
+.app-lock-title {
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  color: #fff;
+  margin: 0 0 6px 0;
+}
+
+.app-lock-subtitle {
+  font-size: 13.5px;
+  color: rgba(255, 255, 255, 0.6);
+  margin: 0 0 24px 0;
+  line-height: 1.45;
+}
+
+.app-lock-dots {
+  display: flex;
+  gap: 14px;
+  margin-bottom: 24px;
+  min-height: 20px;
+  align-items: center;
+}
+
+.app-lock-dot {
+  width: 13px;
+  height: 13px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(255, 255, 255, 0.25);
+  background: transparent;
+  transition: var(--t-ui);
+}
+
+.app-lock-dot.is-filled {
+  border-color: #38bdf8;
+  background: #38bdf8;
+  box-shadow: 0 0 12px rgba(56, 189, 248, 0.6);
+  transform: scale(1.15);
+}
+
+.app-lock-keypad {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 14px;
+  width: 100%;
+  margin-bottom: 18px;
+}
+
+.app-lock-key {
+  height: 60px;
+  border-radius: 18px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: #fff;
+  font-size: 22px;
+  font-weight: 500;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  outline: none;
+  transition: var(--t-ui);
+  -webkit-tap-highlight-color: transparent;
+}
+
+.app-lock-key:active {
+  background: rgba(255, 255, 255, 0.15);
+  transform: scale(0.94);
+  border-color: rgba(255, 255, 255, 0.2);
+}
+
+.app-lock-key.is-action {
+  font-size: 14px;
+  background: transparent;
+  border: none;
+  color: rgba(255, 255, 255, 0.7);
+}
+
+.app-lock-key.is-action:hover,
+.app-lock-key.is-action:active {
+  color: #fff;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+.app-lock-error {
+  min-height: 22px;
+  font-size: 13px;
+  color: #ff6b6b;
+  margin-bottom: 12px;
+  font-weight: 500;
+}
+
+.app-lock-card.has-error .app-lock-dots,
+.app-lock-card.has-error .app-lock-keypad {
+  animation: appLockShake 0.4s ease-in-out;
+}
+
+@keyframes appLockShake {
+  0%, 100% { transform: translateX(0); }
+  20%, 60% { transform: translateX(-8px); }
+  40%, 80% { transform: translateX(8px); }
+}
+
+.app-lock-alt-toggle {
+  background: none;
+  border: none;
+  color: rgba(255, 255, 255, 0.5);
+  font-size: 12.5px;
+  cursor: pointer;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  padding: 6px;
+  transition: color 0.15s;
+}
+
+.app-lock-alt-toggle:hover {
+  color: #fff;
+}
+
+.app-lock-text-input {
+  width: 100%;
+  padding: 14px 16px;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  border-radius: 14px;
+  color: #fff;
+  font-size: 16px;
+  text-align: center;
+  letter-spacing: 0.15em;
+  margin-bottom: 16px;
+  outline: none;
+}
+
+.app-lock-text-input:focus {
+  border-color: #38bdf8;
+  box-shadow: 0 0 16px rgba(56, 189, 248, 0.25);
+}
+
+.app-lock-submit-btn {
+  width: 100%;
+  padding: 13px;
+  background: #0284c7;
+  color: #fff;
+  font-size: 14.5px;
+  font-weight: 500;
+  border: none;
+  border-radius: 14px;
+  cursor: pointer;
+  transition: var(--t-ui);
+  margin-bottom: 14px;
+}
+
+.app-lock-submit-btn:hover {
+  background: #0369a1;
+}
+
+.app-lock-submit-btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+/* Ringing / Ping notification banner */
+.mobile-ring-banner {
+  position: fixed;
+  top: 18px;
+  left: 16px;
+  right: 16px;
+  z-index: 100000;
+  background: linear-gradient(135deg, #0ea5e9, #6366f1);
+  color: #fff;
+  padding: 14px 16px;
+  border-radius: 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  box-shadow: 0 10px 30px rgba(14, 165, 233, 0.4);
+  animation: ringSlideDown 0.3s var(--ease) forwards;
+}
+
+@keyframes ringSlideDown {
+  from { transform: translateY(-30px); opacity: 0; }
+  to { transform: translateY(0); opacity: 1; }
+}
+
+.mobile-ring-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.mobile-ring-left svg {
+  animation: ringBell 0.8s infinite ease-in-out;
+}
+
+@keyframes ringBell {
+  0%, 100% { transform: rotate(0deg); }
+  25% { transform: rotate(-15deg); }
+  75% { transform: rotate(15deg); }
+}
+
+.mobile-ring-dismiss {
+  background: rgba(255, 255, 255, 0.22);
+  border: none;
+  color: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  padding: 6px 12px;
+  border-radius: 10px;
+  cursor: pointer;
+}

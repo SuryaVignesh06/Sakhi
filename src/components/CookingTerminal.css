@@ -1,0 +1,325 @@
+/* ─── COMPACT PURE BLACK COOKING TERMINAL (NO CARD, NO GAP) ─────────── */
+
+.cooking-terminal-raw {
+  width: 100%;
+  max-width: 756px;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  background: transparent;
+  border: none;
+  box-shadow: none;
+  padding: 2px 0;
+  margin: 0 0 10px 0;
+  box-sizing: border-box;
+}
+
+/* Compact 3D Perspective Sphere Loader (Small) - UNTOUCHED */
+.cooking-loader-mini {
+  position: relative;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  perspective: 800px;
+  flex-shrink: 0;
+}
+
+.cooking-loader-mini .inner {
+  position: absolute;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+}
+
+.cooking-loader-mini .inner.one {
+  left: 0%;
+  top: 0%;
+  animation: rotate-one 1.3s linear infinite;
+  border-bottom: 2px solid #EFEFFA;
+}
+
+.cooking-loader-mini .inner.two {
+  right: 0%;
+  top: 0%;
+  animation: rotate-two 1.3s linear infinite;
+  border-right: 2px solid #EFEFFA;
+}
+
+.cooking-loader-mini .inner.three {
+  right: 0%;
+  bottom: 0%;
+  animation: rotate-three 1.3s linear infinite;
+  border-top: 2px solid #EFEFFA;
+}
+
+@keyframes rotate-one {
+  0% { transform: rotateX(35deg) rotateY(-45deg) rotateZ(0deg); }
+  100% { transform: rotateX(35deg) rotateY(-45deg) rotateZ(360deg); }
+}
+
+@keyframes rotate-two {
+  0% { transform: rotateX(50deg) rotateY(10deg) rotateZ(0deg); }
+  100% { transform: rotateX(50deg) rotateY(10deg) rotateZ(360deg); }
+}
+
+@keyframes rotate-three {
+  0% { transform: rotateX(35deg) rotateY(55deg) rotateZ(0deg); }
+  100% { transform: rotateX(35deg) rotateY(55deg) rotateZ(360deg); }
+}
+
+/* Clickable Cooking Header Button (Compact Pill, Side-by-Side, No Gap) */
+.cooking-trigger-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  width: auto;
+  max-width: 100%;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.3);
+  padding: 4px 12px 4px 8px;
+  margin: 0;
+  cursor: pointer;
+  user-select: none;
+  color: #D1D5DB;
+  font-family: ui-rounded, "SF Pro Rounded", "SF Pro Rounded Web", "Nunito", sans-serif;
+  border-radius: 9999px;
+  transition: background 0.18s var(--ease), border-color 0.18s var(--ease), color 0.18s var(--ease), box-shadow 0.18s var(--ease);
+}
+
+.cooking-trigger-btn:hover {
+  background: rgba(255, 255, 255, 0.09);
+  border-color: rgba(255, 255, 255, 0.24);
+  color: #FFFFFF;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.45);
+}
+
+.cooking-trigger-btn:focus-visible {
+  outline: none;
+  background: rgba(255, 255, 255, 0.08);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.35);
+}
+
+/* Morphing Text Container (Sits tightly next to loader) */
+.cooking-morph-wrap {
+  display: flex;
+  align-items: center;
+  position: relative;
+  min-width: 105px;
+  flex-shrink: 0;
+  height: 18px;
+}
+
+.cooking-morph-text {
+  font-family: ui-rounded, "SF Pro Rounded", "SF Pro Rounded Web", "Nunito", sans-serif;
+  font-size: 12px;
+  font-weight: 500;
+  color: inherit;
+  letter-spacing: -0.01em;
+  line-height: 18px;
+}
+
+.cooking-chevron-arrow {
+  font-family: ui-rounded, "SF Pro Rounded", "SF Pro Rounded Web", "Nunito", monospace, sans-serif;
+  font-size: 11px;
+  font-weight: 600;
+  color: #888888;
+  transition: transform 0.22s cubic-bezier(0.34, 1.56, 0.64, 1), color 0.15s ease;
+  display: inline-block;
+  margin-left: 2px;
+  flex-shrink: 0;
+}
+
+.cooking-trigger-btn:hover .cooking-chevron-arrow {
+  color: #FFFFFF;
+}
+
+.cooking-chevron-arrow.is-expanded {
+  transform: rotate(90deg);
+}
+
+/* ─── Crawled Website Logos (Overlapping Stack Side-by-Side) ───────── */
+.cooking-crawled-logos-inline {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 4px;
+  margin-right: 2px;
+  flex-shrink: 0;
+}
+
+.crawled-logo-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #111114;
+  border: 1.5px solid rgba(255, 255, 255, 0.25);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.7);
+  position: relative;
+  overflow: hidden;
+  transition: transform 0.18s cubic-bezier(0.34, 1.56, 0.64, 1), border-color 0.15s ease;
+  animation: crawled-badge-in 260ms cubic-bezier(0.34, 1.56, 0.64, 1) both;
+}
+
+.crawled-logo-badge:hover {
+  transform: scale(1.3) translateY(-1px);
+  border-color: rgba(255, 255, 255, 0.9);
+  z-index: 50 !important;
+}
+
+.crawled-logo-img {
+  width: 11px;
+  height: 11px;
+  object-fit: contain;
+  border-radius: 2px;
+}
+
+.crawled-logo-more {
+  font-family: ui-rounded, "SF Pro Rounded", "SF Pro Rounded Web", "Nunito", sans-serif;
+  font-size: 9px;
+  font-weight: 700;
+  color: #E5E7EB;
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.28);
+}
+
+@keyframes crawled-badge-in {
+  from {
+    opacity: 0;
+    transform: scale(0.3) translateX(-6px);
+  }
+  to {
+    opacity: 1;
+    transform: scale(1) translateX(0);
+  }
+}
+
+/* Expanded Background Processes (Shown Only When Clicked, Grey, Monospace) */
+.cooking-steps-expanded {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 8px;
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  animation: steps-slide-down 0.2s ease-out;
+  max-width: 100%;
+}
+
+@keyframes steps-slide-down {
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.cooking-step-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: #888888;
+  font-family: 'JetBrains Mono', Consolas, monospace;
+  line-height: 1.4;
+}
+
+.cooking-tick-icon {
+  color: #22C55E;
+  flex-shrink: 0;
+}
+
+.cooking-fail-icon {
+  color: #EF4444;
+  flex-shrink: 0;
+}
+
+.cooking-step-dot {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: #888888;
+  margin: 0 4px;
+  animation: step-pulse 1s infinite;
+}
+
+@keyframes step-pulse {
+  0%, 100% { opacity: 0.3; }
+  50% { opacity: 1; }
+}
+
+.cooking-step-cmd {
+  color: #888888;
+  font-family: 'JetBrains Mono', Consolas, monospace;
+  font-size: 11.5px;
+  word-break: break-word;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .crawled-logo-badge {
+    animation: none;
+  }
+}
+
+/* ═══ LIGHT THEME ADAPTATION (High Contrast on White) ══════════════ */
+:root[data-theme='light'] .cooking-trigger-btn {
+  background: rgba(0, 0, 0, 0.05);
+  border: 1px solid rgba(0, 0, 0, 0.18);
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.06);
+  color: #0f172a;
+}
+
+:root[data-theme='light'] .cooking-trigger-btn:hover {
+  background: rgba(0, 0, 0, 0.09);
+  border-color: rgba(0, 0, 0, 0.32);
+  color: #000000;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+}
+
+:root[data-theme='light'] .cooking-morph-text,
+:root[data-theme='light'] .cooking-morph-text span,
+:root[data-theme='light'] .morphing-text-container span {
+  color: #0f172a !important;
+  font-weight: 600;
+}
+
+:root[data-theme='light'] .cooking-chevron-arrow {
+  color: #334155;
+}
+
+:root[data-theme='light'] .cooking-loader-mini .inner.one {
+  border-bottom: 2px solid #0f172a !important;
+}
+
+:root[data-theme='light'] .cooking-loader-mini .inner.two {
+  border-right: 2px solid #0f172a !important;
+}
+
+:root[data-theme='light'] .cooking-loader-mini .inner.three {
+  border-top: 2px solid #0f172a !important;
+}
+
+:root[data-theme='light'] .cooking-steps-expanded {
+  background: #f8fafc;
+  border-color: rgba(0, 0, 0, 0.12);
+}
+
+:root[data-theme='light'] .cooking-step-cmd {
+  color: #334155;
+}
+
+/* The running clock, beside the status word. */
+.cooking-elapsed {
+  flex-shrink: 0;
+  font-size: 11.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: #8a8a8a;
+}
+
+/* The arrow is an icon now, not a typed ">". */
+svg.cooking-chevron-arrow { display: block; }
+
+.cooking-step-times .cooking-step-cmd { color: inherit; }

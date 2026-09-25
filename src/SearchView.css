@@ -1,0 +1,339 @@
+/* ─── SEARCH ──────────────────────────────────────────────────────────
+   One query, a row of places to ask it, and a list of what came back.
+   Flat: hairlines and type, no cards stacked on cards. The favicons and the
+   language dots are the only colour, which is what makes them scannable. */
+
+.sv-root {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+  min-height: 0;
+  color: var(--text-1);
+}
+
+/* ─── HEAD ────────────────────────────────────────────────────────────── */
+
+.sv-head {
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding: 26px clamp(18px, 4vw, 40px) 18px;
+  border-bottom: 1px solid var(--line);
+}
+
+.sv-head-top { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; }
+
+.sv-h2 {
+  margin: 0;
+  font-size: 28px;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+}
+
+.sv-sub { margin: 0; font-size: 13px; color: var(--text-2); }
+
+/* ─── SEARCH BAR ──────────────────────────────────────────────────────── */
+
+.sv-searchbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: 860px;
+  padding: 0 6px 0 16px;
+  height: 46px;
+  border-radius: 999px;
+  background: var(--bg-hover);
+  border: 1px solid var(--line-2);
+  transition: border-color 160ms var(--ease), background 160ms var(--ease);
+}
+/* The BAR carries focus, not the input inside it.
+
+   index.css has a global `:focus-visible { outline: 2px solid }`, which on a
+   bare rectangular input sitting inside a pill draws a hard rectangle across
+   the middle of it. The indicator is not removed — it moves out to the
+   element a person actually perceives as the control, which is the whole
+   bar. */
+.sv-searchbar:focus-within {
+  border-color: var(--text-2);
+  background: var(--bg-active);
+  box-shadow: 0 0 0 2px var(--bg-base), 0 0 0 4px var(--text-1);
+}
+
+.sv-input:focus,
+.sv-input:focus-visible { outline: none; }
+.sv-searchbar > svg { flex-shrink: 0; color: var(--text-3); }
+
+.sv-input {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  font-family: inherit;
+  font-size: 14.5px;
+  color: var(--text-1);
+  background: transparent;
+  border: none;
+  outline: none;
+}
+.sv-input::placeholder { color: var(--text-3); }
+/* Two clear buttons in one field is one too many. */
+.sv-input::-webkit-search-cancel-button { display: none; }
+
+.sv-clear {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  flex-shrink: 0;
+  border: none;
+  border-radius: 999px;
+  color: var(--text-2);
+  background: transparent;
+  cursor: pointer;
+  transition: background 140ms var(--ease), color 140ms var(--ease);
+}
+.sv-clear:hover { background: var(--bg-active); color: var(--text-1); }
+
+.sv-go {
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-width: 88px;
+  height: 36px;
+  padding: 0 18px;
+  border: none;
+  border-radius: 999px;
+  font-family: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--on-fill);
+  background: var(--fill-1);
+  cursor: pointer;
+  transition: opacity 140ms var(--ease), transform 140ms var(--ease);
+}
+.sv-go:hover:not(:disabled) { transform: translateY(-1px); }
+.sv-go:disabled { opacity: 0.4; cursor: not-allowed; }
+
+/* ─── KIND BUTTONS ────────────────────────────────────────────────────── */
+
+/* A JellyRadio. It writes its own padding from a measurement of the swell,
+   so nothing here may add padding or a chip at full stretch is clipped. The
+   negative inset pulls the group back level with the search bar above it:
+   that measured padding is the room the chips need, not a margin. */
+.sv-kinds {
+  display: flex !important;
+  flex-wrap: wrap;
+  margin-left: calc(var(--jr-pad-x, 16px) * -1);
+}
+
+/* ─── BODY ────────────────────────────────────────────────────────────── */
+
+.sv-body {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 18px clamp(18px, 4vw, 40px) 40px;
+  scrollbar-width: thin;
+}
+.sv-body::-webkit-scrollbar { width: 8px; }
+.sv-body::-webkit-scrollbar-thumb { background: var(--line-2); border-radius: 8px; }
+
+.sv-state {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  margin: 0 0 14px;
+  font-size: 13.5px;
+  color: var(--text-2);
+}
+.sv-state.is-bad { color: #FCA5A5; }
+
+.sv-stale {
+  margin: 0 0 14px;
+  font-size: 12.5px;
+  color: var(--text-3);
+  font-style: italic;
+}
+
+.sv-spin { animation: sv-spin 900ms linear infinite; }
+@keyframes sv-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .sv-spin { animation: none; } }
+
+.sv-empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  padding: 64px 20px;
+  text-align: center;
+  color: var(--text-2);
+}
+.sv-empty > svg { color: var(--text-3); }
+.sv-empty strong { font-size: 15px; font-weight: 600; color: var(--text-1); }
+.sv-empty span { font-size: 13px; line-height: 1.55; max-width: 46ch; }
+
+/* ─── RESULTS ─────────────────────────────────────────────────────────── */
+
+.sv-list {
+  display: flex;
+  flex-direction: column;
+  max-width: 900px;
+}
+
+.sv-row {
+  position: relative;
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 16px 14px;
+  border-radius: 14px;
+  border: 1px solid transparent;
+  transition: background 150ms var(--ease), border-color 150ms var(--ease);
+}
+.sv-row + .sv-row { border-top: 1px solid var(--line); border-top-left-radius: 0; border-top-right-radius: 0; }
+.sv-row:hover { background: var(--bg-hover); border-color: var(--line-2); border-top-color: var(--line-2); }
+
+.sv-row-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  color: inherit;
+  text-decoration: none;
+}
+
+.sv-source {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 11.5px;
+  color: var(--text-3);
+}
+.sv-source img { width: 14px; height: 14px; border-radius: 3px; flex-shrink: 0; }
+
+.sv-title {
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--text-1);
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.sv-row:hover .sv-title { text-decoration: underline; text-underline-offset: 3px; }
+
+.sv-summary {
+  margin: 0;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--text-2);
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.sv-meta-line { margin: 0; font-size: 12px; color: var(--text-3); }
+
+.sv-meta {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 14px;
+  margin-top: 3px;
+  font-size: 12px;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+.sv-meta > span { display: inline-flex; align-items: center; gap: 5px; }
+.sv-stars { color: var(--text-2); font-weight: 600; }
+.sv-lang::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-radius: 999px;
+  background: #7DD3FC;
+  display: inline-block;
+  margin-right: 2px;
+}
+
+.sv-topics { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
+.sv-topic {
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  color: var(--text-2);
+  background: var(--bg-active);
+}
+
+.sv-cover {
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 68px;
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--bg-active);
+  color: var(--text-3);
+}
+.sv-cover img { width: 100%; height: 100%; object-fit: cover; }
+
+/* ─── ROW ACTIONS ─────────────────────────────────────────────────────── */
+
+.sv-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  opacity: 0;
+  transition: opacity 150ms var(--ease);
+}
+.sv-row:hover .sv-row-actions,
+.sv-row:focus-within .sv-row-actions { opacity: 1; }
+
+.sv-ask {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 11px;
+  border-radius: 999px;
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--on-fill);
+  background: var(--fill-1);
+  border: none;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.sv-open {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  color: var(--text-2);
+  background: transparent;
+  border: 1px solid var(--line-2);
+  text-decoration: none;
+}
+.sv-open:hover { color: var(--text-1); background: var(--bg-active); }
+
+/* ─── THE LIBRARY, EMBEDDED ───────────────────────────────────────────
+   BooksView owns a full-height layout of its own, so it gets the rest of the
+   column rather than being dropped into the results list. */
+.sv-library { flex: 1; min-height: 0; display: flex; }
+.sv-library > * { flex: 1; min-height: 0; }
+
+@media (max-width: 720px) {
+  .sv-head { padding: 20px 16px 14px; }
+  .sv-h2 { font-size: 23px; }
+  .sv-row-actions { opacity: 1; }
+}

@@ -4,6 +4,7 @@ import { OpenAICompatibleProvider } from './openaiCompatible.js';
 import { OllamaProvider } from './ollama.js';
 import { getKey } from '../security/keystore.js';
 import { ProviderUnavailable, type ModelInfo, type Provider, type ProviderId } from './types.js';
+import { isUnusable } from './unusable.js';
 
 /**
  * Owns every provider and answers one question for the rest of the system:
@@ -155,12 +156,18 @@ class ProviderManager {
      * A local tag is chosen first; a cloud tag only if nothing else can call
      * tools, so a subscriber is not blocked from theirs.
      */
-    const runnable = models.filter((m) => !/[:@-]cloud/i.test(m.id));
+    /* A model that has already refused on payment or authorisation grounds
+       is not a candidate at all: picking it again only reproduces the
+       failure the user just saw. */
+    const usable = models.filter((m) => !isUnusable(p.id, m.id));
+    const pool = usable.length ? usable : models;
+
+    const runnable = pool.filter((m) => !/[:@-]cloud\b/i.test(m.id));
     const pick =
       runnable.find((m) => m.supportsTools) ??
-      models.find((m) => m.supportsTools) ??
+      pool.find((m) => m.supportsTools) ??
       runnable[0] ??
-      models[0];
+      pool[0];
     return pick.id;
   }
 }

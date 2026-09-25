@@ -10,6 +10,8 @@ import {
   type ModelInfo, type ProviderId,
 } from './modelStore';
 import { API_BASE, preloadModel } from './api';
+import ShineBorder from './registry/magicui/shine-border';
+import JellyRadio from './components/ui/JellyRadio';
 import './ModelSelector.css';
 
 type Filter = 'all' | 'free' | 'paid' | 'vision' | 'tools' | 'thinking' | 'long';
@@ -171,6 +173,13 @@ export default function ModelSelector({
         aria-label="Model picker"
         onClick={(e) => e.stopPropagation()}
       >
+        <ShineBorder
+          className="ms-shine"
+          shineColor={["#F9A8D4", "#FFFFFF", "#7DD3FC"]}
+          borderRadius={8}
+          borderWidth={1}
+          duration={12}
+        />
         <div className="ms-head">
           <Box size={20} strokeWidth={1.5} aria-hidden="true" />
           <div>
@@ -184,20 +193,33 @@ export default function ModelSelector({
           </button>
         </div>
 
-        <div className="ms-tabs" role="tablist">
-            {PROVIDERS.map((p) => (
-              <button
-                key={p.id}
-                role="tab"
-                aria-selected={tab === p.id}
-                className={`ms-tab ${tab === p.id ? 'ms-tab--on' : ''}`}
-                onClick={() => { setTab(p.id); setKeyPanel(false); setKeyMsg(null); }}
-              >
-                {p.label}
-                {p.needsKey && !keys[p.id] && <span className="ms-nokey" title="No API key" />}
-              </button>
-            ))}
-          </div>
+        {/* The provider is one choice out of five — the same control as the
+            calendar's view switcher, so it is the same component. The
+            missing-key pip rides inside the label rather than as a
+            positioned child: the chip scales, and a pip placed absolutely
+            would scale away from the corner it is marking. */}
+        <JellyRadio
+          className="ms-tabs jelly-radio--sakhi"
+          ariaLabel="Model provider"
+          items={PROVIDERS.map((pr) => ({
+            value: pr.id,
+            label: (
+              <>
+                {pr.label}
+                {pr.needsKey && !keys[pr.id] && <span className="ms-nokey" title="No API key" />}
+              </>
+            ),
+          }))}
+          value={tab}
+          onChange={(v) => { setTab(v as ProviderId); setKeyPanel(false); setKeyMsg(null); }}
+          size="sm"
+          gap={4}
+          radius={999}
+          chipColor="var(--bg-active)"
+          activeColor="var(--text-1)"
+          textColor="var(--text-2)"
+          activeTextColor="var(--bg-base)"
+        />
 
           <div className="ms-bar">
             <div className="ms-search">
@@ -281,18 +303,22 @@ export default function ModelSelector({
             </div>
           )}
 
+          {/* Mutually exclusive filters. Same control, smaller. */}
           {tab !== 'local' && (
-            <div className="ms-filters">
-              {FILTERS.map((f) => (
-                <button
-                  key={f.id}
-                  className={`ms-chip ${filter === f.id ? 'ms-chip--on' : ''}`}
-                  onClick={() => setFilter(f.id)}
-                >
-                  {f.label}
-                </button>
-              ))}
-            </div>
+            <JellyRadio
+              className="ms-filters jelly-radio--sakhi"
+              ariaLabel="Filter models"
+              items={FILTERS.map((f) => ({ value: f.id, label: f.label }))}
+              value={filter}
+              onChange={(v) => setFilter(v as Filter)}
+              size="sm"
+              gap={4}
+              radius={999}
+              chipColor="var(--bg-active)"
+              activeColor="var(--text-1)"
+              textColor="var(--text-2)"
+              activeTextColor="var(--bg-base)"
+            />
           )}
 
           <div className="ms-list">

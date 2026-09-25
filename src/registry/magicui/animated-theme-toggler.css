@@ -1,0 +1,60 @@
+.animated-theme-toggler-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 34px;
+  height: 34px;
+  border-radius: 999px;
+  border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.12));
+  background: var(--bg-card, rgba(255, 255, 255, 0.05));
+  color: var(--text-1, #ffffff);
+  cursor: pointer;
+  overflow: hidden;
+  transition: background 200ms var(--ease), border-color 200ms var(--ease), transform 150ms var(--ease);
+}
+
+.animated-theme-toggler-btn:hover {
+  background: var(--bg-hover, rgba(255, 255, 255, 0.1));
+  border-color: var(--border-strong, rgba(255, 255, 255, 0.25));
+  transform: scale(1.05);
+}
+
+.toggler-icon-wrapper {
+  position: relative;
+  width: 18px;
+  height: 18px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.toggler-icon-wrapper .icon-sun,
+.toggler-icon-wrapper .icon-moon {
+  position: absolute;
+  inset: 0;
+  margin: auto;
+  transition: transform 300ms var(--ease), opacity 250ms var(--ease);
+}
+
+.animated-theme-toggler-btn.is-dark .icon-sun {
+  transform: rotate(0deg) scale(1);
+  opacity: 1;
+  color: #facc15;
+}
+
+.animated-theme-toggler-btn.is-dark .icon-moon {
+  transform: rotate(-90deg) scale(0.4);
+  opacity: 0;
+}
+
+.animated-theme-toggler-btn.is-light .icon-sun {
+  transform: rotate(90deg) scale(0.4);
+  opacity: 0;
+}
+
+.animated-theme-toggler-btn.is-light .icon-moon {
+  transform: rotate(0deg) scale(1);
+  opacity: 1;
+  color: #3b82f6;
+}

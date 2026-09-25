@@ -1,0 +1,519 @@
+/* ═══ POLISH ════════════════════════════════════════════════════════════
+   Loaded last. One surface ladder for every card and popover, so the
+   editor, the model picker and the menus stop each inventing their own
+   near-black; the sidebar; and the frosted glass for floating menus.
+
+   Surfaces, dark → light theme follows through --ink:
+     --pl-surface-1   a card sitting on the page
+     --pl-surface-2   a control inside a card (field, chip, search box)
+     --pl-line        every hairline
+*/
+
+:root,
+:root[data-theme='dark'] {
+  --pl-surface-0: #0c0c0f;
+  --pl-surface-1: #121216;
+  --pl-surface-2: rgba(255, 255, 255, 0.045);
+  --pl-surface-3: rgba(255, 255, 255, 0.08);
+  --pl-line: rgba(255, 255, 255, 0.08);
+  --pl-line-strong: rgba(255, 255, 255, 0.16);
+  --pl-text-1: #fafafa;
+  --pl-text-2: #a1a1aa;
+  --pl-text-3: #71717a;
+  --pl-glass: rgba(22, 22, 27, 0.62);
+  --pl-glass-edge: rgba(255, 255, 255, 0.10);
+}
+
+:root[data-theme='light'] {
+  --pl-surface-0: #fafafa;
+  --pl-surface-1: #ffffff;
+  --pl-surface-2: rgba(0, 0, 0, 0.035);
+  --pl-surface-3: rgba(0, 0, 0, 0.06);
+  --pl-line: rgba(0, 0, 0, 0.08);
+  --pl-line-strong: rgba(0, 0, 0, 0.16);
+  --pl-text-1: #0a0a0a;
+  --pl-text-2: #52525b;
+  --pl-text-3: #8a8a93;
+  --pl-glass: rgba(255, 255, 255, 0.62);
+  --pl-glass-edge: rgba(0, 0, 0, 0.08);
+}
+
+/* ─── GLASS ───────────────────────────────────────────────────────────────
+   `.app-shell *` switches every backdrop blur off, which is why the account
+   menu was a flat translucent sheet with the page showing straight through.
+   Floating menus are the one place blur earns its cost, so they are exempt. */
+
+.app-shell .sknav-menu,
+.app-shell .pm-pop {
+  background: var(--pl-glass) !important;
+  background-image: none !important;
+  border: 1px solid var(--pl-glass-edge) !important;
+  backdrop-filter: blur(28px) saturate(170%) !important;
+  -webkit-backdrop-filter: blur(28px) saturate(170%) !important;
+  box-shadow:
+    0 24px 60px rgba(0, 0, 0, 0.45),
+    inset 0 1px 0 rgba(255, 255, 255, 0.06) !important;
+}
+
+:root[data-theme='light'] .app-shell .sknav-menu,
+:root[data-theme='light'] .app-shell .pm-pop {
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.7) !important;
+}
+
+.sknav-menu .sknav-menu-item:hover,
+.pm-item:hover:not(:disabled) { background: var(--pl-surface-3) !important; }
+
+/* ─── SIDEBAR ─────────────────────────────────────────────────────────── */
+
+.sknav {
+  background: var(--pl-surface-0) !important;
+  border-right: 1px solid var(--pl-line) !important;
+  padding: 18px 12px 14px !important;
+  gap: 4px !important;
+}
+
+/* The wordmark was drawn with smoothing off — right for the old pixel face,
+   jagged for a rounded one. */
+.sknav-brand-text {
+  -webkit-font-smoothing: antialiased !important;
+  font-size: 17px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+.sknav-brand-wrap { margin-bottom: 14px !important; }
+
+/* New chat: the one action, drawn as a button rather than a destination. */
+.sknav-new {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  height: 42px;
+  padding: 0 14px;
+  margin-bottom: 6px;
+  border: 1px solid var(--pl-line-strong);
+  border-radius: 999px;
+  background: var(--pl-surface-2);
+  color: var(--pl-text-1);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 150ms var(--ease), border-color 150ms var(--ease), transform 150ms var(--ease);
+}
+.sknav-new:hover { background: var(--pl-surface-3); }
+.sknav-new:active { transform: scale(0.98); }
+.sknav-new.is-active {
+  background: var(--pl-text-1);
+  border-color: var(--pl-text-1);
+  color: var(--pl-surface-0);
+}
+.sknav-new svg { flex: none; }
+
+.sknav-section {
+  padding: 14px 14px 6px;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--pl-text-3);
+}
+
+.sknav-list { gap: 2px !important; }
+
+/* Rows: full-strength text, a soft fill on hover, and a soft fill — not an
+   inverted slab — for the page you are on. The dimming and scaling of every
+   other row made four of five destinations look disabled. */
+.sknav-item {
+  height: 40px;
+  padding: 0 14px !important;
+  border-radius: 999px !important;
+  color: var(--pl-text-2) !important;
+  font-size: 14px !important;
+  font-weight: 500 !important;
+  transform: none !important;
+  opacity: 1 !important;
+}
+.sknav-item:hover { background: var(--pl-surface-2) !important; color: var(--pl-text-1) !important; }
+.sknav-item.is-active,
+.sknav-item.is-active:hover {
+  background: var(--pl-surface-3) !important;
+  color: var(--pl-text-1) !important;
+  box-shadow: inset 0 0 0 1px var(--pl-line);
+}
+.sknav-item svg { opacity: 0.9; }
+.sknav-item.is-active svg { opacity: 1; }
+
+/* Account: a row of its own, with the menu's direction shown. */
+.sknav-foot { border-top: 1px solid var(--pl-line) !important; padding-top: 10px !important; }
+.sknav-profile {
+  height: 48px;
+  padding: 0 10px !important;
+  border-radius: 999px !important;
+  color: var(--pl-text-1) !important;
+  font-weight: 500;
+}
+.sknav-profile:hover,
+.sknav-profile.is-open { background: var(--pl-surface-2) !important; }
+.sknav-profile-text { flex: 1; min-width: 0; text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.sknav-profile-chev { flex: none; color: var(--pl-text-3); transition: transform 200ms var(--ease); }
+.sknav-profile:not(.is-open) .sknav-profile-chev { transform: rotate(180deg); }
+.sknav-avatar {
+  background: var(--pl-surface-3) !important;
+  border: 1px solid var(--pl-line-strong) !important;
+  color: var(--pl-text-1) !important;
+  font-weight: 700;
+}
+
+.sknav-menu { padding: 8px !important; }
+.sknav-menu-account { color: var(--pl-text-3) !important; padding: 8px 12px 6px !important; }
+
+/* Collapsed rail: New chat shrinks to a round button like the rest. */
+.sknav.is-collapsed .sknav-new {
+  width: 42px;
+  padding: 0;
+  justify-content: center;
+  margin-left: auto;
+  margin-right: auto;
+}
+.sknav.is-collapsed .sknav-new .sknav-item-label,
+.sknav.is-collapsed .sknav-profile-chev { display: none; }
+.sknav.is-collapsed .sknav-item { width: 42px !important; padding: 0 !important; justify-content: center; }
+
+@media (max-width: 640px) {
+  .sknav { padding: 4px 8px calc(4px + env(safe-area-inset-bottom, 0px)) !important; border-right: 0 !important; }
+  .sknav-section, .sknav-profile-chev { display: none; }
+  .sknav-new { width: 44px; height: 44px; padding: 0; margin: 0; justify-content: center; flex: none; }
+  .sknav-new .sknav-item-label { display: none; }
+  .sknav-item { height: 44px; }
+  .sknav-foot { border-top: 0 !important; padding-top: 0 !important; }
+  .sknav-profile { height: 44px; }
+}
+
+/* ─── MODEL PICKER ────────────────────────────────────────────────────────
+   It was five different blacks and greys — a pure-black card, a pink-to-blue
+   travelling border, grey-filled search, outlined chips, a mint selection —
+   none of them from the same family. Now every piece reads off the ladder. */
+
+.ms-overlay { background: rgba(0, 0, 0, 0.55) !important; }
+.ms-pop {
+  background: var(--pl-surface-1) !important;
+  border: 1px solid var(--pl-line-strong) !important;
+  border-radius: 28px !important;
+  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.5) !important;
+}
+.ms-shine { display: none !important; }
+.ms-head, .ms-bar, .ms-foot { background: transparent !important; border-color: var(--pl-line) !important; }
+.ms-head-sub, .ms-foot { color: var(--pl-text-3) !important; }
+
+.ms-search, .ms-sort, .ms-icon {
+  background: var(--pl-surface-2) !important;
+  border: 1px solid var(--pl-line) !important;
+  border-radius: 999px !important;
+  color: var(--pl-text-1) !important;
+  height: 38px;
+}
+.ms-icon { width: 38px; display: grid; place-items: center; color: var(--pl-text-2) !important; }
+.ms-icon:hover { background: var(--pl-surface-3) !important; color: var(--pl-text-1) !important; }
+.ms-search:focus-within { border-color: var(--pl-line-strong) !important; }
+
+/* Provider tabs and filters: one chip, one selected state. */
+.ms-tabs .jelly-radio__chip[data-on='false'] .jelly-radio__skin,
+.ms-filters .jelly-radio__chip[data-on='false'] .jelly-radio__skin {
+  background: var(--pl-surface-2) !important;
+  box-shadow: inset 0 0 0 1px var(--pl-line) !important;
+  border-color: var(--pl-line) !important;
+  color: var(--pl-text-2) !important;
+}
+
+.ms-item { border-radius: 16px !important; }
+.ms-item:hover { background: var(--pl-surface-2) !important; border-color: var(--pl-line) !important; }
+.ms-item--on,
+.ms-item--on:hover {
+  background: var(--pl-surface-3) !important;
+  border-color: var(--pl-line-strong) !important;
+}
+.ms-item-meta, .ms-caps { color: var(--pl-text-3) !important; }
+.ms-badge {
+  background: var(--pl-surface-3) !important;
+  color: var(--pl-text-1) !important;
+  border: 1px solid var(--pl-line-strong) !important;
+}
+.ms-tick { color: var(--pl-text-1) !important; }
+.ms-keypanel { background: var(--pl-surface-2) !important; border-color: var(--pl-line) !important; border-radius: 20px !important; }
+.ms-keysave { background: var(--pl-text-1) !important; color: var(--pl-surface-0) !important; border-radius: 999px !important; }
+.ms-keydel { border-radius: 999px !important; }
+
+/* ─── TASK EDITOR ─────────────────────────────────────────────────────────
+   Header, body and footer were three different near-blacks (#0E0E12 over a
+   #111 card) with pure-black fields on top. One card colour; fields one
+   step lighter; every border the same hairline. */
+
+.cal-root .cal-editor {
+  background: var(--pl-surface-1) !important;
+  border: 1px solid var(--pl-line-strong) !important;
+  box-shadow: 0 30px 80px rgba(0, 0, 0, 0.5) !important;
+}
+.cal-editor-head,
+.cal-editor-body,
+.cal-editor-foot { background: transparent !important; border-color: var(--pl-line) !important; }
+
+.cal-editor-title,
+.cal-field input,
+.cal-field select,
+.cal-field textarea {
+  background-color: var(--pl-surface-2) !important;
+  border: 1px solid var(--pl-line) !important;
+  color: var(--pl-text-1) !important;
+}
+.cal-editor-title:focus,
+.cal-field input:focus,
+.cal-field select:focus,
+.cal-field textarea:focus {
+  background-color: var(--pl-surface-3) !important;
+  border-color: var(--pl-line-strong) !important;
+}
+.cal-field select option { background: var(--pl-surface-1); color: var(--pl-text-1); }
+.cal-field > span { color: var(--pl-text-2) !important; }
+
+.cal-kindrow button {
+  background: var(--pl-surface-2) !important;
+  border: 1px solid var(--pl-line) !important;
+  color: var(--pl-text-2) !important;
+}
+.cal-kindrow button.is-on {
+  background: var(--pl-text-1) !important;
+  border-color: var(--pl-text-1) !important;
+  color: var(--pl-surface-0) !important;
+}
+
+.cal-subs { background: var(--pl-surface-2) !important; border: 1px solid var(--pl-line) !important; }
+.cal-ghost { background: var(--pl-surface-2) !important; border: 1px solid var(--pl-line-strong) !important; color: var(--pl-text-1) !important; }
+
+/* The scrollbar ran down the card as a bright bar; thin and quiet now. */
+.cal-editor-body { scrollbar-width: thin; scrollbar-color: var(--pl-line-strong) transparent; }
+.cal-editor-body::-webkit-scrollbar { width: 6px; }
+.cal-editor-body::-webkit-scrollbar-button { display: none; height: 0; }
+.cal-editor-body::-webkit-scrollbar-thumb { background: var(--pl-line-strong); border-radius: 6px; }
+
+/* ─── SEARCH PAGE ─────────────────────────────────────────────────────────
+   Heading left, search box pinned to the top-right corner of the same row;
+   the source chips underneath are full-height controls, not 28px tags. */
+
+.sv-head { gap: 18px !important; padding-top: 22px !important; }
+.sv-head-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  flex-wrap: wrap;
+}
+.sv-head-row .sv-head-top { flex: 1 1 260px; min-width: 0; }
+.sv-head-row .sv-searchbar {
+  flex: 0 1 460px;
+  width: 460px;
+  max-width: 100%;
+  margin-left: auto;
+  background: var(--pl-surface-2) !important;
+  border: 1px solid var(--pl-line) !important;
+}
+.sv-head-row .sv-searchbar:focus-within {
+  background: var(--pl-surface-3) !important;
+  border-color: var(--pl-line-strong) !important;
+  box-shadow: none !important;
+}
+.sv-kinds { margin-left: calc(var(--jr-pad-x, 20px) * -1) !important; }
+
+@media (max-width: 720px) {
+  .sv-head-row .sv-searchbar { flex-basis: 100%; width: 100%; margin-left: 0; }
+}
+
+/* ─── CALENDAR HEADER ─────────────────────────────────────────────────────
+   Tools on top, in the top-right corner — search, the view switch, Add
+   event. The month and its navigation sit on the row beneath, directly
+   above the grid they drive. */
+
+.cal-head {
+  flex-wrap: wrap !important;
+  row-gap: 12px !important;
+}
+.cal-head-right {
+  order: -1;
+  flex: 1 1 100% !important;
+  justify-content: flex-end !important;
+}
+.cal-head-left { order: 0; flex: 1 1 100%; }
+.cal-range { font-size: 24px !important; }
+.cal-search {
+  flex: 0 1 240px !important;
+  height: 40px;
+  border-radius: 999px !important;
+  background: var(--pl-surface-2) !important;
+  border: 1px solid var(--pl-line) !important;
+}
+.cal-search:focus-within { flex-basis: 280px !important; border-color: var(--pl-line-strong) !important; }
+.cal-create { height: 40px; }
+
+/* Theme-aware text inside the editor. These were hard-coded white in
+   CalendarView.css, which vanished on the light theme's white card. */
+.cal-editor-title::placeholder,
+.cal-field input::placeholder,
+.cal-field textarea::placeholder { color: var(--pl-text-3) !important; }
+.cal-editor-title { color: var(--pl-text-1) !important; }
+.cal-subs-head { color: var(--pl-text-1) !important; }
+.cal-subs-head span:last-child,
+.cal-sub-add { color: var(--pl-text-2) !important; }
+.cal-sub input { color: var(--pl-text-1) !important; }
+.cal-sub input.is-done { color: var(--pl-text-3) !important; }
+.cal-editor-head > button:last-child { color: var(--pl-text-2) !important; }
+.cal-field input::-webkit-calendar-picker-indicator { filter: none; }
+:root:not([data-theme='light']) .cal-field input::-webkit-calendar-picker-indicator { filter: invert(1); }
+.cal-save,
+.cal-save:hover {
+  background: var(--pl-text-1) !important;
+  color: var(--pl-surface-1) !important;
+  border-color: var(--pl-text-1) !important;
+}
+.cal-save:hover { opacity: 0.88; }
+
+
+/* ═══ ROUND 3 ═══════════════════════════════════════════════════════════ */
+
+/* ─── Sidebar: pure black, and smaller controls ──────────────────────────
+   The rail read as a grey panel beside a black page, and its buttons were
+   larger than anything else in the chrome. */
+:root:not([data-theme='light']) .sknav { background: #000 !important; }
+:root[data-theme='light'] .sknav { background: var(--bg-base, #fff) !important; }
+
+.sknav-new { height: 38px !important; font-size: 13.5px !important; gap: 9px !important; }
+.sknav-item { height: 36px !important; font-size: 13.5px !important; }
+.sknav-profile { height: 44px !important; }
+.sknav-avatar { width: 28px !important; height: 28px !important; min-width: 28px !important; font-size: 12px !important; }
+
+.sknav.is-collapsed .sknav-new,
+.sknav.is-collapsed .sknav-item {
+  width: 36px !important;
+  height: 36px !important;
+  min-width: 36px !important;
+  padding: 0 !important;
+}
+.sknav.is-collapsed .sknav-new svg,
+.sknav.is-collapsed .sknav-item svg { width: 17px; height: 17px; }
+.sknav.is-collapsed .sknav-profile { width: 36px !important; height: 36px !important; padding: 0 !important; justify-content: center; }
+.sknav.is-collapsed .sknav-new.is-active { box-shadow: none; }
+
+/* ─── Model picker: a raised card, not a hole in the page ─────────────── */
+:root:not([data-theme='light']) .ms-pop { background: #18181c !important; }
+:root:not([data-theme='light']) .ms-search,
+:root:not([data-theme='light']) .ms-sort,
+:root:not([data-theme='light']) .ms-icon { background: rgba(255, 255, 255, 0.06) !important; }
+:root:not([data-theme='light']) .ms-item:hover { background: rgba(255, 255, 255, 0.05) !important; }
+:root:not([data-theme='light']) .ms-item--on,
+:root:not([data-theme='light']) .ms-item--on:hover { background: rgba(255, 255, 255, 0.1) !important; }
+
+/* ─── Mic: no container, the wave runs over the chat box itself ───────── */
+.cv-voice-pill,
+.cv-voice-pill[data-state='idle'] {
+  outline: none !important;
+  box-shadow: none !important;
+  background: transparent !important;
+}
+.cv-voice-pill .voice-pill__capsule,
+.cv-voice-pill[data-state='idle']:not(:disabled):hover .voice-pill__capsule { background: transparent !important; }
+.cv-voice-pill[data-state='idle']:hover { color: var(--text-1, #fff) !important; }
+.cv-voice-pill:focus-visible { outline: 2px solid var(--text-1, #fff) !important; outline-offset: 2px !important; }
+
+/* The + button would show through the transparent wave while recording. */
+.composer--recording .pm-root { opacity: 0; pointer-events: none; transition: opacity 150ms var(--ease); }
+
+/* Words still being spoken: present, but visibly not settled yet. */
+.cv-interim { opacity: 0.55; }
+
+
+/* ═══ FULL DARK — model picker ═══════════════════════════════════════════ */
+:root:not([data-theme='light']) .ms-pop {
+  background: #000 !important;
+  border-color: rgba(255, 255, 255, 0.16) !important;
+}
+:root:not([data-theme='light']) .ms-search,
+:root:not([data-theme='light']) .ms-sort,
+:root:not([data-theme='light']) .ms-icon { background: rgba(255, 255, 255, 0.05) !important; border-color: rgba(255, 255, 255, 0.09) !important; }
+:root:not([data-theme='light']) .ms-tabs .jelly-radio__chip[data-on='false'] .jelly-radio__skin,
+:root:not([data-theme='light']) .ms-filters .jelly-radio__chip[data-on='false'] .jelly-radio__skin { background: rgba(255, 255, 255, 0.05) !important; }
+:root:not([data-theme='light']) .ms-item:hover { background: rgba(255, 255, 255, 0.05) !important; }
+:root:not([data-theme='light']) .ms-item--on,
+:root:not([data-theme='light']) .ms-item--on:hover { background: rgba(255, 255, 255, 0.09) !important; }
+:root:not([data-theme='light']) .ms-sort option { background: #000 !important; }
+/* The list's scrollbar was a bright bar with arrow buttons; thin and quiet. */
+.ms-list { scrollbar-width: thin; scrollbar-color: rgba(255, 255, 255, 0.14) transparent; }
+.ms-list::-webkit-scrollbar-button { display: none; height: 0; }
+:root[data-theme='light'] .ms-list { scrollbar-color: rgba(0, 0, 0, 0.18) transparent; }
+
+
+/* ─── Dictation waveform across the composer row ─────────────────────── */
+.cv-live-wave {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 40px;
+  display: flex;
+  align-items: center;
+  /* Room on the right for the pill's timer, which sits just left of it. */
+  margin: 0 52px 0 4px;
+  animation: cv-wave-in 260ms var(--ease, ease) both;
+}
+.cv-live-wave > * { width: 100%; }
+@keyframes cv-wave-in {
+  from { opacity: 0; transform: scaleY(0.4); }
+  to { opacity: 1; transform: none; }
+}
+/* The + menu steps out of the row so the wave starts at the left edge. */
+.composer--recording .pm-root { display: none !important; }
+@media (prefers-reduced-motion: reduce) { .cv-live-wave { animation: none; } }
+
+
+/* Under a question Sakhi asked back: the choices are suggestions, not a menu. */
+.cv-choices-hint {
+  flex-basis: 100%;
+  margin-top: 2px;
+  padding-left: 4px;
+  font-size: 12px;
+  color: var(--pl-text-3, #71717a);
+}
+
+/* ─── COMPOSER OUTLINE, LIGHT THEME ─────────────────────────────────────
+   The travelling arc is pink → white → sky, drawn 1px wide. On the dark
+   composer that reads; on a white one the white third disappears and the
+   pastel two thirds are barely darker than the page, so the animation looked
+   frozen or absent. Light mode gets saturated stops, a 2px line, and a
+   blurred copy of the same arc as a halo that travels with it. */
+:root[data-theme='light'] .composer-shine {
+  --shine-stops: transparent 0deg, #ec4899 40deg, #a855f7 115deg, #6366f1 185deg, #0ea5e9 260deg, transparent 300deg !important;
+  --border-width: 2px !important;
+}
+
+:root[data-theme='light'] .composer-shine::after {
+  content: '';
+  position: absolute;
+  inset: -3px;
+  border-radius: inherit;
+  padding: 4px;
+  background-image: conic-gradient(from var(--shine-angle), var(--shine-stops));
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  filter: blur(6px);
+  opacity: 0.55;
+  pointer-events: none;
+  animation: shine-sweep var(--duration, 9s) infinite linear;
+}
+
+:root[data-theme='light'] .composer,
+:root[data-theme='light'] .composer--focused {
+  border-color: rgba(0, 0, 0, 0.07) !important;
+  box-shadow: 0 6px 24px rgba(99, 102, 241, 0.08), 0 1px 3px rgba(0, 0, 0, 0.05) !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root[data-theme='light'] .composer-shine::after { animation: none; }
+}

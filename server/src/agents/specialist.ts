@@ -1,4 +1,5 @@
 import type { RequestHandle } from '../orchestrator/orchestrator.js';
+import { toAsked } from '../tools/askUser.js';
 import type { ChatMessage, Provider, ToolCall } from '../providers/types.js';
 import { tools, type ToolName } from '../tools/registry.js';
 import { ProseToolGate } from '../planner/proseTools.js';
@@ -42,6 +43,42 @@ export interface RunOptions {
    * passed here; undefined means nobody knew, and the provider's answer stands.
    */
   toolsAllowed?: boolean;
+  /** Overrides the provider default; report writing runs cooler to stay on the evidence. */
+  temperature?: number;
+}
+
+/**
+ * Stops a model that has fallen into a loop.
+ *
+ * Observed with Gemini 2.5 Flash writing a research report: a markdown table
+ * separator became `|-----…` for 180,000 characters, and the turn never
+ * ended. Runs of a single repeated character are cut to a sane length as
+ * they stream, and a round that keeps producing them is ended.
+ */
+class RunawayGuard {
+  private last = '';
+  private run = 0;
+  private dropped = 0;
+  tripped = false;
+
+  filter(chunk: string): string {
+    let out = '';
+    for (const c of chunk) {
+      if (c === this.last && (c === '-' || c === '=' || c === '_' || c === '.' || c === '*' || c === '~')) {
+        this.run++;
+        if (this.run > 60) {
+          this.dropped++;
+          if (this.dropped > 400) this.tripped = true;
+          continue;
+        }
+      } else {
+        this.last = c;
+        this.run = 1;
+      }
+      out += c;
+    }
+    return out;
+  }
 }
 
 export async function runAgent(
@@ -96,13 +133,16 @@ export async function runAgent(
     let gate = new ProseToolGate(schemas);
 
     for (let attempt = 0; ; attempt++) {
+      const runaway = new RunawayGuard();
+      const roundStop = new AbortController();
       try {
         gate = new ProseToolGate(schemas);
         const it = provider.stream({
           model,
           messages,
-          signal: h.signal,
+          signal: AbortSignal.any([h.signal, roundStop.signal]),
           ...(toolsEnabled ? { tools: schemas } : {}),
+          ...(opts.temperature !== undefined ? { temperature: opts.temperature } : {}),
         });
 
         while (true) {
@@ -113,16 +153,28 @@ export async function runAgent(
           }
           if (value.thinking) h.emit('thinking.chunk', { text: value.thinking });
           if (value.text) {
-            const show = gate.push(value.text);
+            const clean = runaway.filter(value.text);
+            const show = clean ? gate.push(clean) : '';
             if (show) {
               roundText += show;
               text += show;
               if (opts.stream) h.emit('response.chunk', { text: show });
             }
+            if (runaway.tripped) {
+              /* The model is looping; what it said before the loop is the
+                 answer. Stop the stream rather than wait minutes for it. */
+              roundStop.abort();
+              result = { finishReason: 'stop' };
+              break;
+            }
           }
         }
         break;
       } catch (e) {
+        if (roundStop.signal.aborted && !h.signal.aborted) {
+          result = { finishReason: 'stop' };
+          break;
+        }
         if (attempt === 0 && toolsEnabled && modelRejectsTools(e)) {
           toolsEnabled = false;
           continue;
@@ -155,7 +207,10 @@ export async function runAgent(
         role: 'user',
         content:
           'That was not a tool call — it was printed as text, so nothing ran. ' +
-          'Issue it as a real tool call now, or if no tool is needed, answer in plain prose.',
+          (schemas.length
+            ? `The only tools you have are: ${schemas.map((s) => s.function.name).join(', ')}. `
+            : '') +
+          'Issue one of those as a real tool call now, or if no tool is needed, answer in plain prose.',
       });
       continue;
     }
@@ -180,6 +235,27 @@ export async function runAgent(
     messages.push({ role: 'assistant', content: roundText, toolCalls: calls });
 
     for (const call of calls) {
+      /* Asking back ends the turn. The question is shown with its choices,
+         spoken, and the answer arrives as the next message — with this
+         question in the history, so the next turn resumes with context. */
+      if (call.name === 'ask_user') {
+        const asked = toAsked(call.args);
+        if (asked) {
+          h.emit('clarify.required', asked);
+          const lead = roundText.trim() ? '\n\n' : '';
+          if (opts.stream) h.emit('response.chunk', { text: lead + asked.question });
+          return {
+            taskId: task.id,
+            agent: agent.name,
+            status: 'success',
+            summary: asked.question,
+            rounds,
+            text: `${text}${lead}${asked.question}`,
+            asked,
+          };
+        }
+      }
+
       const output = await tools.invoke(call.name as ToolName, call.args, h);
       messages.push({
         role: 'tool',
@@ -210,10 +286,60 @@ export async function runAgent(
     }
   }
 
+  /* If tool rounds executed but the model emitted no prose synthesis (common with
+     free tier models, vision models, or when role: 'tool' ends the stream):
+     trigger a dedicated synthesis round without tools, or synthesize directly from
+     the gathered tool outputs. */
+  if (rounds > 0 && !text.trim()) {
+    try {
+      const synthPrompt: ChatMessage = {
+        role: 'user',
+        content:
+          'Based on the tool results gathered above, provide a comprehensive, direct, and well-structured answer ' +
+          `to the request: "${task.objective}". Do not call any tools; answer directly in clean markdown.`,
+      };
+      const synthIt = provider.stream({
+        model,
+        messages: [...messages, synthPrompt],
+        signal: h.signal,
+      });
+      while (true) {
+        const { value, done } = await synthIt.next();
+        if (done) break;
+        if (value.thinking) h.emit('thinking.chunk', { text: value.thinking });
+        if (value.text) {
+          text += value.text;
+          if (opts.stream) h.emit('response.chunk', { text: value.text });
+        }
+      }
+    } catch {
+      /* Direct model synthesis failed or rate limited */
+    }
+
+    /* Fallback safety net: if the model still yielded no text, extract the gathered
+       findings directly from the tool outputs rather than returning silence. */
+    if (!text.trim()) {
+      const toolOutputs = messages
+        .filter((m) => m.role === 'tool' && m.content)
+        .map((m) => m.content)
+        .join('\n\n');
+
+      /* Never the raw tool output: it is backend data (JSON, research
+         notes), not an answer. A researched turn is rebuilt from its
+         package by the planner's answer layer; anything else says plainly
+         that the work ran but the model did not report on it. */
+      if (toolOutputs.trim()) {
+        const fallbackText = 'Done — the steps ran, but the model did not write a summary of the results.';
+        text = fallbackText;
+        if (opts.stream) h.emit('response.chunk', { text: fallbackText });
+      }
+    }
+  }
+
   return {
     taskId: task.id,
     agent: agent.name,
-    status: 'success',
+    status: text.trim() ? 'success' : (rounds > 0 ? 'partial' : 'failed'),
     summary: text.trim() || `${agent.title} completed the task.`,
     rounds,
     text,

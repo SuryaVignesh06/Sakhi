@@ -1,0 +1,397 @@
+/* ─── GLASS ─────────────────────────────────────────────────────────────
+   One frosted-glass material for every surface that floats: the chat box,
+   message cards, settings and model cards, menus, agent tiles, the research
+   dossier. No tint — black glass on the black page in dark mode, clear
+   white glass in light mode. The only colour is the blue → pink of the chat
+   box's travelling outline, reused sparingly for highlights.
+
+   Loaded last (main.tsx). The older sheets pin these surfaces with
+   `!important`, often behind `:root:not([data-theme=…])` selectors, so each
+   rule here is scoped with `:root:not(#sk-glass)`: the id inside :not()
+   lifts specificity above them without touching their markup. */
+
+:root:not(#sk-glass) {
+  --wg-accent: #7dd3fc;
+  --wg-accent-2: #f9a8d4;
+  --wg-on-accent: #0a0a0a;
+  /* Black glass: near-black fills, so panels and menus read as black on the
+     black page, set apart by the rim and the top highlight rather than by
+     being grey. */
+  --wg-fill: linear-gradient(180deg, rgba(12, 12, 14, 0.82), rgba(2, 2, 3, 0.92));
+  --wg-fill-strong: linear-gradient(180deg, rgba(10, 10, 12, 0.97), rgba(2, 2, 3, 0.985));
+  --wg-edge: rgba(255, 255, 255, 0.09);
+  --wg-edge-strong: rgba(255, 255, 255, 0.22);
+  --wg-shadow: 0 20px 50px -18px rgba(0, 0, 0, 0.7), 0 2px 10px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.10);
+  --wg-blur: blur(24px) saturate(170%);
+}
+
+:root[data-theme='light']:not(#sk-glass) {
+  --wg-accent: #0284c7;
+  --wg-accent-2: #db2777;
+  --wg-on-accent: #ffffff;
+  --wg-fill: linear-gradient(180deg, rgba(255, 255, 255, 0.82), rgba(246, 246, 250, 0.72));
+  --wg-fill-strong: linear-gradient(180deg, rgba(255, 255, 255, 0.95), rgba(248, 248, 251, 0.92));
+  --wg-edge: rgba(0, 0, 0, 0.08);
+  --wg-edge-strong: rgba(0, 0, 0, 0.16);
+  --wg-shadow: 0 16px 44px -18px rgba(20, 20, 40, 0.18), 0 2px 8px rgba(20, 20, 40, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.95);
+}
+
+/* ── The material ── */
+:root:not(#sk-glass) .composer,
+:root:not(#sk-glass) .ms-pop,
+:root:not(#sk-glass) .retro-card,
+:root:not(#sk-glass) .settings-card,
+:root:not(#sk-glass) .settings-modal-card,
+:root:not(#sk-glass) .metric-box,
+:root:not(#sk-glass) .feature-glass-card,
+:root:not(#sk-glass) .prompt-card-v2,
+:root:not(#sk-glass) .pm-pop,
+:root:not(#sk-glass) .sknav-menu,
+:root:not(#sk-glass) .quick-actions-popover-v2,
+:root:not(#sk-glass) .qa-app-card,
+:root:not(#sk-glass) .ag-editor,
+:root:not(#sk-glass) .ag-empty-card,
+:root:not(#sk-glass) .rd,
+:root:not(#sk-glass) .ctx-panel--sheet {
+  background: var(--wg-fill) !important;
+  border: 1px solid var(--wg-edge) !important;
+  box-shadow: var(--wg-shadow) !important;
+  backdrop-filter: var(--wg-blur) !important;
+  -webkit-backdrop-filter: var(--wg-blur) !important;
+}
+
+/* Popovers sit over busy content, so they get a denser fill. */
+:root:not(#sk-glass) .ms-pop,
+:root:not(#sk-glass) .pm-pop,
+:root:not(#sk-glass) .sknav-menu,
+:root:not(#sk-glass) .quick-actions-popover-v2,
+:root:not(#sk-glass) .settings-modal-card {
+  background: var(--wg-fill-strong) !important;
+}
+
+/* Rounded everywhere, as the rest of the shape language asks. */
+:root:not(#sk-glass) .retro-card,
+:root:not(#sk-glass) .settings-card,
+:root:not(#sk-glass) .metric-box,
+:root:not(#sk-glass) .feature-glass-card,
+:root:not(#sk-glass) .prompt-card-v2,
+:root:not(#sk-glass) .qa-app-card { border-radius: 24px !important; }
+:root:not(#sk-glass) .ms-pop,
+:root:not(#sk-glass) .settings-modal-card,
+:root:not(#sk-glass) .rd { border-radius: 28px !important; }
+
+/* Cards inside the glass: a lighter pane, not a second slab of glass. */
+:root:not(#sk-glass) .rd-card,
+:root:not(#sk-glass) .rd-src,
+:root:not(#sk-glass) .rd-ev,
+:root:not(#sk-glass) .ms-item {
+  background: rgba(255, 255, 255, 0.035) !important;
+  border-color: var(--wg-edge) !important;
+}
+:root[data-theme='light']:not(#sk-glass) .rd-card,
+:root[data-theme='light']:not(#sk-glass) .rd-src,
+:root[data-theme='light']:not(#sk-glass) .rd-ev,
+:root[data-theme='light']:not(#sk-glass) .ms-item {
+  background: rgba(255, 255, 255, 0.6) !important;
+}
+
+/* ── The chat box keeps its own blue → pink travelling outline ── */
+:root:not(#sk-glass) .composer { border-radius: 32px !important; }
+:root:not(#sk-glass) .composer--focused,
+:root:not(#sk-glass) .composer:focus-within {
+  border-color: var(--wg-edge-strong) !important;
+}
+
+/* ── Highlights: the outline's blue and pink, nothing else ── */
+:root:not(#sk-glass) .rd-ev { border-left-color: var(--wg-accent) !important; }
+:root:not(#sk-glass) .ctx-panel--float .ctx-quote { box-shadow: inset 3px 0 0 var(--wg-accent) !important; }
+
+/* ── Answers sit on the page, not in a box ──
+   Sakhi's replies are plain text beside the logo, like a conversation —
+   no card, no border, no fill. Only the things that float get glass. */
+:root:not(#sk-glass) .assistant-message-card {
+  background: transparent !important;
+  border: 0 !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  padding: 4px 0 !important;
+  border-radius: 0 !important;
+}
+
+/* The step times and the model name read as two separate things. */
+.cv-msg-timings { margin-right: 10px; }
+
+/* ── Light mode: no black cards ──────────────────────────────────────
+   The dark theme's surfaces were pinned by rules that also applied in light
+   mode: your message bubble stayed near-black (#111318), and project cards
+   kept a dark radial fill that washed out to a murky grey on white. In light
+   mode they become light glass like everything else. */
+:root[data-theme='light']:not(#sk-glass) .user-message-bubble {
+  background: linear-gradient(180deg, rgba(244, 244, 248, 0.95), rgba(234, 234, 240, 0.9)) !important;
+  border: 1px solid rgba(0, 0, 0, 0.07) !important;
+  box-shadow: 0 6px 18px -8px rgba(20, 20, 40, 0.18), inset 0 1px 0 #fff !important;
+}
+:root[data-theme='light']:not(#sk-glass) .user-message-bubble,
+:root[data-theme='light']:not(#sk-glass) .user-message-bubble * {
+  color: #1d1d1f !important;
+  -webkit-text-fill-color: #1d1d1f !important;
+}
+
+:root[data-theme='light']:not(#sk-glass) .pv-card {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.96), rgba(246, 246, 250, 0.9)) !important;
+  border: 1px solid rgba(0, 0, 0, 0.07) !important;
+}
+:root[data-theme='light']:not(#sk-glass) .pv-card::before,
+:root[data-theme='light']:not(#sk-glass) .pv-card::after { display: none !important; }
+:root[data-theme='light']:not(#sk-glass) .pv-card-foot {
+  background: rgba(0, 0, 0, 0.025) !important;
+  border-top: 1px solid rgba(0, 0, 0, 0.06) !important;
+}
+:root[data-theme='light']:not(#sk-glass) .pv-card-title,
+:root[data-theme='light']:not(#sk-glass) .pv-card-desc { color: #1d1d1f !important; }
+:root[data-theme='light']:not(#sk-glass) .pv-monogram {
+  background: rgba(0, 0, 0, 0.05) !important;
+  border-color: rgba(0, 0, 0, 0.08) !important;
+  color: #1d1d1f !important;
+}
+:root[data-theme='light']:not(#sk-glass) .pv-mem,
+:root[data-theme='light']:not(#sk-glass) .pv-del { color: #52525b !important; }
+
+/* Dark mode: the settings panel's own inner surfaces (its side list, fields,
+   footer) were grey slabs inside the black panel. */
+:root:not([data-theme='light']):not(#sk-glass) .settings-modal-card :is(.retro-card, .settings-card) {
+  background: rgba(255, 255, 255, 0.025) !important;
+}
+:root:not([data-theme='light']):not(#sk-glass) .sknav-menu {
+  border-color: rgba(255, 255, 255, 0.10) !important;
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.8), inset 0 1px 0 rgba(255, 255, 255, 0.06) !important;
+}
+
+/* ─── MOBILE: the same glass as the desktop ──────────────────────────
+   The phone app used hairline boxes on flat black. It now wears the
+   desktop's material: black glass cards with a rim and top highlight,
+   pill buttons, a glass tab bar and composer, and the blue → pink only on
+   the thing you are typing into and the active tab. Same typeface stack
+   (SF Pro Rounded, Nunito fallback) through --font-ui. */
+:root:not(#sk-glass) .mb-root {
+  font-family: var(--font-ui);
+  -webkit-font-smoothing: antialiased;
+  background:
+    radial-gradient(120% 50% at 50% -10%, rgba(255, 255, 255, 0.05), transparent 60%),
+    var(--bg-base, #000);
+}
+
+/* Floating surfaces */
+:root:not(#sk-glass) .mb-root :is(.mb-device, .mb-exec, .mb-pair-card, .mb-pair-scan, .mb-notice, .mb-media,
+  .mb-win, .mb-viewer-body, .mb-quickadd, .mb-pair-host, .mb-unlock-way, .mb-badge) {
+  background: var(--wg-fill) !important;
+  border: 1px solid var(--wg-edge) !important;
+  box-shadow: var(--wg-shadow) !important;
+  backdrop-filter: var(--wg-blur);
+  -webkit-backdrop-filter: var(--wg-blur);
+}
+:root:not(#sk-glass) .mb-root :is(.mb-device, .mb-exec, .mb-pair-card, .mb-pair-scan, .mb-notice, .mb-media,
+  .mb-win, .mb-viewer-body, .mb-quickadd, .mb-pair-host) { border-radius: 24px !important; }
+:root:not(#sk-glass) .mb-root .mb-unlock-way { border-radius: 18px !important; }
+
+/* Your own message: a glass bubble, as on the desktop */
+:root:not(#sk-glass) .mb-root .mb-turn--user {
+  background: var(--wg-fill-strong) !important;
+  border: 1px solid var(--wg-edge) !important;
+  border-radius: 22px 22px 6px 22px !important;
+  box-shadow: var(--wg-shadow) !important;
+}
+
+/* Buttons and chips: rounded pills on a light glass pane */
+:root:not(#sk-glass) .mb-root :is(.mb-chip, .mb-btn, .mb-mirror-btn, .mb-exec-btn, .mb-exec-choice, .mb-win-menu button,
+  .mb-sheet-actions button, .mb-screen-keys button, .mb-seg button, .mb-win-refresh, .mb-mic) {
+  background: rgba(255, 255, 255, 0.045) !important;
+  border: 1px solid var(--wg-edge) !important;
+  border-radius: 999px !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.07);
+  transition: background 160ms ease, border-color 160ms ease, transform 120ms ease;
+}
+:root:not(#sk-glass) .mb-root :is(.mb-chip, .mb-btn, .mb-mirror-btn, .mb-exec-btn, .mb-exec-choice, .mb-mic):active {
+  background: rgba(255, 255, 255, 0.10) !important;
+  transform: scale(0.97);
+}
+:root:not(#sk-glass) .mb-root .mb-mic.is-live {
+  background: linear-gradient(135deg, var(--wg-accent), var(--wg-accent-2)) !important;
+  color: var(--wg-on-accent) !important;
+  border-color: transparent !important;
+}
+:root:not(#sk-glass) .mb-root .mb-send {
+  border-radius: 999px !important;
+  border: 0 !important;
+  background: var(--text-1, #fff) !important;
+  color: var(--bg-base, #000) !important;
+}
+
+/* The device card's action row sits inside the glass as panes */
+:root:not(#sk-glass) .mb-root .mb-device-icon {
+  background: rgba(255, 255, 255, 0.05) !important;
+  border-color: var(--wg-edge) !important;
+  border-radius: 14px !important;
+}
+
+/* Composer: a glass pill with the desktop's blue → pink focus outline */
+:root:not(#sk-glass) .mb-root .mb-composer {
+  border-top: 0 !important;
+  background: linear-gradient(180deg, transparent, var(--bg-base, #000) 40%) !important;
+}
+:root:not(#sk-glass) .mb-root :is(.mb-input, .mb-pair-field input, .mb-pair-code, .mb-screen-type) {
+  background: var(--wg-fill) !important;
+  border: 1px solid var(--wg-edge-strong) !important;
+  border-radius: 999px !important;
+  box-shadow: var(--wg-shadow) !important;
+}
+:root:not(#sk-glass) .mb-root .mb-pair-code,
+:root:not(#sk-glass) .mb-root .mb-pair-field input { border-radius: 24px !important; }
+:root:not(#sk-glass) .mb-root :is(.mb-input, .mb-pair-field input, .mb-pair-code, .mb-screen-type):focus {
+  outline: none;
+  border: 1px solid transparent !important;
+  background:
+    var(--wg-fill-strong) padding-box,
+    linear-gradient(90deg, var(--wg-accent), var(--wg-accent-2)) border-box !important;
+}
+
+/* Orb: glass sphere with a faint blue → pink halo */
+:root:not(#sk-glass) .mb-root .mb-orb {
+  background: radial-gradient(circle at 35% 25%, rgba(255, 255, 255, 0.10), rgba(10, 10, 12, 0.9) 60%) !important;
+  border: 1px solid var(--wg-edge-strong) !important;
+  box-shadow: 0 30px 70px -20px rgba(0, 0, 0, 0.8), 0 0 60px -10px color-mix(in srgb, var(--wg-accent) 25%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14) !important;
+}
+:root:not(#sk-glass) .mb-root .mb-orb--listening {
+  box-shadow: 0 0 0 1px var(--wg-accent), 0 0 80px -6px color-mix(in srgb, var(--wg-accent-2) 45%, transparent) !important;
+}
+
+/* Tab bar: floating glass dock */
+:root:not(#sk-glass) .mb-root .mb-tabs {
+  margin: 0 12px calc(10px + env(safe-area-inset-bottom, 0px));
+  padding: 4px;
+  border: 1px solid var(--wg-edge) !important;
+  border-radius: 28px;
+  background: var(--wg-fill-strong) !important;
+  box-shadow: var(--wg-shadow);
+  backdrop-filter: var(--wg-blur);
+  -webkit-backdrop-filter: var(--wg-blur);
+}
+:root:not(#sk-glass) .mb-root .mb-tab { min-height: 52px; border-radius: 22px; font-size: 10.5px; letter-spacing: 0.01em; }
+:root:not(#sk-glass) .mb-root .mb-tab.is-active {
+  background: rgba(255, 255, 255, 0.08);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+:root:not(#sk-glass) .mb-root .mb-tab.is-active svg { color: var(--wg-accent); }
+
+/* Header: wordmark in the UI face, not spaced capitals */
+:root:not(#sk-glass) .mb-root .mb-top { border-bottom: 0 !important; }
+:root:not(#sk-glass) .mb-root .mb-wordmark { letter-spacing: 0.16em !important; font-weight: 700; font-size: 14px; }
+
+/* Light mode: clear white glass, dark ink */
+:root[data-theme='light']:not(#sk-glass) .mb-root :is(.mb-chip, .mb-btn, .mb-mirror-btn, .mb-exec-btn, .mb-exec-choice, .mb-win-menu button,
+  .mb-sheet-actions button, .mb-screen-keys button, .mb-seg button, .mb-win-refresh, .mb-mic, .mb-device-icon) {
+  background: rgba(255, 255, 255, 0.7) !important;
+  box-shadow: 0 1px 2px rgba(20, 20, 40, 0.06), inset 0 1px 0 #fff;
+}
+:root[data-theme='light']:not(#sk-glass) .mb-root .mb-orb {
+  background: radial-gradient(circle at 35% 25%, #fff, rgba(240, 240, 246, 0.9) 60%) !important;
+  box-shadow: 0 24px 60px -24px rgba(20, 20, 40, 0.25), inset 0 1px 0 #fff !important;
+}
+:root[data-theme='light']:not(#sk-glass) .mb-root .mb-tab.is-active { background: rgba(0, 0, 0, 0.05); }
+
+/* ─── MOBILE HOME (the voice page) ───────────────────────────────────
+   One calm column: greeting, the voice circle, a hint, the quick chips —
+   then the computer and today's glances grouped in glass, not stacked as
+   loose lists. */
+:root:not(#sk-glass) .mb-root .mb-hero { gap: 10px; padding: 34px 0 22px; }
+:root:not(#sk-glass) .mb-root .mb-hero-hello {
+  margin: 0 0 14px;
+  font-size: 13px;
+  letter-spacing: 0.02em;
+  color: var(--text-3, #6E6E6E);
+}
+:root:not(#sk-glass) .mb-root .mb-orb { width: 116px; height: 116px; }
+:root:not(#sk-glass) .mb-root .mb-orb::before {
+  /* The desktop composer's blue → pink, as a slow ring around the circle. */
+  content: '';
+  position: absolute;
+  inset: -7px;
+  border-radius: 50%;
+  padding: 1.5px;
+  background: conic-gradient(from 0deg, var(--wg-accent), var(--wg-accent-2), transparent 55%, var(--wg-accent));
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask-composite: exclude;
+  opacity: 0.35;
+  animation: mb-spin 8s linear infinite;
+  pointer-events: none;
+}
+:root:not(#sk-glass) .mb-root .mb-orb--listening::before { opacity: 1; animation-duration: 2.4s; }
+:root:not(#sk-glass) .mb-root .mb-orb--thinking::before { opacity: 0.8; animation-duration: 1.2s; }
+:root:not(#sk-glass) .mb-root .mb-orb--listening::after { border-color: var(--wg-accent); }
+@keyframes mb-spin { to { transform: rotate(360deg); } }
+
+.mb-orb-wave { position: relative; display: inline-flex; align-items: center; gap: 4px; height: 30px; }
+.mb-orb-wave i {
+  width: 4px; height: 100%;
+  border-radius: 4px;
+  background: linear-gradient(180deg, var(--wg-accent, #7dd3fc), var(--wg-accent-2, #f9a8d4));
+  animation: mb-wave 0.9s ease-in-out infinite;
+  transform-origin: center;
+}
+.mb-orb-wave i:nth-child(2) { animation-delay: 0.12s; }
+.mb-orb-wave i:nth-child(3) { animation-delay: 0.24s; }
+.mb-orb-wave i:nth-child(4) { animation-delay: 0.36s; }
+.mb-orb-wave i:nth-child(5) { animation-delay: 0.48s; }
+@keyframes mb-wave { 0%, 100% { transform: scaleY(0.25); } 50% { transform: scaleY(1); } }
+@media (prefers-reduced-motion: reduce) {
+  .mb-root .mb-orb::before, .mb-orb-wave i { animation: none !important; }
+}
+
+:root:not(#sk-glass) .mb-root .mb-hero-line {
+  margin-top: 16px;
+  font-size: 22px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--text-1, #fff);
+}
+:root:not(#sk-glass) .mb-root .mb-hero-hint { margin: 0; font-size: 12.5px; color: var(--text-3, #6E6E6E); }
+
+/* Chips: centred under the circle while they fit, swipeable when not. */
+:root:not(#sk-glass) .mb-root .mb-quick { margin-bottom: 22px; }
+:root:not(#sk-glass) .mb-root .mb-quick .mb-chips { padding-top: 2px; padding-bottom: 6px; }
+:root:not(#sk-glass) .mb-root .mb-chip { padding: 10px 16px; font-size: 13.5px; }
+
+:root:not(#sk-glass) .mb-root .mb-device { margin: 0 0 16px; }
+
+/* Today / Projects / Notes in one glass card */
+:root:not(#sk-glass) .mb-root .mb-glances {
+  margin: 4px 0 8px;
+  padding: 6px 16px;
+  border: 1px solid var(--wg-edge);
+  border-radius: 24px;
+  background: var(--wg-fill);
+  box-shadow: var(--wg-shadow);
+}
+:root:not(#sk-glass) .mb-root .mb-glances .mb-block { margin: 0; padding: 12px 0; }
+:root:not(#sk-glass) .mb-root .mb-glances .mb-block + .mb-block { border-top: 1px solid var(--wg-edge); }
+:root:not(#sk-glass) .mb-root .mb-glances .mb-block-title {
+  margin-bottom: 4px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  text-transform: none;
+  color: var(--text-2, #A0A0A0);
+}
+:root:not(#sk-glass) .mb-root .mb-glances .mb-rows { border-top: 0; }
+:root:not(#sk-glass) .mb-root .mb-glances .mb-row { min-height: 40px; padding: 8px 0; border-bottom: 0; }
+:root:not(#sk-glass) .mb-root .mb-glances .mb-empty { padding: 4px 0 2px; font-size: 12.5px; }
+
+/* The conversation */
+:root:not(#sk-glass) .mb-root .mb-turn--sakhi { color: var(--text-1, #fff); opacity: 0.92; }
+:root:not(#sk-glass) .mb-root .mb-composer { padding-top: 8px; padding-bottom: 10px; }
+:root:not(#sk-glass) .mb-root .mb-chips { scroll-padding-inline: var(--mb-gutter); }
+:root:not(#sk-glass) .mb-root .mb-device-fine { font-size: 11px; opacity: 0.8; }

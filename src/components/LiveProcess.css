@@ -1,0 +1,39 @@
+.lp-root {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 4px 2px 10px;
+  min-width: 0;
+  max-width: 100%;
+}
+
+.lp-root .thought-line { max-width: 100%; }
+
+/* A long step must ellipsize, not push the thread sideways on a phone. */
+.lp-root .thought-line__head,
+.lp-root .thought-line__steps { max-width: 100%; }
+.lp-root .thought-line__step-text,
+.lp-root .thought-line__label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.lp-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-width: 100%;
+}
+
+.lp-chips .call-chip {
+  max-width: 100%;
+  border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));
+}
+
+.lp-chips .call-chip__arg {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+

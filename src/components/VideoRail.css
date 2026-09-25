@@ -1,0 +1,350 @@
+/* ─── VIDEO RAIL ──────────────────────────────────────────────────────
+   The column of videos beside a chat answer.
+
+   Built from the same flat vocabulary as the rest of the app: hairlines, no
+   card shadows, no glass. The thumbnails are the only colour on the page, so
+   everything around them is deliberately quiet — a bordered card under each
+   one would fight the picture it frames. */
+
+.vr-rail {
+  width: 302px;
+  flex-shrink: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 20px 16px 20px 18px;
+  border-left: 1px solid var(--line);
+  background: var(--bg-base);
+  overflow-y: auto;
+  overflow-x: hidden;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(var(--ink, 255 255 255), 0.14) transparent;
+  animation: vr-in 260ms var(--ease) both;
+}
+
+@keyframes vr-in {
+  from { opacity: 0; transform: translateX(10px); }
+  to   { opacity: 1; transform: none; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vr-rail { animation: none; }
+}
+
+.vr-rail::-webkit-scrollbar { width: 8px; }
+.vr-rail::-webkit-scrollbar-thumb { background: var(--line-2); border-radius: 8px; }
+
+/* ─── HEAD ────────────────────────────────────────────────────────── */
+
+.vr-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-2);
+}
+
+.vr-head > svg { color: var(--text-2); flex-shrink: 0; }
+.vr-head > span { flex: 1; min-width: 0; }
+
+.vr-dismiss {
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  margin-right: -4px;
+  border: none;
+  border-radius: var(--r-sm, 6px);
+  background: transparent;
+  color: var(--text-3);
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+}
+.vr-dismiss:hover { background: var(--bg-hover); color: var(--text-1); }
+
+/* What was actually searched for, so a wrong guess is visible rather than
+   mysterious — the user can see the rail read "cold brew coffee" and know
+   why the results look the way they do. */
+.vr-query {
+  margin: 8px 0 14px;
+  flex-shrink: 0;
+  font-size: 12px;
+  line-height: 1.4;
+  color: var(--text-3);
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+.vr-query::before { content: '\201C'; }
+.vr-query::after  { content: '\201D'; }
+
+/* ─── LIST ────────────────────────────────────────────────────────── */
+
+.vr-list {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.vr-card {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* ─── THUMBNAIL ───────────────────────────────────────────────────── */
+
+.vr-thumb {
+  position: relative;
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md, 8px);
+  background: var(--bg-hover);
+  overflow: hidden;
+  cursor: pointer;
+  transition: border-color var(--dur) var(--ease), transform var(--dur) var(--ease);
+}
+
+.vr-thumb img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  transition: transform 420ms var(--ease);
+}
+
+.vr-thumb-scrim {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(to top, rgba(0, 0, 0, 0.55) 0%, rgba(0, 0, 0, 0) 52%);
+  opacity: 0.9;
+  pointer-events: none;
+}
+
+.vr-thumb:hover { border-color: var(--line-2); }
+.vr-thumb:hover img { transform: scale(1.04); }
+.vr-thumb:focus-visible { outline: 2px solid var(--text-1); outline-offset: 2px; }
+
+@media (prefers-reduced-motion: reduce) {
+  .vr-thumb img { transition: none; }
+  .vr-thumb:hover img { transform: none; }
+}
+
+/* The play badge. White disc, black glyph — readable on any frame, which a
+   tinted one is not. */
+.vr-play {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%) scale(0.82);
+  width: 40px;
+  height: 40px;
+  display: grid;
+  place-items: center;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.94);
+  color: #000000;
+  opacity: 0;
+  padding-left: 2px; /* optically centres the triangle */
+  transition: opacity var(--dur) var(--ease), transform var(--dur) var(--ease);
+  pointer-events: none;
+}
+
+.vr-thumb:hover .vr-play,
+.vr-thumb:focus-visible .vr-play {
+  opacity: 1;
+  transform: translate(-50%, -50%) scale(1);
+}
+
+.vr-len {
+  position: absolute;
+  right: 6px;
+  bottom: 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px 5px;
+  border-radius: 4px;
+  font-size: 10.5px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.01em;
+  color: #FFFFFF;
+  background: rgba(0, 0, 0, 0.82);
+  pointer-events: none;
+}
+
+.vr-len.is-live {
+  background: #CC0000;
+  letter-spacing: 0.06em;
+}
+
+/* ─── TEXT ────────────────────────────────────────────────────────── */
+
+.vr-body {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding-right: 20px; /* room for the open-in-YouTube corner button */
+}
+
+.vr-title {
+  margin: 0;
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.35;
+  color: var(--text-1);
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+}
+
+.vr-channel {
+  font-size: 11.5px;
+  color: var(--text-2);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vr-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+  color: var(--text-3);
+  font-variant-numeric: tabular-nums;
+}
+
+.vr-dot {
+  width: 2px;
+  height: 2px;
+  border-radius: 999px;
+  background: currentColor;
+  flex-shrink: 0;
+}
+
+.vr-out {
+  position: absolute;
+  right: 0;
+  bottom: 2px;
+  display: grid;
+  place-items: center;
+  width: 22px;
+  height: 22px;
+  border-radius: var(--r-sm, 6px);
+  color: var(--text-3);
+  background: transparent;
+  text-decoration: none;
+  opacity: 0;
+  transition: opacity var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+}
+
+.vr-card:hover .vr-out,
+.vr-out:focus-visible { opacity: 1; }
+.vr-out:hover { background: var(--bg-hover); color: var(--text-1); }
+
+/* ─── PLAYING IN PLACE ────────────────────────────────────────────── */
+
+.vr-player {
+  position: relative;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border: 1px solid var(--line-2);
+  border-radius: var(--r-md, 8px);
+  overflow: hidden;
+  background: #000000;
+}
+
+.vr-player iframe {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  display: block;
+}
+
+.vr-player-close {
+  position: absolute;
+  right: 6px;
+  top: 6px;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border: none;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.72);
+  color: #FFFFFF;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease);
+}
+
+.vr-card.is-playing:hover .vr-player-close,
+.vr-player-close:focus-visible { opacity: 1; }
+.vr-player-close:hover { background: rgba(0, 0, 0, 0.92); }
+
+.vr-card.is-playing .vr-body { padding-right: 0; }
+
+/* ─── MORE ────────────────────────────────────────────────────────── */
+
+.vr-more {
+  margin-top: 18px;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 9px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-md, 8px);
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-2);
+  text-decoration: none;
+  transition: border-color var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease);
+}
+.vr-more:hover { border-color: var(--line-2); color: var(--text-1); background: var(--bg-hover); }
+
+/* ─── LOADING ─────────────────────────────────────────────────────── */
+
+.vr-rail.is-loading { pointer-events: none; }
+
+.vr-skeletons { display: flex; flex-direction: column; gap: 18px; margin-top: 22px; }
+
+.vr-skeleton {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: var(--r-md, 8px);
+  background: linear-gradient(90deg, var(--bg-hover) 0%, var(--bg-active) 50%, var(--bg-hover) 100%);
+  background-size: 200% 100%;
+  animation: vr-shimmer 1.4s ease-in-out infinite;
+}
+
+@keyframes vr-shimmer {
+  from { background-position: 200% 0; }
+  to   { background-position: -200% 0; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vr-skeleton { animation: none; }
+}
+
+/* ─── NARROW ──────────────────────────────────────────────────────────
+   Below this the thread is already as narrow as it reads well at, so the
+   rail stops taking width from it and hides instead. The videos are still
+   one question away. */
+@media (max-width: 1180px) {
+  .vr-rail { display: none; }
+}

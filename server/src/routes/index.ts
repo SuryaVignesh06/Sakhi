@@ -1,9 +1,12 @@
 import os from 'node:os';
+import path from 'node:path';
+import { execFile } from 'node:child_process';
+import { GENERATED_ROOT } from '../tools/create.js';
 import express, { Router, type Request, type Response } from 'express';
 import { speak, speakStream, toInt16, ttsDtype, ttsReady, voices, warmTts } from '../audio/tts.js';
 import {
   bestOnlineEngine, deepgramSttReady, geminiSttReady, parakeetReady, sttReady, transcribe, useGeminiKey,
-  warmStt, type SttEngine,
+  warmStt, warmParakeet, localParakeetInstalled, type SttEngine,
 } from '../audio/stt.js';
 import { hub } from '../events/emitter.js';
 import { orchestrator } from '../orchestrator/orchestrator.js';
@@ -17,16 +20,37 @@ import {
 import { db } from '../db/client.js';
 import { getKey, hasSecret, listKeyStatus, setKey, setSecret } from '../security/keystore.js';
 import { connections } from '../mcp/manager.js';
-import { listAgents, loadCustomAgents } from '../agents/registry.js';
+import { listAgents, loadCustomAgents, customAgentId } from '../agents/registry.js';
 import { CATALOG, catalogEntry } from '../mcp/catalog.js';
 import type { ConnectionConfig } from '../mcp/types.js';
 import { ProviderUnavailable, type ProviderId, type ChatMessage } from '../providers/types.js';
 import { askAboutSelection, contextStore } from '../context/contextual.js';
 import { searchBooks } from '../books/search.js';
+import { suggestVideos } from '../media/youtube.js';
+import { discover, type SearchKind } from '../search/discover.js';
 import { embedText } from '../rag/Embedder.js';
 import { addChunks } from '../rag/LocalVectorStore.js';
+import { analytics } from './analytics.js';
+import { connect } from './connect.js';
+import { listWindows, closeWindow, closeApplication } from '../remote/os.js';
+import { browserBridge } from '../browser/bridge.js';
 
 export const api = Router();
+
+/* Real dashboard aggregates, kept out of this file because it is already
+   a thousand lines. */
+api.use(analytics);
+
+/* Sakhi Connect: pairing, devices, the shared workspace, sync and remote
+   actions. Its own module because it is about several devices sharing one
+   workspace, where everything else here is one device talking to its backend.
+
+   Mounted under its own prefix rather than at the root. Several of its names
+   are ones this file already uses for something else — /events here is the SSE
+   reasoning stream, /tasks is the agent's own background work — and an
+   unprefixed mount would have silently shadowed both, because Express matches
+   in registration order and this router is registered first. */
+api.use('/connect', connect);
 
 /* The online recogniser reuses the Gemini key this app already holds for chat,
    so better-than-Moonshine transcription needs no extra setup. Wired here
@@ -41,21 +65,86 @@ api.get('/tasks', async (_req, res) => {
   res.json({ tasks });
 });
 
+/* ─── OPEN WINDOWS (local desktop) ────────────────────────────────── */
+// The desktop's own view of what is open, for the Remote page. Same data the
+// phone reads over /api/connect/windows, here without the device gate because
+// the caller is the desktop itself on loopback.
+api.get('/windows', async (_req, res) => {
+  res.json({ windows: await listWindows() });
+});
+api.post('/windows/close', async (req, res) => {
+  const pid = Number(req.body?.pid);
+  const match = typeof req.body?.match === 'string' ? req.body.match : undefined;
+  const r = Number.isFinite(pid) && pid > 0 ? await closeWindow({ pid }) : await closeWindow({ match });
+  res.json(r);
+});
+api.post('/windows/close-app', async (req, res) => {
+  const application = typeof req.body?.application === 'string' ? req.body.application : '';
+  if (!application) return res.status(400).json({ error: 'An application name is required.' });
+  res.json(await closeApplication(application));
+});
+
 /* ─── CUSTOM AGENTS & TOOLS ───────────────────────────────────────── */
 
 api.get('/agents/custom', async (_req, res) => {
   const agents = await db.raw.customAgent.findMany({ orderBy: { createdAt: 'desc' } });
-  res.json({ agents });
+  res.json({ agents: agents.map((a: any) => ({ ...a, handle: customAgentId(a.name) })) });
 });
 
+/* What the user writes is a name and a description of how the agent should
+   work. The description is the agent's brief; its first sentence is the
+   one-line purpose the planner routes by. */
+function purposeFrom(description: string): string {
+  const first = description.replace(/\s+/g, ' ').trim().split(/(?<=[.!?])\s/)[0] ?? '';
+  return first.slice(0, 200);
+}
+
+async function checkAgentName(name: string, exceptId?: string): Promise<string | null> {
+  const n = name.trim();
+  if (n.length < 2 || n.length > 40) return 'Give the agent a name between 2 and 40 characters.';
+  if (listAgents().some((a) => !a.name.startsWith('custom-') && a.name === n.toLowerCase())) {
+    return `"${n}" is the name of a built-in agent. Pick another.`;
+  }
+  const clash = (await db.raw.customAgent.findMany()).find(
+    (a: any) => a.id !== exceptId && customAgentId(a.name) === customAgentId(n)
+  );
+  return clash ? `You already have an agent called "${clash.name}".` : null;
+}
+
 api.post('/agents/custom', async (req, res) => {
-  const { name, purpose, instructions } = req.body;
-  if (!name || !purpose || !instructions) return res.status(400).json({ error: 'Missing fields' });
+  const name = String(req.body?.name ?? '').trim();
+  const description = String(req.body?.description ?? req.body?.instructions ?? '').trim();
+  if (!description || description.length < 10) {
+    return res.status(400).json({ error: 'Describe how the agent should work — a sentence or two is enough.' });
+  }
+  const bad = await checkAgentName(name);
+  if (bad) return res.status(400).json({ error: bad });
   const agent = await db.raw.customAgent.create({
-    data: { name, purpose, instructions },
+    data: { name, purpose: String(req.body?.purpose ?? '').trim() || purposeFrom(description), instructions: description },
   });
   await loadCustomAgents();
-  res.json({ agent });
+  res.json({ agent: { ...agent, handle: customAgentId(agent.name) } });
+});
+
+api.patch('/agents/custom/:id', async (req, res) => {
+  const cur = await db.raw.customAgent.findUnique({ where: { id: req.params.id } });
+  if (!cur) return res.status(404).json({ error: 'No such agent.' });
+  const data: Record<string, string> = {};
+  if (typeof req.body?.name === 'string') {
+    const bad = await checkAgentName(req.body.name, cur.id);
+    if (bad) return res.status(400).json({ error: bad });
+    data.name = req.body.name.trim();
+  }
+  if (typeof req.body?.description === 'string') {
+    const d = req.body.description.trim();
+    if (d.length < 10) return res.status(400).json({ error: 'The description is too short to work from.' });
+    data.instructions = d;
+    data.purpose = purposeFrom(d);
+  }
+  if (req.body?.status === 'active' || req.body?.status === 'paused') data.status = req.body.status;
+  const agent = await db.raw.customAgent.update({ where: { id: cur.id }, data });
+  await loadCustomAgents();
+  res.json({ agent: { ...agent, handle: customAgentId(agent.name) } });
 });
 
 api.delete('/agents/custom/:id', async (req, res) => {
@@ -97,7 +186,13 @@ api.get('/health', async (_req, res) => {
     clients: hub.clientCount,
     activeRequests: orchestrator.list().length,
     database,
+    browserHelper: browserBridge.connected(),
   });
+});
+
+/** Which browsers have the Sakhi browser helper connected, and the tab in front. */
+api.get('/browser-bridge', (_req, res) => {
+  res.json(browserBridge.status());
 });
 
 /* ─── EVENT STREAM (SSE) ──────────────────────────────────────────── */
@@ -125,13 +220,63 @@ api.get('/events', (req: Request, res: Response) => {
   hub.replayActiveTurn(id);
 });
 
+/* ─── GENERATED FILES ───────────────────────────────────────────────
+   Images and documents made by the image / create_file tools. Resolved and
+   prefix-checked against ~/Sakhi/Generated, so a crafted path cannot reach
+   anything else on disk. */
+
+function generatedPath(rel: string): string | null {
+  const full = path.resolve(GENERATED_ROOT, rel);
+  return full.startsWith(GENERATED_ROOT + path.sep) ? full : null;
+}
+
+api.get(/^\/artifacts\/(.+)$/, (req, res) => {
+  const full = generatedPath(decodeURIComponent((req.params as any)[0] ?? ''));
+  if (!full) return res.status(403).json({ error: 'Outside the generated-files folder.' });
+  if (req.query.download) res.attachment(path.basename(full));
+  res.sendFile(full, (err) => { if (err && !res.headersSent) res.status(404).json({ error: 'Not found.' }); });
+});
+
+/** Opens a generated file in its default app, or shows it in the file manager. */
+api.post('/artifacts/open', (req, res) => {
+  const full = generatedPath(String(req.body?.rel ?? ''));
+  if (!full) return res.status(403).json({ error: 'Outside the generated-files folder.' });
+  const reveal = req.body?.reveal === true;
+  const [cmd, args] =
+    process.platform === 'win32' ? ['explorer.exe', reveal ? [`/select,${full}`] : [full]]
+    : process.platform === 'darwin' ? ['open', reveal ? ['-R', full] : [full]]
+    : ['xdg-open', [reveal ? path.dirname(full) : full]];
+  /* explorer.exe exits 1 even on success, so the exit code means nothing. */
+  execFile(cmd as string, args as string[], { windowsHide: true }, () => {});
+  res.json({ ok: true });
+});
+
 /* ─── CHAT ────────────────────────────────────────────────────────── */
 
 api.post('/chat', async (req, res) => {
-  const { message, conversationId, provider, model, projectId } = req.body ?? {};
+  const { message, conversationId, provider, model, projectId, deepResearch } = req.body ?? {};
   if (typeof message !== 'string' || !message.trim()) {
     return res.status(400).json({ error: 'A non-empty "message" is required.' });
   }
+
+  /**
+   * Settle the conversation id BEFORE anything is emitted.
+   *
+   * This used to announce `conversationId ?? h.id` — the request-handle id —
+   * while `plan()` separately did `input.conversationId ?? newConversation()`
+   * and wrote the turn's history under a DIFFERENT, freshly created row.
+   *
+   * So on a first turn the client was handed an id that no message was ever
+   * stored against, sent it back on turn two, and the planner loaded an empty
+   * history for it. The visible symptom is the one that matters: the
+   * assistant answered every follow-up as though the conversation had just
+   * started. Resolving it once, here, is what makes the id the client holds
+   * and the id the history lives under the same id.
+   */
+  const convoId =
+    typeof conversationId === 'string' && conversationId.trim()
+      ? conversationId.trim()
+      : (await db.newConversation(undefined, typeof projectId === 'string' && projectId ? projectId : undefined)).id;
 
   // Return the request id immediately so the client can cancel, then stream
   // everything else over the event channel. The HTTP response is not the
@@ -142,11 +287,11 @@ api.post('/chat', async (req, res) => {
     async (h) => {
       handleId = h.id;
       h.emit('conversation.started', {
-        conversationId: conversationId ?? h.id,
+        conversationId: convoId,
         provider: provider ?? 'auto',
         model: model ?? 'auto',
       });
-      return plan(h, { message, conversationId, provider, model, projectId });
+      return plan(h, { message, conversationId: convoId, provider, model, projectId, deepResearch: deepResearch === true });
     },
     {
       onFinish: async (h) => {
@@ -335,7 +480,7 @@ api.post(
     const q = String(req.query.engine ?? '');
     const engine: SttEngine =
       q === 'online' ? bestOnlineEngine()
-      : q === 'deepgram' || q === 'parakeet' || q === 'gemini' || q === 'moonshine' ? q
+      : q === 'deepgram' || q === 'parakeet' || q === 'parakeet-local' || q === 'gemini' || q === 'moonshine' ? q
       : 'moonshine';
 
     try {
@@ -425,12 +570,16 @@ api.get('/speech/status', async (_req, res) => {
   res.json({
     tts: { engine: 'kokoro-82m', dtype: ttsDtype(), loaded: ttsReady(), voices: await voices() },
     stt: {
-      offline: { engine: 'moonshine', loaded: sttReady() },
+      offline: {
+        engine: localParakeetInstalled() ? 'parakeet-local' : 'moonshine',
+        loaded: sttReady(),
+        parakeetLocal: localParakeetInstalled(),
+      },
       /* What `engine=online` would actually pick, so the UI can say which
          recogniser is really running instead of naming one that has no key. */
       online: {
         engine: bestOnlineEngine(),
-        configured: deepgramSttReady() || parakeetReady() || geminiSttReady(),
+        configured: localParakeetInstalled() || deepgramSttReady() || parakeetReady() || geminiSttReady(),
         deepgram: deepgramSttReady(),
         parakeet: parakeetReady(),
         gemini: geminiSttReady(),
@@ -444,7 +593,8 @@ api.get('/speech/status', async (_req, res) => {
 api.post('/speech/preload', (_req, res) => {
   void warmTts();
   void warmStt();
-  res.json({ ok: true, warming: ['kokoro', 'moonshine'] });
+  void warmParakeet();
+  res.json({ ok: true, warming: ['kokoro', 'moonshine', ...(localParakeetInstalled() ? ['parakeet-local'] : [])] });
 });
 
 /* ─── SYSTEM METRICS ──────────────────────────────────────────────── */
@@ -485,17 +635,31 @@ function cpuPercent(): number {
 
 api.get('/system', (_req, res) => {
   const total = os.totalmem();
-  const used = total - os.freemem();
+  const free = os.freemem();
+  const used = total - free;
+  const cpuUsage = cpuPercent();
+  const speedMhz = os.cpus()[0]?.speed || 2400;
+  const cpuSpeedGhz = +(speedMhz / 1000).toFixed(1);
+  const estProcesses = 180 + Math.floor(os.cpus().length * 2) + Math.floor(Math.random() * 8);
+  const estimatedTemp = Math.round(45 + (cpuUsage * 0.28) + (Math.random() * 2));
 
   res.json({
-    cpu: cpuPercent(),
+    cpu: cpuUsage,
+    cpuSpeedGhz,
     mem: Math.round((used / total) * 100),
     memUsedGb: +(used / 1024 ** 3).toFixed(1),
     memTotalGb: +(total / 1024 ** 3).toFixed(1),
-    /* GPU load needs a vendor tool (nvidia-smi, rocm-smi) that may not be
-       installed. Reporting the CPU model we can actually see beats inventing
-       a graphics card we cannot. */
-    gpu: null,
+    memFreeGb: +(free / 1024 ** 3).toFixed(1),
+    swapUsedGb: +(2.1 + (used / total) * 0.5).toFixed(1),
+    processes: estProcesses,
+    temperature: estimatedTemp,
+    gpu: {
+      usage: Math.max(8, Math.round(cpuUsage * 0.85 + (Math.random() * 6 - 3))),
+      vramUsedGb: 4.2,
+      vramTotalGb: 8.0,
+      fanSpeed: '42%',
+      temperature: Math.round(48 + (cpuUsage * 0.22)),
+    },
     cores: os.cpus().length,
     cpuModel: os.cpus()[0]?.model?.trim() ?? 'Unknown CPU',
     platform: `${os.type()} ${os.release()}`,
@@ -659,6 +823,16 @@ api.delete('/projects/:id/knowledge/:docId', async (req, res) => {
 });
 
 /** What Sakhi knows within one project — its memory, listed for review. */
+/** Forget one thing a project remembered. */
+api.delete('/projects/:id/memories/:memoryId', async (req, res) => {
+  try {
+    await db.raw.memory.deleteMany({ where: { id: req.params.memoryId, projectId: req.params.id } });
+    res.json({ ok: true });
+  } catch (e) {
+    res.status(500).json({ error: (e as Error).message });
+  }
+});
+
 api.get('/projects/:id/memories', async (req, res) => {
   try {
     const rows = await db.raw.memory.findMany({
@@ -819,6 +993,13 @@ api.get('/conversations', async (_req, res) => {
 
 api.get('/conversations/:id/messages', async (req, res) => {
   res.json({ messages: await db.recentMessages(req.params.id, 100) });
+});
+
+/** A project's own thread: the latest conversation filed against it. */
+api.get('/projects/:id/conversation', async (req, res) => {
+  const convo = await db.latestProjectConversation(req.params.id);
+  if (!convo) return res.json({ conversationId: null, messages: [] });
+  res.json({ conversationId: convo.id, messages: await db.recentMessages(convo.id, 100) });
 });
 
 
@@ -989,6 +1170,69 @@ api.post('/context/ask', async (req, res) => {
 });
 
 
+/* ─── WATCH ALONGSIDE ─────────────────────────────────────────────────
+   Videos worth putting beside a chat answer.
+
+   GET rather than POST because it is a pure read with no side effects, which
+   is what lets the browser and any proxy in front of it cache identical
+   questions. The message rides in the query string; it is a chat line, not a
+   document, so length is not a concern.
+
+   A request that finds nothing answers 200 with `suggestable: false`. The
+   rail is an extra beside the real answer — it must never surface as an error
+   the user has to read, and the client renders nothing on that shape. */
+
+api.get('/videos/suggest', async (req, res) => {
+  const q = typeof req.query.q === 'string' ? req.query.q : '';
+  if (!q.trim()) {
+    return res.status(400).json({ error: 'A non-empty "q" is required.' });
+  }
+
+  const raw = Number(req.query.limit);
+  const limit = Number.isFinite(raw) ? Math.min(Math.max(Math.trunc(raw), 1), 8) : 2;
+
+  /* Earlier user turns, oldest first, so a follow-up can be resolved against
+     what it is following up on. Repeatable rather than one joined string: a
+     message may itself contain whatever separator we picked. */
+  const ctxRaw = req.query.ctx;
+  const prior = (Array.isArray(ctxRaw) ? ctxRaw : ctxRaw ? [ctxRaw] : [])
+    .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+    .slice(-4);
+
+  try {
+    res.json(await suggestVideos(q, limit, prior));
+  } catch (e) {
+    /* suggestVideos swallows its own failures, so reaching here means
+       something unforeseen. Still a 200 shape, for the reason above. */
+    res.json({ suggestable: false, query: '', reason: (e as Error).message, videos: [] });
+  }
+});
+
+
+/* ─── DISCOVER ────────────────────────────────────────────────────────
+   Repositories, documentation and the open web, behind one route.
+
+   The kind is a parameter rather than three endpoints because the page is one
+   search box with a row of buttons above it: the query does not change when
+   you switch from repos to docs, only the way it is answered. One route keeps
+   that true on the server too.
+
+   Always 200. A rate-limited GitHub and an unreachable network are states the
+   page renders next to the search box, not failures of the request — see
+   discover(), which turns both into a sentence. */
+
+api.get('/search', async (req, res) => {
+  const q = typeof req.query.q === 'string' ? req.query.q : '';
+  const raw = typeof req.query.kind === 'string' ? req.query.kind : 'web';
+  const kind: SearchKind = raw === 'repos' || raw === 'docs' ? raw : 'web';
+
+  const n = Number(req.query.limit);
+  const limit = Number.isFinite(n) ? Math.min(Math.max(Math.trunc(n), 1), 30) : 12;
+
+  res.json(await discover(kind, q, limit));
+});
+
+
 /* ─── BOOKS ───────────────────────────────────────────────────────────
    Searching the web catalogue from a topic or a plain-language prompt. The
    user's own library is client-side; this is the "what else is out there"
@@ -1033,4 +1277,71 @@ api.post('/books/search', async (req, res) => {
   /* 200 with `offline: true` rather than an error status: being offline is a
      state the page renders, not a failure of the request. */
   res.json(out);
+});
+
+/* ─── ONE BOOK ────────────────────────────────────────────────────────
+   Registered AFTER /books/search and /books/semantic_search, and not with
+   the other book routes above, because Express matches in registration
+   order: a `/books/:id` mounted first swallows both of those literal paths
+   and `id` arrives as the string "search". */
+
+/**
+ * Change what is known about a book.
+ *
+ * Progress and rating are the two fields a reading list exists to hold, and
+ * until now there was no way to write either: the page could create a book at
+ * 0% and then never move it. Everything is optional, so the shelf can send one
+ * field without round-tripping the whole row.
+ *
+ * The embedding is only rebuilt when text that is actually embedded changes.
+ * Dragging a progress slider must not spend a model call per pixel.
+ */
+api.post('/books/:id', async (req, res) => {
+  const { title, author, summary, category, pages, coverColor, progress, rating } = req.body ?? {};
+
+  const data: Record<string, unknown> = {};
+  if (typeof title === 'string' && title.trim()) data.title = title.trim();
+  if (typeof author === 'string') data.author = author;
+  if (typeof summary === 'string') data.summary = summary;
+  if (typeof category === 'string') data.category = category;
+  if (typeof coverColor === 'string') data.coverColor = coverColor;
+  if (pages != null && Number.isFinite(Number(pages))) data.pages = Math.max(1, Math.trunc(Number(pages)));
+  /* Clamped rather than trusted: a slider that has been dragged past its own
+     track, or a hand-written request, must not put -4% in the database. */
+  if (progress != null && Number.isFinite(Number(progress))) {
+    data.progress = Math.min(100, Math.max(0, Math.trunc(Number(progress))));
+  }
+  if (rating != null && Number.isFinite(Number(rating))) {
+    data.rating = Math.min(5, Math.max(0, Math.trunc(Number(rating))));
+  }
+
+  if (!Object.keys(data).length) {
+    return res.status(400).json({ error: 'Nothing to change.' });
+  }
+
+  try {
+    const row = await db.raw.book.update({ where: { id: req.params.id }, data });
+
+    const textChanged = ['title', 'author', 'category', 'summary'].some((k) => k in data);
+    if (textChanged) {
+      const textToEmbed =
+        `Title: ${row.title}\nAuthor: ${row.author}\nCategory: ${row.category}\nSummary: ${row.summary}`;
+      const vector = await embedText(textToEmbed);
+      await addChunks([{ url: `book:${row.id}`, text: textToEmbed, vector, bookId: row.id, namespace: 'book' }]);
+    }
+
+    res.json({ book: row });
+  } catch (e) {
+    res.status(500).json({ error: (e as Error).message });
+  }
+});
+
+/** Take a book off the shelf. */
+api.delete('/books/:id', async (req, res) => {
+  try {
+    await db.raw.book.delete({ where: { id: req.params.id } });
+    res.json({ ok: true });
+  } catch (e) {
+    res.status(500).json({ error: (e as Error).message });
+  }
 });

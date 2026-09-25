@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { openFileOrPath } from '../tools/desktop.js';
+import { focusApp, closeApp, inspectScreen, controlSpotify } from '../tools/desktopControl.js';
 
 const run = promisify(execFile);
 const IS_WIN = process.platform === 'win32';
@@ -166,6 +167,70 @@ const RULES: Rule[] = [
       if (res.success) return res.message || `Opened ${res.opened}.`;
       if (res.ambiguous) return `${res.message}\n` + (res.choices || []).join('\n');
       return res.error || `Could not open ${m[1]}.`;
+    },
+  },
+  {
+    name: 'media.pause',
+    test: /^\s*(?:please\s+|hey\s+|ok(?:ay)?\s+)?(?:sakhi[,\s]+)?(?:pause|hold on|stop)(?:\s+(?:the\s+)?(?:video|music|song|playback|spotify|it|this))?\s*[.!]?$/i,
+    run: async () => {
+      const res = await controlSpotify('pause');
+      return res.message || 'Paused.';
+    },
+  },
+  {
+    name: 'media.resume',
+    test: /^\s*(?:please\s+|hey\s+|ok(?:ay)?\s+)?(?:sakhi[,\s]+)?(?:resume|unpause|continue|keep playing)(?:\s+(?:the\s+)?(?:video|music|song|playback|spotify|it|this))?\s*[.!]?$/i,
+    run: async () => {
+      const res = await controlSpotify('play');
+      return res.message || 'Resumed playback.';
+    },
+  },
+  {
+    name: 'media.next',
+    test: /^\s*(?:please\s+|hey\s+|ok(?:ay)?\s+)?(?:sakhi[,\s]+)?(?:skip|next)(?:\s+(?:the\s+)?(?:track|song|video|one))?\s*[.!]?$/i,
+    run: async () => {
+      const res = await controlSpotify('next');
+      return res.message || 'Skipped to next track.';
+    },
+  },
+  {
+    name: 'media.previous',
+    test: /^\s*(?:please\s+|hey\s+|ok(?:ay)?\s+)?(?:sakhi[,\s]+)?(?:previous|go back|last)(?:\s+(?:the\s+)?(?:track|song|video|one))?\s*[.!]?$/i,
+    run: async () => {
+      const res = await controlSpotify('previous');
+      return res.message || 'Went back a track.';
+    },
+  },
+  {
+    name: 'app.switch',
+    test: /^\s*(?:please\s+|hey\s+|ok(?:ay)?\s+)?(?:switch\s+to|focus|bring\s+up)\s+(?:the\s+)?([a-z0-9\s]+?)(?:\s+(?:app|window))?\s*[.!]?$/i,
+    run: async (m) => {
+      const target = m[1].trim();
+      const res = await focusApp(target);
+      return res.success
+        ? `Switched to ${res.title || res.app || target}.`
+        : `Could not find an open window for "${target}".`;
+    },
+  },
+  {
+    name: 'app.close',
+    test: /^\s*(?:please\s+|hey\s+|ok(?:ay)?\s+)?(?:close|quit|exit)\s+(?:the\s+)?([a-z0-9\s]+?)(?:\s+(?:app|window))?\s*[.!]?$/i,
+    run: async (m) => {
+      const target = m[1].trim();
+      if (/^(down|here|there|this|that|it|tab)$/i.test(target)) throw new Error('FALLTHROUGH');
+      const res = await closeApp(target);
+      return res.message;
+    },
+  },
+  {
+    name: 'screen.inspect',
+    test: /^\s*(?:please\s+|hey\s+|ok(?:ay)?\s+)?(?:what(?:'s| is)?\s+(?:on\s+)?(?:my\s+)?(?:screen|desktop)|read\s+(?:the\s+)?screen|what\s+apps?\s+are\s+open)\s*\??\s*$/i,
+    run: async () => {
+      const s = await inspectScreen();
+      if (s.activeWindow) {
+        return `You are currently looking at "${s.activeWindow.title}" (${s.activeWindow.process}). There are ${s.openWindows.length} application window(s) open on your desktop.`;
+      }
+      return `There are ${s.openWindows.length} open application window(s) on your desktop.`;
     },
   },
 ];

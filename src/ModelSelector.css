@@ -5,7 +5,7 @@
 .ms-root { position: relative; }
 
 .ms-flip { transform: rotate(180deg); }
-.selector-chevron { transition: transform 160ms cubic-bezier(0.16, 1, 0.3, 1); }
+.selector-chevron { transition: transform 160ms var(--ease); }
 
 /* Full-window scrim. Rendered in a portal, so no ancestor's overflow or
    stacking context can clip it. */
@@ -24,7 +24,7 @@
   background: rgba(4, 5, 9, 0.62);
   backdrop-filter: blur(18px) saturate(120%);
   -webkit-backdrop-filter: blur(18px) saturate(120%);
-  animation: msFade 180ms ease;
+  animation: msFade var(--dur) var(--ease);
 }
 @keyframes msFade {
   from { opacity: 0; }
@@ -37,15 +37,24 @@
   height: min(76vh, 720px);
   display: flex;
   flex-direction: column;
-  border-radius: 20px;
+  border-radius: 8px;
   background: var(--bg-base);
   border: 1px solid var(--border-subtle);
-  box-shadow: 0 40px 100px rgba(0, 0, 0, 0.7);
+  box-shadow: none;
   overflow: hidden;
-  animation: msIn 200ms cubic-bezier(0.16, 1, 0.3, 1);
+  animation: msIn var(--dur-slow) var(--ease);
+  will-change: transform, opacity;
+  transform: translateZ(0);
+}
+
+/* The travelling edge. Above the card's own hairline border, below every
+   panel inside it — the list scrolls under the frame, not over it. */
+.ms-shine {
+  z-index: 4;
+  border-radius: inherit;
 }
 @keyframes msIn {
-  from { opacity: 0; transform: translateY(12px) scale(0.97); }
+  from { opacity: 0; transform: translateY(14px) scale(0.975); }
   to   { opacity: 1; transform: none; }
 }
 
@@ -76,7 +85,7 @@
   align-items: center;
   justify-content: center;
   color: var(--text-muted);
-  transition: background 140ms ease, color 140ms ease;
+  transition: background 140ms var(--ease), color 140ms var(--ease);
 }
 .ms-head-close:hover {
   background: var(--bg-hover);
@@ -84,37 +93,30 @@
 }
 
 /* ─── TABS ───────────────────────────────────────────────────────── */
+/* A JellyRadio. It owns its own layout and writes --jr-pad-x / --jr-pad-y
+   from a measurement of the swell, so the container must not set padding of
+   its own or a chip at full stretch is clipped by it. `display: flex` here,
+   not inline-flex, so the row fills the card's width. */
 .ms-tabs {
-  display: flex;
-  gap: 2px;
-  padding: 6px;
+  display: flex !important;
+  justify-content: center;
+  flex-wrap: wrap;
   border-bottom: 1px solid var(--border-subtle);
   flex-shrink: 0;
 }
-.ms-tab {
-  position: relative;
-  flex: 1;
-  padding: 7px 4px;
-  border-radius: var(--r-sm);
-  font-size: 12.5px;
-  color: var(--text-muted);
-  transition: background 140ms ease, color 140ms ease;
-}
-.ms-tab:hover { color: var(--text-primary); background: rgba(var(--ink), 0.05); }
-.ms-tab--on {
-  background: var(--accent-mint-pale);
-  color: var(--accent-mint);
-  font-weight: 600;
-}
-/* Amber pip when a provider needs a key it does not have. */
+/* Pip for a provider whose key is missing.
+
+   Inline, not absolute. It used to be positioned against the tab's top-right
+   corner; inside a JellyRadio chip that corner moves and scales, so the pip
+   drifted off it. As a flow element in the label it is carried along. */
 .ms-nokey {
-  position: absolute;
-  top: 5px;
-  right: 6px;
+  display: inline-block;
+  margin-left: 5px;
+  vertical-align: middle;
   width: 5px;
   height: 5px;
   border-radius: 50%;
-  background: var(--color-warning, #FBBF24);
+  background: var(--color-warning, var(--status-warning));
 }
 
 /* ─── SEARCH BAR ─────────────────────────────────────────────────── */
@@ -174,10 +176,10 @@
   border: 1px solid var(--border-subtle);
   background: rgba(var(--ink), 0.05);
   color: var(--text-muted);
-  transition: background 140ms ease, color 140ms ease;
+  transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
 }
 .ms-icon:hover { background: rgba(var(--ink), 0.1); color: var(--text-primary); }
-.ms-icon--on { color: var(--accent-mint); border-color: rgba(var(--ink), 0.35); }
+.ms-icon--on { color: var(--accent-mint); border-color: var(--shine-lit); }
 
 .ms-spin { animation: msSpin 900ms linear infinite; }
 @keyframes msSpin { to { transform: rotate(360deg); } }
@@ -203,7 +205,7 @@
   color: var(--text-primary);
   outline: none;
 }
-.ms-keyrow input:focus { border-color: rgba(var(--ink), 0.4); }
+.ms-keyrow input:focus { border-color: var(--shine-lit); }
 .ms-keymask {
   flex: 1;
   font-family: ui-monospace, monospace;
@@ -222,14 +224,14 @@
   font-weight: 550;
   border: 1px solid var(--border-subtle);
 }
-.ms-keysave { background: var(--accent-mint); color: #05231F; border-color: transparent; }
+.ms-keysave { background: var(--accent-mint); color: #1C1C1C; border-color: transparent; }
 .ms-keysave:disabled { opacity: 0.6; }
 .ms-keydel { background: rgba(var(--ink), 0.05); color: var(--text-muted); }
-.ms-keydel:hover { color: #F87171; border-color: rgba(248, 113, 113, 0.4); }
+.ms-keydel:hover { color: var(--status-danger); border-color: var(--status-danger); }
 
 .ms-keymsg { margin-top: 7px; font-size: 11.5px; }
 .ms-keymsg.is-ok { color: var(--accent-mint); }
-.ms-keymsg.is-bad { color: #F87171; }
+.ms-keymsg.is-bad { color: var(--status-danger); }
 
 .ms-keynote {
   display: flex;
@@ -259,31 +261,11 @@
 
 /* ─── FILTERS ────────────────────────────────────────────────────── */
 .ms-filters {
-  display: flex;
-  gap: 5px;
-  padding: 9px 10px;
+  display: flex !important;
+  flex-wrap: wrap;
   border-bottom: 1px solid var(--border-subtle);
-  overflow-x: auto;
-  scrollbar-width: none;
   flex-shrink: 0;
 }
-.ms-filters::-webkit-scrollbar { display: none; }
-.ms-chip {
-  padding: 5px 11px;
-  border-radius: 999px;
-  border: 1px solid var(--border-subtle);
-  font-size: 11.5px;
-  color: var(--text-muted);
-  white-space: nowrap;
-  transition: all 140ms ease;
-}
-.ms-chip:hover { color: var(--text-primary); }
-.ms-chip--on {
-  background: var(--accent-mint-pale);
-  border-color: rgba(var(--ink), 0.35);
-  color: var(--accent-mint);
-}
-
 /* ─── LIST ───────────────────────────────────────────────────────── */
 /* Two columns once the modal is wide enough to hold them — a single narrow
    column in an 820px dialog is mostly empty gutter. */
@@ -291,6 +273,7 @@
   flex: 1;
   min-height: 120px;
   overflow-y: auto;
+  scroll-behavior: smooth;
   padding: 10px;
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(340px, 1fr));
@@ -299,7 +282,7 @@
   scrollbar-width: thin;
 }
 .ms-list::-webkit-scrollbar { width: 8px; }
-.ms-list::-webkit-scrollbar-thumb { background: rgba(var(--ink), 0.12); border-radius: 99px; }
+.ms-list::-webkit-scrollbar-thumb { background: rgba(var(--ink), 0.12); border-radius: 8px; }
 
 /* Status rows are not list entries — they should not sit in one grid cell. */
 .ms-list > .ms-state { grid-column: 1 / -1; }
@@ -313,7 +296,7 @@
   border-radius: var(--r-md);
   border: 1px solid transparent;
   text-align: left;
-  transition: background 120ms ease, border-color 120ms ease;
+  transition: background var(--dur-fast) var(--ease), border-color var(--dur-fast) var(--ease);
 }
 .ms-item:hover {
   background: rgba(var(--ink), 0.06);
@@ -321,7 +304,7 @@
 }
 .ms-item--on {
   background: var(--accent-mint-pale);
-  border-color: rgba(226, 232, 240, 0.4);
+  border-color: rgba(231, 231, 231, 0.4);
 }
 
 .ms-item-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; }
@@ -343,7 +326,7 @@
   border-radius: 999px;
   background: var(--accent-mint-pale);
   color: var(--accent-mint);
-  border: 1px solid rgba(var(--ink), 0.3);
+  border: 1px solid var(--shine-lit);
   flex-shrink: 0;
 }
 .ms-item-meta {
@@ -366,8 +349,8 @@
   line-height: 1.5;
   color: var(--text-muted);
 }
-.ms-state.is-error { color: #F87171; }
-.ms-state.is-blocked { color: var(--color-warning, #FBBF24); }
+.ms-state.is-error { color: var(--status-danger); }
+.ms-state.is-blocked { color: var(--color-warning, var(--status-warning)); }
 
 /* ─── FOOTER ─────────────────────────────────────────────────────── */
 .ms-foot {

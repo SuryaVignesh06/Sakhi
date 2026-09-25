@@ -1,0 +1,312 @@
+/* ═══ SETTINGS ═══════════════════════════════════════════════════════════
+   The retro-terminal HUD is retired: no dot-matrix grid, no corner ticks or
+   bracketed IDs, no hatched toggles, no square frame. The same rounded card,
+   surfaces and controls as the rest of the app, from the --pl-* tokens in
+   polish.css. `html` on the front of each selector outranks the light-theme
+   rules in SettingsView.css, some of which are !important. */
+
+html:root .settings-modal-overlay.settings-modal-overlay {
+  background: rgba(0, 0, 0, 0.55) !important;
+  backdrop-filter: blur(10px) !important;
+  -webkit-backdrop-filter: blur(10px) !important;
+}
+
+html:root .settings-modal-overlay.settings-modal-overlay .retro-modal-card {
+  background: var(--pl-surface-1) !important;
+  background-image: none !important;
+  border: 1px solid var(--pl-line-strong) !important;
+  border-radius: 28px !important;
+  box-shadow: 0 30px 90px rgba(0, 0, 0, 0.55) !important;
+  overflow: hidden;
+}
+
+html:root .settings-modal-overlay.settings-modal-overlay .retro-category-sidebar,
+html:root .settings-modal-overlay.settings-modal-overlay .retro-category-content,
+html:root .settings-modal-overlay.settings-modal-overlay .settings-modal-body { background-image: none !important; }
+
+html:root .settings-modal-overlay.settings-modal-overlay .modal-corner-cross,
+html:root .settings-modal-overlay.settings-modal-overlay .retro-card-tick,
+html:root .settings-modal-overlay.settings-modal-overlay .retro-search-tick,
+html:root .settings-modal-overlay.settings-modal-overlay .notch-corner,
+html:root .settings-modal-overlay.settings-modal-overlay .brand-tick,
+html:root .settings-modal-overlay.settings-modal-overlay .retro-card-badge,
+html:root .settings-modal-overlay.settings-modal-overlay .retro-panel-tag,
+html:root .settings-modal-overlay.settings-modal-overlay .retro-foot-statusbar,
+html:root .settings-modal-overlay.settings-modal-overlay .settings-card-shine { display: none !important; }
+
+/* ─── Header ─── */
+html:root .settings-modal-overlay.settings-modal-overlay .retro-modal-header {
+  background: transparent !important;
+  border-bottom: 1px solid var(--pl-line) !important;
+  padding: 18px 24px !important;
+}
+html:root .settings-modal-overlay.settings-modal-overlay .retro-title-brand {
+  font-size: 18px !important;
+  font-weight: 700 !important;
+  letter-spacing: -0.01em !important;
+  color: var(--pl-text-1) !important;
+}
+html:root .settings-modal-overlay.settings-modal-overlay .retro-close-btn {
+  width: 36px !important;
+  height: 36px !important;
+  border-radius: 999px !important;
+  border: 1px solid var(--pl-line) !important;
+  background: var(--pl-surface-2) !important;
+  color: var(--pl-text-2) !important;
+}
+html:root .settings-modal-overlay.settings-modal-overlay .retro-close-btn:hover {
+  background: var(--pl-surface-3) !important;
+  color: var(--pl-text-1) !important;
+}
+
+/* ─── Category rail ─── */
+html:root .settings-modal-overlay.settings-modal-overlay .retro-category-sidebar {
+  background: transparent !important;
+  border-right: 1px solid var(--pl-line) !important;
+  padding: 16px 14px !important;
+  gap: 12px !important;
+}
+html:root .settings-modal-overlay.settings-modal-overlay .retro-search-wrap {
+  height: 40px !important;
+  border-radius: 999px !important;
+  border: 1px solid var(--pl-line) !important;
+  background: var(--pl-surface-2) !important;
+  padding: 0 14px !important;
+}
+html:root .settings-modal-overlay.settings-modal-overlay .retro-search-wrap:focus-within { border-color: var(--pl-line-strong) !important; }
+html:root .settings-modal-overlay.settings-modal-overlay .retro-search-kbd {
+  border-radius: 6px !important;
+  border: 1px solid var(--pl-line) !important;
+  color: var(--pl-text-3) !important;
+  background: transparent !important;
+}
+html:root .settings-modal-overlay.settings-modal-overlay .retro-category-list { gap: 2px !important; }
+html:root .settings-modal-overlay.settings-modal-overlay .retro-category-item {
+  height: 40px !important;
+  padding: 0 14px !important;
+  border: 0 !important;
+  border-radius: 999px !important;
+  background: transparent !important;
+  color: var(--pl-text-2) !important;
+  outline: none !important;
+  box-shadow: none !important;
+}
+html:root .settings-modal-overlay.settings-modal-overlay .retro-category-item:hover {
+  background: var(--pl-surface-2) !important;
+  color: var(--pl-text-1) !important;
+}
+html:root .settings-modal-overlay.settings-modal-overlay .retro-category-item.active {
+  background: var(--pl-surface-3) !important;
+  color: var(--pl-text-1) !important;
+  box-shadow: inset 0 0 0 1px var(--pl-line) !important;
+}
+html:root .settings-modal-overlay.settings-modal-overlay .retro-cat-label {
+  font-size: 14px !important;
+  font-weight: 500 !important;
+  letter-spacing: 0 !important;
+  text-transform: none !important;
+}
+
+/* ─── Panel ─── */
+html:root .settings-modal-overlay.settings-modal-overlay .retro-category-content {
+  background: transparent !important;
+  padding: 26px 28px !important;
+}
+html:root .settings-modal-overlay.settings-modal-overlay .retro-panel-head {
+  border-bottom: 0 !important;
+  padding-bottom: 6px !important;
+  margin-bottom: 14px !important;
+}
+html:root .settings-modal-overlay.settings-modal-overlay .retro-panel-heading {
+  font-size: 26px !important;
+  font-weight: 700 !important;
+  letter-spacing: -0.02em !important;
+  text-transform: none !important;
+  color: var(--pl-text-1) !important;
+}
+html:root .settings-modal-overlay.settings-modal-overlay .retro-panel-sub { color: var(--pl-text-2) !important; }
+
+/* ─── Cards and rows ─── */
+html:root .settings-modal-overlay.settings-modal-overlay .retro-card {
+  background: var(--pl-surface-2) !important;
+  border: 1px solid var(--pl-line) !important;
+  border-radius: 22px !important;
+  box-shadow: none !important;
+  overflow: hidden;
+}
+html:root .settings-modal-overlay.settings-modal-overlay .retro-card-head {
+  background: transparent !important;
+  border-bottom: 1px solid var(--pl-line) !important;
+  padding: 16px 20px !important;
+}
+html:root .settings-modal-overlay.settings-modal-overlay .retro-card-head h4 {
+  font-size: 15px !important;
+  font-weight: 600 !important;
+  letter-spacing: 0 !important;
+  text-transform: none !important;
+  color: var(--pl-text-1) !important;
+}
+html:root .settings-modal-overlay.settings-modal-overlay .retro-card-icon { color: var(--pl-text-2) !important; }
+html:root .settings-modal-overlay.settings-modal-overlay .retro-card-body { padding: 4px 20px !important; }
+html:root .settings-modal-overlay.settings-modal-overlay .setting-row {
+  border-color: var(--pl-line) !important;
+  background: transparent !important;
+  padding-top: 14px !important;
+  padding-bottom: 14px !important;
+}
+html:root .settings-modal-overlay.settings-modal-overlay .setting-row-label label { color: var(--pl-text-1) !important; font-weight: 500 !important; }
+html:root .settings-modal-overlay.settings-modal-overlay .setting-desc { color: var(--pl-text-3) !important; }
+
+/* ─── Fields ─── */
+html:root .settings-modal-overlay.settings-modal-overlay .retro-input,
+html:root .settings-modal-overlay.settings-modal-overlay .retro-select,
+html:root .settings-modal-overlay.settings-modal-overlay .setting-input-text,
+html:root .settings-modal-overlay.settings-modal-overlay .setting-select {
+  height: 40px !important;
+  padding: 0 16px !important;
+  border-radius: 999px !important;
+  border: 1px solid var(--pl-line) !important;
+  background-color: var(--pl-surface-2) !important;
+  color: var(--pl-text-1) !important;
+  box-shadow: none !important;
+}
+html:root .settings-modal-overlay.settings-modal-overlay .retro-select,
+html:root .settings-modal-overlay.settings-modal-overlay .setting-select {
+  padding-right: 40px !important;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23A1A1AA' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") !important;
+  background-repeat: no-repeat !important;
+  background-position: right 14px center !important;
+  background-size: 12px 12px !important;
+}
+html:root .settings-modal-overlay.settings-modal-overlay .retro-input:focus,
+html:root .settings-modal-overlay.settings-modal-overlay .retro-select:focus,
+html:root .settings-modal-overlay.settings-modal-overlay .setting-input-text:focus,
+html:root .settings-modal-overlay.settings-modal-overlay .setting-select:focus {
+  border-color: var(--pl-line-strong) !important;
+  background-color: var(--pl-surface-3) !important;
+}
+html:root .settings-modal-overlay.settings-modal-overlay select option {
+  background: var(--pl-surface-1) !important;
+  color: var(--pl-text-1) !important;
+}
+
+/* ─── Toggle: a plain rounded switch ─── */
+html:root .settings-modal-overlay.settings-modal-overlay .retro-sw {
+  width: 44px !important;
+  height: 26px !important;
+  padding: 3px !important;
+  border: 0 !important;
+  border-radius: 999px !important;
+  background: var(--pl-surface-3) !important;
+  box-shadow: inset 0 0 0 1px var(--pl-line-strong) !important;
+  transition: background 180ms var(--ease) !important;
+}
+html:root .settings-modal-overlay.settings-modal-overlay .retro-sw.is-on {
+  background: var(--pl-text-1) !important;
+  box-shadow: none !important;
+}
+html:root .settings-modal-overlay.settings-modal-overlay .retro-sw-knob {
+  width: 20px !important;
+  height: 20px !important;
+  left: 0 !important;
+  background: var(--pl-text-1) !important;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.35) !important;
+  transition: transform 220ms cubic-bezier(0.34, 1.56, 0.64, 1), background 180ms var(--ease) !important;
+}
+html:root .settings-modal-overlay.settings-modal-overlay .retro-sw.is-on .retro-sw-knob {
+  transform: translateX(18px) !important;
+  background: var(--pl-surface-1) !important;
+}
+html:root .settings-modal-overlay.settings-modal-overlay .retro-sw-hatch,
+html:root .settings-modal-overlay.settings-modal-overlay .retro-sw-label { display: none !important; }
+
+/* ─── Footer ─── */
+html:root .settings-modal-overlay.settings-modal-overlay .retro-modal-foot {
+  background: transparent !important;
+  border-top: 1px solid var(--pl-line) !important;
+  padding: 14px 24px !important;
+}
+html:root .settings-modal-overlay.settings-modal-overlay .retro-save-btn {
+  height: 40px !important;
+  padding: 0 22px !important;
+  border-radius: 999px !important;
+  border: 0 !important;
+  background: var(--pl-text-1) !important;
+  color: var(--pl-surface-1) !important;
+  font-weight: 600 !important;
+}
+html:root .settings-modal-overlay.settings-modal-overlay .retro-reset-btn {
+  height: 40px !important;
+  padding: 0 18px !important;
+  border-radius: 999px !important;
+  border: 1px solid var(--pl-line) !important;
+  background: var(--pl-surface-2) !important;
+  color: var(--pl-text-2) !important;
+}
+html:root .settings-modal-overlay.settings-modal-overlay .btn-primary,
+html:root .settings-modal-overlay.settings-modal-overlay .btn-secondary,
+html:root .settings-modal-overlay.settings-modal-overlay .btn-danger { border-radius: 999px !important; }
+
+
+/* ─── Pills and chips inside panels ─── */
+html:root .settings-modal-overlay.settings-modal-overlay .provider-pill,
+html:root .settings-modal-overlay.settings-modal-overlay [class*='-pill'],
+html:root .settings-modal-overlay.settings-modal-overlay [class*='-chip'] {
+  border-radius: 999px !important;
+}
+html:root .settings-modal-overlay.settings-modal-overlay .provider-pill {
+  height: 34px !important;
+  padding: 0 14px !important;
+  border: 1px solid var(--pl-line) !important;
+  background: var(--pl-surface-2) !important;
+  color: var(--pl-text-2) !important;
+}
+html:root .settings-modal-overlay.settings-modal-overlay .provider-pill:hover { color: var(--pl-text-1) !important; background: var(--pl-surface-3) !important; }
+html:root .settings-modal-overlay.settings-modal-overlay .provider-pill.active {
+  background: var(--pl-text-1) !important;
+  border-color: var(--pl-text-1) !important;
+  color: var(--pl-surface-1) !important;
+}
+html:root .settings-modal-overlay.settings-modal-overlay .status-row { border-bottom-style: solid !important; border-bottom-color: var(--pl-line) !important; }
+
+
+/* ═══ FULL DARK ══════════════════════════════════════════════════════════
+   In the dark theme the Settings and model-picker cards are true black, like
+   the page. Structure comes from hairlines, not from lighter fills: inner
+   cards are black with a border, and fields and chips are a faint lift. */
+
+:root:not([data-theme='light']) {
+  --pl-dark-field: rgba(255, 255, 255, 0.05);
+  --pl-dark-field-hover: rgba(255, 255, 255, 0.08);
+  --pl-dark-line: rgba(255, 255, 255, 0.09);
+  --pl-dark-line-strong: rgba(255, 255, 255, 0.16);
+}
+
+/* Settings */
+html:root:not([data-theme='light']) .settings-modal-overlay.settings-modal-overlay .retro-modal-card {
+  background: #000 !important;
+  border-color: var(--pl-dark-line-strong) !important;
+}
+html:root:not([data-theme='light']) .settings-modal-overlay.settings-modal-overlay .retro-card {
+  background: #000 !important;
+  border-color: var(--pl-dark-line) !important;
+}
+html:root:not([data-theme='light']) .settings-modal-overlay.settings-modal-overlay .retro-input,
+html:root:not([data-theme='light']) .settings-modal-overlay.settings-modal-overlay .retro-select,
+html:root:not([data-theme='light']) .settings-modal-overlay.settings-modal-overlay .setting-input-text,
+html:root:not([data-theme='light']) .settings-modal-overlay.settings-modal-overlay .setting-select,
+html:root:not([data-theme='light']) .settings-modal-overlay.settings-modal-overlay .retro-search-wrap,
+html:root:not([data-theme='light']) .settings-modal-overlay.settings-modal-overlay .provider-pill:not(.active),
+html:root:not([data-theme='light']) .settings-modal-overlay.settings-modal-overlay .retro-reset-btn,
+html:root:not([data-theme='light']) .settings-modal-overlay.settings-modal-overlay .retro-close-btn {
+  background-color: var(--pl-dark-field) !important;
+  border-color: var(--pl-dark-line) !important;
+}
+html:root:not([data-theme='light']) .settings-modal-overlay.settings-modal-overlay .retro-category-item.active {
+  background: var(--pl-dark-field-hover) !important;
+}
+html:root:not([data-theme='light']) .settings-modal-overlay.settings-modal-overlay .retro-sw:not(.is-on) {
+  background: var(--pl-dark-field-hover) !important;
+}
+html:root:not([data-theme='light']) .settings-modal-overlay.settings-modal-overlay .retro-sw.is-on .retro-sw-knob { background: #000 !important; }
+html:root:not([data-theme='light']) .settings-modal-overlay.settings-modal-overlay .retro-save-btn { color: #000 !important; }

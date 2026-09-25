@@ -311,3 +311,77 @@ Stated plainly so nobody plans around it.
 - The claude.ai connectors (Gmail, Google Calendar, Google Drive) need
   authorising in your claude.ai connector settings before Sakhi's MCP layer can
   reach them — relevant to the calendar work, and it needs no new code.
+
+---
+
+## Phase 0 — Integrity pass
+
+Governed by `DECISIONS.md`. Objective: the product stops lying. Nothing new
+built; one orphaned surface reconnected.
+
+### 5.1 Dashboard placeholders — done
+
+`src/HomeDashboard.tsx` rendered six literals against a database that might
+hold nothing: 24 projects, a 74% Tuesday, a 41% donut, three named reminders,
+five invented due dates, and a project called "Helix UI Components" at 70%.
+
+- Added `GET /api/analytics/projects?days=N` (`server/src/routes/analytics.ts`),
+  aggregating real `Project` and `Task` records. Where the schema cannot answer,
+  the field is `null` — never a zero, because a zero is a claim.
+- Every tile wired to it. Four surfaces that have no source are now empty states
+  naming what is missing: the *Pending* tile, per-project progress, project due
+  dates, and the analytics chart when nothing happened.
+- Week-on-week delta computed from `createdAt` against the preceding window.
+  With no prior window it renders "No prior week to compare", not `+0`.
+
+Verified against the live database (1 project, 0 tasks): metric values
+`["1","0","1"]`, four explained empty states, and zero of the previous literals
+present anywhere in the rendered page.
+
+### 5.2 Dead navigation — done
+
+"View all plans" and "Learn more" removed from the account menu; both routed to
+Settings → About with nothing behind them.
+
+While verifying the remainder, **"Get apps and extensions" was also dead** —
+`onTab('Integrations')` resolved through `TAB_ALIASES` to Settings, landing on
+whichever category was last open. The cause ran deeper: `IntegrationsSectionView`
+was defined and never rendered, and the alias sent the only name that could
+reach it elsewhere, so `ConnectionsPanel` — a working feature reading live
+backend state — had no route into it at all. Reconnected rather than removed:
+the alias now points at `Integrations`, the branch renders, and the tab is
+full-bleed. A stale `settingsCategory` is cleared on any navigation away.
+
+All seven remaining entries verified by clicking each one.
+
+### 5.3 Account identity — done
+
+There is no authentication, so "Log out" promised a session boundary that never
+existed. Now "Clear local identity", which removes
+`localStorage['sakhi.user.email']` and updates the label in place. Verified:
+`tester@example.com` → `Local workspace`, storage `null`.
+
+### 5.4 Capability claims audit — done
+
+Agent prompts and router fallbacks checked: every retry and fallback string maps
+to a real code path. Two findings:
+
+- `who: 'eva'` in the voice transcript type — the rendered label already said
+  "Sakhi", the identifier did not. Renamed.
+- `src/components/Chat/` — ten files implementing a second chat UI branded
+  "Eva OS", imported at `App.tsx:42` and never rendered. It fabricates assistant
+  replies outright (`useChat.ts:118`) and hardcodes `Eva Event Bus: Active`.
+  Dead import removed; **directory left in place pending a decision to delete**,
+  since nothing in this tree is committed. Logged as `FINDINGS.md` OBS-3.
+
+### 5.5 Refusal memo persistence — not started
+
+Touches the provider layer, which the working protocol requires confirmation
+for before implementation.
+
+### Also produced
+
+`DECISIONS.md` (three resolutions with reasoning), `FINDINGS.md` (four
+ground-truth corrections to the directive's §2, four observations deferred),
+and `FEATURES.md` updated — three limits resolved, four newly discovered ones
+added.

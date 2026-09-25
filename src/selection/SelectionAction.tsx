@@ -73,6 +73,7 @@ export const SelectionAction: React.FC<{
       onMouseDown={(e) => e.preventDefault()}
       onClick={onAsk}
     >
+      <Sparkles size={13} aria-hidden />
       <span>Ask about this</span>
     </button>,
     document.body

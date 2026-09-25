@@ -5,6 +5,7 @@ import {
 } from 'lucide-react';
 import type { AgentName, SessionState, ToolCall } from './events';
 import { ShimmeringText } from './components/ui/shimmering-text';
+import { apiUrl } from './api';
 import './AssistantStream.css';
 
 /* Icons per agent/tool. Unknown names fall back rather than render nothing —
@@ -210,21 +211,37 @@ function CodeBlock({ code, lang }: { code: string; lang?: string }) {
   );
 }
 
-function inline(text: string, key: string) {
-  // Split on code spans, bold, italic and links, keeping the delimiters.
-  const parts = text.split(/(`[^`]+`|\*\*[^*]+\*\*|\*[^*]+\*|\[[^\]]+\]\([^)]+\))/g);
+/** Research sources by id, so `[S3]` in an answer becomes a link to S3. */
+export type Citations = Record<string, { url: string; title: string; domain: string }>;
+
+function inline(text: string, key: string, cites?: Citations) {
+  // Split on code spans, bold, italic, links and [S#] citations, keeping the delimiters.
+  const parts = text.split(/(`[^`]+`|\*\*[^*]+\*\*|\*[^*]+\*|\[[^\]]+\]\([^)]+\)|\[S\d+\])/g);
   return parts.filter(Boolean).map((p, i) => {
     const k = `${key}-${i}`;
+    const cite = cites && p.match(/^\[(S\d+)\]$/);
+    if (cite) {
+      const src = cites[cite[1]];
+      /* An id the research did not produce is dropped rather than shown as
+         a reference to nothing. */
+      if (!src) return null;
+      return (
+        <a key={k} className="as-cite" href={src.url} target="_blank" rel="noreferrer" title={`${src.title} — ${src.domain}`}>
+          {cite[1].slice(1)}
+        </a>
+      );
+    }
     if (p.startsWith('`') && p.endsWith('`')) return <code key={k} className="as-icode">{p.slice(1, -1)}</code>;
     if (p.startsWith('**') && p.endsWith('**')) return <strong key={k}>{p.slice(2, -2)}</strong>;
     if (p.startsWith('*') && p.endsWith('*')) return <em key={k}>{p.slice(1, -1)}</em>;
     const link = p.match(/^\[([^\]]+)\]\(([^)]+)\)$/);
-    if (link) return <a key={k} href={link[2]} target="_blank" rel="noreferrer">{link[1]}</a>;
+    if (link) return <a key={k} href={link[2].startsWith('/api/') ? apiUrl(link[2]) : link[2]} target="_blank" rel="noreferrer">{link[1]}</a>;
     return <span key={k}>{p}</span>;
   });
 }
 
-export const Markdown = memo(function Markdown({ text }: { text: string }) {
+export const Markdown = memo(function Markdown({ text, citations }: { text: string; citations?: Citations }) {
+  const inline_ = (t: string, k: string) => inline(t, k, citations);
   const cleaned = cleanChatText(text);
   if (!cleaned) return null;
   const out: React.ReactNode[] = [];
@@ -255,7 +272,21 @@ export const Markdown = memo(function Markdown({ text }: { text: string }) {
       const lvl = Math.min(h[1].length, 4);
       const Tag = (['h2', 'h3', 'h4', 'h5'] as const)[lvl - 1];
       out.push(
-        <Tag key={`h${i}`} className={`as-h as-h--${lvl}`}>{inline(h[2], `h${i}`)}</Tag>
+        <Tag key={`h${i}`} className={`as-h as-h--${lvl}`}>{inline_(h[2], `h${i}`)}</Tag>
+      );
+      i++;
+      continue;
+    }
+
+    // An image on its own line — generated images, or any the model links.
+    const img = line.trim().match(/^!\[([^\]]*)\]\(([^)\s]+)\)$/);
+    if (img) {
+      const src = img[2].startsWith('/api/') ? apiUrl(img[2]) : img[2];
+      out.push(
+        <figure key={`img${i}`} className="as-figure">
+          <img src={src} alt={img[1]} loading="lazy" />
+          {img[1] && <figcaption>{img[1]}</figcaption>}
+        </figure>
       );
       i++;
       continue;
@@ -281,8 +312,8 @@ export const Markdown = memo(function Markdown({ text }: { text: string }) {
       out.push(
         <div key={`t${i}`} className="as-tablewrap">
           <table className="as-table">
-            <thead><tr>{head.map((c, x) => <th key={x}>{inline(c, `th${x}`)}</th>)}</tr></thead>
-            <tbody>{rows.map((r, y) => <tr key={y}>{r.map((c, x) => <td key={x}>{inline(c, `td${y}${x}`)}</td>)}</tr>)}</tbody>
+            <thead><tr>{head.map((c, x) => <th key={x}>{inline_(c, `th${x}`)}</th>)}</tr></thead>
+            <tbody>{rows.map((r, y) => <tr key={y}>{r.map((c, x) => <td key={x}>{inline_(c, `td${y}${x}`)}</td>)}</tr>)}</tbody>
           </table>
         </div>
       );
@@ -293,13 +324,13 @@ export const Markdown = memo(function Markdown({ text }: { text: string }) {
     if (/^\s*[-*]\s+/.test(line)) {
       const items: string[] = [];
       while (i < lines.length && /^\s*[-*]\s+/.test(lines[i])) items.push(lines[i++].replace(/^\s*[-*]\s+/, ''));
-      out.push(<ul key={`u${i}`} className="as-ul">{items.map((it, x) => <li key={x}>{inline(it, `li${x}`)}</li>)}</ul>);
+      out.push(<ul key={`u${i}`} className="as-ul">{items.map((it, x) => <li key={x}>{inline_(it, `li${x}`)}</li>)}</ul>);
       continue;
     }
     if (/^\s*\d+\.\s+/.test(line)) {
       const items: string[] = [];
       while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) items.push(lines[i++].replace(/^\s*\d+\.\s+/, ''));
-      out.push(<ol key={`o${i}`} className="as-ul">{items.map((it, x) => <li key={x}>{inline(it, `oi${x}`)}</li>)}</ol>);
+      out.push(<ol key={`o${i}`} className="as-ul">{items.map((it, x) => <li key={x}>{inline_(it, `oi${x}`)}</li>)}</ol>);
       continue;
     }
 
@@ -307,7 +338,7 @@ export const Markdown = memo(function Markdown({ text }: { text: string }) {
     if (line.trimStart().startsWith('>')) {
       const body: string[] = [];
       while (i < lines.length && lines[i].trimStart().startsWith('>')) body.push(lines[i++].replace(/^\s*>\s?/, ''));
-      out.push(<blockquote key={`q${i}`} className="as-quote">{inline(body.join(' '), `q${i}`)}</blockquote>);
+      out.push(<blockquote key={`q${i}`} className="as-quote">{inline_(body.join(' '), `q${i}`)}</blockquote>);
       continue;
     }
 
@@ -316,10 +347,10 @@ export const Markdown = memo(function Markdown({ text }: { text: string }) {
     // Paragraph
     const para: string[] = [];
     para.push(lines[i++]);
-    while (i < lines.length && lines[i].trim() && !/^\s*([-*]\s+|\d+\.\s+|#{1,6}\s|>|```|\|)/.test(lines[i])) {
+    while (i < lines.length && lines[i].trim() && !/^\s*([-*]\s+|\d+\.\s+|#{1,6}\s|>|```|\||!\[)/.test(lines[i])) {
       para.push(lines[i++]);
     }
-    out.push(<p key={`p${i}`} className="as-p">{inline(para.join(' '), `p${i}`)}</p>);
+    out.push(<p key={`p${i}`} className="as-p">{inline_(para.join(' '), `p${i}`)}</p>);
   }
 
   if (out.length === 0 && text.trim()) {

@@ -6,13 +6,10 @@ import {
   Brain, Cpu, HardDrive, Database, Calendar, Video, Search, Plus, Trash2, Edit3,
   Sparkles, Activity, Check, PanelRight, Send, Volume2, VolumeX, AudioLines,
   Copy, ThumbsUp, ThumbsDown, Share2, RotateCcw, Download, Square, Sun, Moon, MoreVertical,
-  Settings2, SendHorizontal, Telescope, MessagesSquare, Library, ListTodo
+  Settings2, SendHorizontal, Telescope, MessagesSquare, Library, ListTodo, History, Wrench, MonitorSmartphone
 } from 'lucide-react';
 import logoImg from './logo.png';
 import orbImg from './orb.png';
-import SoftAurora from './SoftAurora';
-import BackgroundShader from './components/BackgroundShader';
-import NoiseBackground from './components/NoiseBackground';
 import SettingsView from './SettingsView';
 import { GoogleCalendarView } from './GoogleCalendarView';
 import CalendarView, { type ViewMode as CalendarViewMode } from './CalendarView';
@@ -20,9 +17,15 @@ import ModelSelector from './ModelSelector';
 import AssistantStream, { Markdown, cleanChatText } from './AssistantStream';
 import { useAssistantStream, useSessionFlags } from './useAssistantStream';
 import ChatView, { type ChatMessageItem } from './ChatView';
+import ShineBorder from './registry/magicui/shine-border';
+import NewChatIcon from './components/ui/NewChatIcon';
+import AgentsView from './AgentsView';
 import ProjectsView from './ProjectsView';
+import SideNav from './Sidebar';
+import DevicesView from './connect/DevicesView';
 import PlannerView from './PlannerView';
-import BooksView from './BooksView';
+import RemoteView from './RemoteView';
+import SearchView from './SearchView';
 import { type TaskItem } from './taskTypes';
 import type { Project } from './api';
 import {
@@ -38,10 +41,13 @@ import { useWakeWord } from './useWakeWord';
 import { useVoiceCall } from './useVoiceCall';
 import PlusMenu, { type Attachment } from './PlusMenu';
 import { useTheme } from './theme';
-import ChatPage from './components/Chat/ChatPage';
 import { TextAnimate } from '@/registry/magicui/text-animate';
 import VoiceAgentOverlay from './components/VoiceAgentOverlay';
 import { ConnectionsPanel } from './components/Connections/ConnectionsPanel';
+import { ResearchDossier } from './components/chat-extras/ResearchDossier';
+import type { ResearchPackage } from './events';
+import { stepTimings } from './events';
+import { fetchProjectConversation } from './api';
 
 /* ─── DASHBOARD GRAPHIC SVGS ────────────────────────────────────────── */
 const CardMiniWave = () => (
@@ -55,7 +61,7 @@ const CardMiniWave = () => (
   </svg>
 );
 
-const GlowingSineWave = ({ color = "#E2E8F0" }: { color?: string }) => (
+const GlowingSineWave = ({ color = "#E7E7E7" }: { color?: string }) => (
   <svg width="100%" height="20" viewBox="0 0 110 22" preserveAspectRatio="none" fill="none" style={{ flex: 1, maxWidth: 70, minWidth: 35, marginLeft: 'auto' }}>
     <path
       d="M2 11 C14 3, 24 19, 36 11 C48 3, 58 19, 70 11 C80 4, 92 18, 104 11"
@@ -83,39 +89,26 @@ const BrainDotMatrix = () => (
         ))
       )}
       {/* Brain Silhouette with Neural Nodes */}
-      <g filter="drop-shadow(0 0 10px rgba(226, 232, 240, 0.35))">
+      <g filter="drop-shadow(0 0 10px rgba(231, 231, 231, 0.35))">
         <path
           d="M48 26 C40 20 30 24 28 34 C24 40 28 48 32 52 C28 58 32 68 40 70 C48 72 54 66 58 60 C62 66 68 72 76 70 C84 68 88 58 84 52 C88 48 92 40 88 34 C86 24 76 20 68 26 C62 20 54 20 48 26 Z"
-          fill="rgba(226, 232, 240, 0.08)"
-          stroke="#E2E8F0"
+          fill="rgba(231, 231, 231, 0.08)"
+          stroke="#E7E7E7"
           strokeWidth="1.4"
           strokeDasharray="3 2"
         />
-        <path d="M58 24 V 72" stroke="#E2E8F0" strokeWidth="1" strokeDasharray="2 2" opacity="0.6" />
+        <path d="M58 24 V 72" stroke="#E7E7E7" strokeWidth="1" strokeDasharray="2 2" opacity="0.6" />
         {/* Nodes */}
-        <circle cx="42" cy="38" r="2.5" fill="#E2E8F0" />
-        <circle cx="74" cy="38" r="2.5" fill="#E2E8F0" />
+        <circle cx="42" cy="38" r="2.5" fill="#E7E7E7" />
+        <circle cx="74" cy="38" r="2.5" fill="#E7E7E7" />
         <circle cx="50" cy="50" r="3" fill="#FFFFFF" />
         <circle cx="66" cy="50" r="3" fill="#FFFFFF" />
-        <circle cx="44" cy="62" r="2.5" fill="#E2E8F0" />
-        <circle cx="72" cy="62" r="2.5" fill="#E2E8F0" />
+        <circle cx="44" cy="62" r="2.5" fill="#E7E7E7" />
+        <circle cx="72" cy="62" r="2.5" fill="#E7E7E7" />
       </g>
     </svg>
   </div>
 );
-
-/* ─── FULL BACKGROUND SHADER GRADIENT + GRAIN ────────────────────────
-   The shader canvas paints the animated gradient; the noise layer sits on
-   top of it (and on top of the frosted overlay) so the grain stays crisp
-   instead of being blurred back into flat colour. */
-const BackgroundAnimation = ({ isDark = true }: { isDark?: boolean; paused?: boolean }) => {
-  return (
-    <>
-      <BackgroundShader isDark={isDark} />
-      <NoiseBackground />
-    </>
-  );
-};
 
 /* ─── NAV DATA ───────────────────────────────────────────────────────
    One rule decides what belongs here: the rail holds things you WORK with,
@@ -138,16 +131,13 @@ const PRIMARY_NAV: NavEntry[] = [
   { name: 'Chat',     icon: MessagesSquare },
   { name: 'Projects', icon: FolderGit2 },
   { name: 'Books',    icon: Library },
+  { name: 'Remote',   icon: MonitorSmartphone },
 ];
 
 /** The icon rail. No labels: each button names itself on hover. */
 const RAIL_NAV: NavEntry[] = [
-  { name: 'Planner',      icon: ListTodo },
-  { name: 'Calendar',     icon: Calendar },
-  { name: 'Memory',       icon: Brain },
-  { name: 'Agents',       icon: Users },
-  { name: 'Automations',  icon: Zap },
-  { name: 'Integrations', icon: Layers },
+  { name: 'Planner',  icon: ListTodo },
+  { name: 'Calendar', icon: Calendar },
 ];
 
 /**
@@ -162,16 +152,17 @@ const RAIL_NAV: NavEntry[] = [
  * still lands on the page that owns the feature now.
  */
 const TAB_ALIASES: Record<string, string> = {
-  Tools: 'Agents',
+  Home:        'Chat',
+  Dashboard:   'Chat',
+  Tools:       'Agents',
+  Tasks:       'Calendar',
   Connections: 'Integrations',
-  Plugins: 'Integrations',
-  Tasks: 'Calendar',
+  Plugins:     'Integrations',
 };
 
 /** The tab an alias should open on arrival, when it is a section of a page. */
 const TAB_ALIAS_SECTION: Record<string, string> = {
   Tools: 'tools',
-  /* Someone who asked for Tasks wants the list, not the week grid. */
   Tasks: 'Agenda',
 };
 
@@ -184,32 +175,42 @@ const resolveTab = (name: string) => TAB_ALIASES[name] ?? name;
  * their own header band and scrolling body, so the content column's padding,
  * width cap and bottom-alignment all work against them.
  */
+/** The bar's destinations, in the order they are read. */
+const NAV_TABS = [
+  { id: 'Chat', label: 'New chat' },
+  { id: 'Projects', label: 'Projects' },
+  { id: 'Agents', label: 'Agents' },
+  { id: 'Calendar', label: 'Calendar' },
+  { id: 'Books', label: 'Search' },
+  { id: 'Remote', label: 'Remote' },
+];
+
 const FULL_BLEED_TABS = new Set([
-  'Planner', 'Projects', 'Calendar', 'Chat', 'Books',
-  'Memory', 'Agents', 'Automations', 'Integrations',
+  'Planner', 'Projects', 'Calendar', 'Chat', 'Books', 'Remote',
+  'Memory', 'Agents', 'Automations', 'Integrations', 'Devices',
 ]);
 
 /* ─── SYSTEM PROCESSES BREAKDOWN DATA ────────────────────────────── */
 const SYSTEM_PROCESSES: Record<string, { name: string; usage: string; color: string }[]> = {
   cpu: [
     { name: 'Vite Dev Server', usage: '11.2%', color: '#F5F5F5' },
-    { name: 'Electron Main Engine', usage: '6.4%', color: '#E2E8F0' },
-    { name: 'Kokoro TTS Inference', usage: '4.1%', color: '#22C55E' },
+    { name: 'Electron Main Engine', usage: '6.4%', color: '#E7E7E7' },
+    { name: 'Kokoro TTS Inference', usage: '4.1%', color: '#9B9B9B' },
     { name: 'System Idle', usage: '78.3%', color: '#666666' },
   ],
   gpu: [
-    { name: 'Gemini 2.5 Pro Inference', usage: '8.5%', color: '#E2E8F0' },
+    { name: 'Gemini 2.5 Pro Inference', usage: '8.5%', color: '#E7E7E7' },
     { name: 'Ferrofluid WebGL Canvas', usage: '3.1%', color: '#F5F5F5' },
-    { name: 'NVENC Video Pipeline', usage: '0.4%', color: '#22C55E' },
+    { name: 'NVENC Video Pipeline', usage: '0.4%', color: '#9B9B9B' },
   ],
   ram: [
-    { name: 'Node.js Worker Runtime', usage: '1.4 GB', color: '#E2E8F0' },
+    { name: 'Node.js Worker Runtime', usage: '1.4 GB', color: '#E7E7E7' },
     { name: 'Electron App Renderer', usage: '820 MB', color: '#B4B4B4' },
     { name: 'OS System Services', usage: '4.1 GB', color: '#666666' },
   ],
   disk: [
-    { name: 'Sakhi Workspace', usage: '12.4 GB', color: '#E2E8F0' },
-    { name: 'Local Model Weights', usage: '8.2 GB', color: '#22C55E' },
+    { name: 'Sakhi Workspace', usage: '12.4 GB', color: '#E7E7E7' },
+    { name: 'Local Model Weights', usage: '8.2 GB', color: '#9B9B9B' },
     { name: 'Cache & Artifact Store', usage: '2.1 GB', color: '#B4B4B4' },
   ],
 };
@@ -256,16 +257,6 @@ const PROFILE_MENU: {
   hint?: string;
   action: (a: ProfileActionArgs) => void;
 }[] = [
-  {
-    label: 'Settings',
-    icon: Settings,
-    action: ({ setActiveTab }) => setActiveTab('Settings'),
-  },
-  {
-    label: 'Memory',
-    icon: Brain,
-    action: ({ setActiveTab }) => setActiveTab('Memory'),
-  },
   {
     label: 'Toggle voice mode',
     icon: Mic,
@@ -462,14 +453,14 @@ const MemorySectionView = ({ messages }: { messages: MessageItem[] }) => {
         <div className="feature-glass-card" style={{ marginBottom: '16px' }}>
           <div className="card-top-row">
             <span className="card-title-text">
-              <Brain size={15} style={{ color: 'var(--accent-blue, #38BDF8)' }} /> Stored Chat Logs (Structured Bullet Points)
+              <Brain size={15} style={{ color: 'var(--accent-blue, #A5A5A5)' }} /> Stored Chat Logs (Structured Bullet Points)
             </span>
             <span className="calendar-date-badge">#Conversations</span>
           </div>
           <ul style={{ listStyleType: 'disc', paddingLeft: '20px', marginTop: '10px', display: 'flex', flexDirection: 'column', gap: '8px' }}>
             {messages.map((m) => (
               <li key={m.id} style={{ fontSize: '13px', lineHeight: '1.5', color: 'var(--text-primary)' }}>
-                <strong style={{ color: m.sender === 'user' ? 'var(--text-primary)' : 'var(--accent-blue, #38BDF8)' }}>
+                <strong style={{ color: m.sender === 'user' ? 'var(--text-primary)' : 'var(--accent-blue, #A5A5A5)' }}>
                   [{m.timestamp}] {m.sender === 'user' ? 'User' : 'Sakhi'}:
                 </strong>{' '}
                 {m.text}
@@ -484,7 +475,7 @@ const MemorySectionView = ({ messages }: { messages: MessageItem[] }) => {
           <div key={m.id} className="feature-glass-card" style={{ position: 'relative' }}>
             <div className="card-top-row">
               <span className="card-title-text">
-                <Brain size={15} style={{ color: 'var(--accent-blue, #38BDF8)' }} /> {m.title}
+                <Brain size={15} style={{ color: 'var(--accent-blue, #A5A5A5)' }} /> {m.title}
               </span>
               <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                 <span className="calendar-date-badge">#{m.tag}</span>
@@ -1093,7 +1084,7 @@ const LM_MODEL_CATEGORIES = [
   {
     category: 'Google Gemini',
     icon: Sparkles,
-    color: '#E2E8F0',
+    color: '#E7E7E7',
     models: [
       { id: 'Gemini 3.6 Flash', desc: 'Next-gen experimental Flash model with ultra-low latency & multimodal vision', badge: 'Flash' },
       { id: 'Gemini 3.1 Pro', desc: 'Advanced reasoning & complex problem solving engine', badge: 'Reasoning' },
@@ -1104,7 +1095,7 @@ const LM_MODEL_CATEGORIES = [
   {
     category: 'Anthropic Claude',
     icon: Cpu,
-    color: '#F59E0B',
+    color: '#A6A6A6',
     models: [
       { id: 'Claude 3.5 Sonnet', desc: 'Industry-leading code generation & complex analytical writing', badge: 'Best Coding' },
       { id: 'Claude 3.5 Haiku', desc: 'Blazing fast responses for rapid conversation flow', badge: 'Ultra Fast' },
@@ -1114,7 +1105,7 @@ const LM_MODEL_CATEGORIES = [
   {
     category: 'OpenAI',
     icon: Zap,
-    color: '#E2E8F0',
+    color: '#E7E7E7',
     models: [
       { id: 'GPT-4o', desc: 'Omni multimodal intelligence for code, math & general tasks', badge: 'Omni' },
       { id: 'GPT-4o-mini', desc: 'Fast, lightweight GPT model for daily tasks', badge: 'Mini' },
@@ -1124,7 +1115,7 @@ const LM_MODEL_CATEGORIES = [
   {
     category: 'OpenRouter & DeepSeek',
     icon: Globe,
-    color: '#3B82F6',
+    color: '#7B7B7B',
     models: [
       { id: 'DeepSeek R1', desc: 'Open-weights reasoning model with chain-of-thought processing', badge: 'Open Reasoning' },
       { id: 'DeepSeek V3', desc: 'High-speed Mixture-of-Experts (MoE) model', badge: 'MoE' },
@@ -1190,7 +1181,7 @@ const WAKE_REPLIES = ['Yes?', "I'm here.", 'Yes, boss?', 'Go ahead.'];
 
 /* ─── MAIN APP ─────────────────────────────────────────────────────── */
 export const App = () => {
-  const [activeTab, setActiveTabRaw] = useState('Home');
+  const [activeTab, setActiveTabRaw] = useState('Chat');
   /* Which tab of a multi-tab workspace to open on arrival. Only set when the
      caller asked for a retired destination that is now a section of a page. */
   const [tabSection, setTabSection] = useState<string | undefined>(undefined);
@@ -1203,12 +1194,26 @@ export const App = () => {
    * through to the Home branch and looking like a dead link.
    */
   const setActiveTab = useCallback((name: string) => {
-    setActiveTabRaw(resolveTab(name));
+    const resolved = resolveTab(name);
+    setActiveTabRaw(resolved);
     setTabSection(TAB_ALIAS_SECTION[name]);
+    if (resolved !== 'Settings') setSettingsCategory(undefined);
   }, []);
+  /* The account menu deep-links into Settings, so the category it wants has
+     to survive the tab change that opens the page. */
+  const [settingsCategory, setSettingsCategory] = useState<string | undefined>(undefined);
+  const openSettings = useCallback((category?: string) => {
+    setSettingsCategory(category);
+    setActiveTab('Settings');
+  }, [setActiveTab]);
   /* The project a turn belongs to. Null means the global workspace, whose
      memories apply everywhere. */
   const [activeProject, setActiveProject] = useState<Project | null>(null);
+  /* A question asked from the Projects page, held until the project it
+     belongs to has actually been made active. Sending it inline would run on
+     the previous render's `activeProject`, so the turn would be filed against
+     the project you just navigated away from — or none at all. */
+  const [pendingAsk, setPendingAsk] = useState<string | null>(null);
   /* One task list behind the planner, so the rail, the grid and the strips
      never disagree about what is due. */
   const [plannerTasks, setPlannerTasks] = useState<TaskItem[]>([]);
@@ -1221,6 +1226,14 @@ export const App = () => {
   const [mounted, setMounted] = useState(false);
   const [leftSidebarOpen, setLeftSidebarOpen] = useState(true);
   const [isVoiceModeActive, setIsVoiceModeActive] = useState(false);
+  /**
+   * How the current voice session began. A wake word means the user is in
+   * another app and called out — Sakhi answers in the floating overlay over
+   * that app, not by filling her own window. The mic button means they are
+   * here, in the app.
+   */
+  const [voiceOrigin, setVoiceOrigin] = useState<'wake' | 'app'>('app');
+  useEffect(() => { if (!isVoiceModeActive) setVoiceOrigin('app'); }, [isVoiceModeActive]);
   const [voiceTranscript, setVoiceTranscript] = useState('');
   const [isCalendarOpen, setIsCalendarOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
@@ -1282,9 +1295,33 @@ export const App = () => {
     { id: 't4', title: 'Review Local LLM Response Latency', time: '03:30 PM', priority: 'low', completed: false },
   ]);
   const profileRef = useRef<HTMLDivElement>(null);
+  const chatMenuRef = useRef<HTMLDivElement>(null);
+  const [chatMenuOpen, setChatMenuOpen] = useState(false);
+  const [historyDrawerOpen, setHistoryDrawerOpen] = useState(false);
+
+  /* Time of day, resolved once per render of the home screen. Not state:
+     nobody sits on this screen through a boundary, and a timer to catch the
+     one who does would repaint the app every minute for a word. */
+  const greeting =
+    new Date().getHours() < 12 ? 'Good morning'
+      : new Date().getHours() < 17 ? 'Good afternoon'
+      : 'Good evening';
+
+  useEffect(() => {
+    const handleClickOutside = (e: MouseEvent) => {
+      if (chatMenuRef.current && !chatMenuRef.current.contains(e.target as Node)) {
+        setChatMenuOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', handleClickOutside);
+    return () => document.removeEventListener('mousedown', handleClickOutside);
+  }, []);
+
   /* Starts empty. A pre-seeded greeting looked like the assistant had already
      spoken; the chat view shows its own idle state instead. */
   const [messages, setMessages] = useState<ChatMessageItem[]>([]);
+  /** Set after Sakhi speaks a question back; the next dictated phrase is the answer. */
+  const awaitingAnswer = useRef(false);
 
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
@@ -1295,6 +1332,65 @@ export const App = () => {
   const [isSending, setIsSending] = useState(false);
   const [turnStartedAt, setTurnStartedAt] = useState(0);
   const [conversationId, setConversationId] = useState<string | undefined>();
+
+  /* ── Separate threads ──────────────────────────────────────────────
+     The main chat and every project each keep their own conversation. Only
+     one is on screen at a time; the others wait in `threadsRef`. A project's
+     thread used to be the main chat with a project flag set, so opening a
+     project replaced whatever you were chatting about, and "New chat" kept
+     writing into the project you had last opened.
+
+     `threadKey` is 'global' for the main chat or a project id. Switching is
+     done imperatively (not in an effect) so the thread being left is saved
+     with the messages it actually had, before anything clears them. */
+  const [threadKey, setThreadKey] = useState<string>('global');
+  const threadKeyRef = useRef('global');
+  const threadsRef = useRef<Record<string, { messages: ChatMessageItem[]; conversationId?: string }>>({});
+  /** Which thread the running turn belongs to, so its reply lands there. */
+  const turnThread = useRef('global');
+  const liveThread = useRef<{ messages: ChatMessageItem[]; conversationId?: string }>({ messages: [] });
+  liveThread.current = { messages, conversationId };
+
+  const switchThread = useCallback((next: string): string | undefined => {
+    const prev = threadKeyRef.current;
+    if (prev === next) return liveThread.current.conversationId;
+    threadsRef.current[prev] = { ...liveThread.current };
+    const stored = threadsRef.current[next];
+    threadKeyRef.current = next;
+    setThreadKey(next);
+    setMessages(stored?.messages ?? []);
+    setConversationId(stored?.conversationId);
+    liveThread.current = { messages: stored?.messages ?? [], conversationId: stored?.conversationId };
+    /* A project opened for the first time since launch: bring back its last
+       conversation from the local database. */
+    if (!stored && next !== 'global') {
+      void fetchProjectConversation(next).then((r) => {
+        if (threadKeyRef.current !== next || !r.conversationId) return;
+        const restored: ChatMessageItem[] = r.messages.map((m) => ({
+          id: m.id,
+          sender: m.role === 'user' ? 'user' : 'assistant',
+          text: m.content,
+          timestamp: new Date(m.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          ...(m.role === 'assistant' && m.model ? { meta: { model: m.model } } : {}),
+        }));
+        setMessages((cur) => (cur.length ? cur : restored));
+        setConversationId((cur) => cur ?? r.conversationId ?? undefined);
+      });
+    }
+    return stored?.conversationId;
+  }, []);
+
+  /** Adds a finished reply to the thread its turn was asked in — even if the
+      user has since moved to another thread. */
+  const appendToTurn = useCallback((m: ChatMessageItem) => {
+    const key = turnThread.current;
+    if (key === threadKeyRef.current) {
+      setMessages((prev) => [...prev, m]);
+    } else {
+      const t = threadsRef.current[key] ?? { messages: [] };
+      threadsRef.current[key] = { ...t, messages: [...t.messages, m] };
+    }
+  }, []);
   const requestId = useRef<string | null>(null);
   /** True while a turn we started is still owed an answer. */
   const pendingTurn = useRef(false);
@@ -1307,9 +1403,16 @@ export const App = () => {
      real turn starts again. */
   const [forceIdle, setForceIdle] = useState(false);
   const busy = !forceIdle && (isSending || session.active);
+  const busyRef = useRef(busy);
+  busyRef.current = busy;
 
   useEffect(() => {
-    if (session.conversationId) setConversationId(session.conversationId);
+    if (!session.conversationId) return;
+    if (turnThread.current === threadKeyRef.current) setConversationId(session.conversationId);
+    else {
+      const t = threadsRef.current[turnThread.current] ?? { messages: [] };
+      threadsRef.current[turnThread.current] = { ...t, conversationId: session.conversationId };
+    }
   }, [session.conversationId]);
 
   /* The first event of a turn closes the send gap. */
@@ -1362,16 +1465,18 @@ export const App = () => {
     const text = session.response.trim();
     const failed = steps.filter(s => s.status === 'failed');
 
-    setMessages(prev => [
-      ...prev,
-      {
+    appendToTurn({
         id: `a${Date.now()}`,
         sender: 'assistant',
         text:
           text ||
-          (failed.length
+          (session.artifacts.length
+            ? (session.artifacts.length === 1 ? `Here is ${session.artifacts[0].name}.` : `Here are ${session.artifacts.length} files.`)
+            : failed.length
             ? `I could not finish that — ${failed.map(f => f.title).join(', ')} did not run.`
-            : 'The turn ended without a reply. Check that the selected model is available.'),
+            : steps.length
+              ? `Completed ${steps.length} step${steps.length > 1 ? 's' : ''}, but the model did not generate a reply. Try asking again or switching models.`
+              : 'The turn ended without a reply. Check that the selected model is available.'),
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         ...(steps.length ? { steps } : {}),
         meta: {
@@ -1380,9 +1485,26 @@ export const App = () => {
           duration: session.duration,
           tokens: session.tokens,
         },
-        ...(text ? {} : { error: true }),
-      },
-    ]);
+        ...(text || session.artifacts.length ? {} : { error: true }),
+        ...(session.clarify?.choices.length ? { choices: session.clarify.choices, question: session.clarify.question } : {}),
+        ...(session.research ? { research: session.research } : {}),
+        ...(session.artifacts.length ? { artifacts: session.artifacts } : {}),
+        ...(turnStartedAt ? { timings: stepTimings(session.stages, turnStartedAt, Date.now(), session.respondedAt) } : {}),
+    });
+
+    /* Sakhi asked something back ("which Chrome profile?"). Say it out loud
+       and then listen for the answer, so it can be given the way a person
+       would give it — by speaking — as well as by tapping a choice or typing.
+       A voice call does both already: it speaks every reply and then listens. */
+    if (session.clarify && !wasStopped && !isVoiceModeActive) {
+      const question = session.clarify.spoken ?? session.clarify.question;
+      void speakNow(question)
+        .catch(() => { /* the question is on screen; synthesis failing is not fatal */ })
+        .finally(() => {
+          awaitingAnswer.current = true;
+          if (!dictation.recording) void dictation.start();
+        });
+    }
   }, [session.active, session.response, session.toolOrder, session.tools, session.stages.length,
       session.model, session.provider, session.duration, session.tokens]);
 
@@ -1435,7 +1557,9 @@ export const App = () => {
      Disabled while the call is open rather than competing for the mic. */
   const wake = useWakeWord(!isVoiceModeActive, () => {
     setVoiceTranscript('');
+    setVoiceOrigin('wake');
     setIsVoiceModeActive(true);
+    void (window as any).sakhi?.showWidget?.();
     /* Answer out loud straight away. Opening a window silently leaves the
        user waiting to find out whether they were heard at all. */
     void speakNow(WAKE_REPLIES[Math.floor(Math.random() * WAKE_REPLIES.length)]);
@@ -1456,6 +1580,12 @@ export const App = () => {
   const handleSendMessage = async (textOverride?: string) => {
     const text = (textOverride !== undefined ? textOverride : chatInput).trim();
     if (!text) return;
+
+    /* Answered by tapping or typing instead of speaking: stop listening for it. */
+    if (awaitingAnswer.current) {
+      awaitingAnswer.current = false;
+      dictation.stop();
+    }
 
     /* Answer a pending consent question in words.
        Sakhi asks "shall I go ahead?" and then waits behind a card with two
@@ -1489,7 +1619,15 @@ export const App = () => {
 
     if (busy) return;
 
-    setActiveTab('Chat');
+    /* Asked inside an open project: it stays there, in that project's
+       thread. Asked from anywhere else: it goes to the main chat. */
+    const inProject = activeTab === 'Projects' && threadKeyRef.current !== 'global';
+    let convoForTurn = conversationId;
+    if (!inProject) {
+      if (threadKeyRef.current !== 'global') convoForTurn = switchThread('global');
+      setActiveTab('Chat');
+    }
+    turnThread.current = threadKeyRef.current;
     setLeftSidebarOpen(false);
 
     setMessages(prev => [
@@ -1509,11 +1647,17 @@ export const App = () => {
     stopped.current = false;
     pendingTurn.current = true;
 
-    // Reset current session state before starting new turn
+    /* Reset the session for the new turn.
+
+       The id is whatever we already hold, or nothing — never a locally minted
+       `c_<timestamp>`. Inventing one here put a value into state that the
+       backend had no row for, and the next turn sent it back as the
+       conversation to load history from. The backend settles the id and says
+       what it is; until it does, this stays empty. */
     push({
       type: 'conversation.started',
       payload: {
-        conversationId: conversationId || 'c_' + Date.now(),
+        conversationId: convoForTurn,
         provider: backendProvider(getSelected()),
         model: getSelected()?.id,
       },
@@ -1524,30 +1668,32 @@ export const App = () => {
     const picked = getSelected();
     const res = await sendChat({
       message: text,
-      conversationId,
+      conversationId: convoForTurn,
       provider: backendProvider(picked),
       model: picked?.id,
-      projectId: activeProject?.id,
+      projectId: turnThread.current !== 'global' ? turnThread.current : undefined,
+      deepResearch: webSearch,
     });
 
     if (!res.ok) {
       pendingTurn.current = false;
       setIsSending(false);
-      setMessages(prev => [
-        ...prev,
-        {
-          id: `e${Date.now()}`,
-          sender: 'assistant',
-          text: res.error ?? 'The request could not be sent.',
-          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-          error: true,
-        },
-      ]);
+      appendToTurn({
+        id: `e${Date.now()}`,
+        sender: 'assistant',
+        text: res.error ?? 'The request could not be sent.',
+        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+        error: true,
+      });
       return;
     }
 
     requestId.current = res.requestId ?? null;
   };
+
+  /* The latest send function, for callbacks created before this render. */
+  const handleSendRef = useRef(handleSendMessage);
+  handleSendRef.current = handleSendMessage;
 
   /**
    * Stops the running turn.
@@ -1576,8 +1722,17 @@ export const App = () => {
    */
   const dictation = useDictation({
     offline: isOfflineMode,
-    onFinal: (said) =>
-      setChatInput((prev) => (prev ? `${prev.replace(/\s+$/, '')} ${said}` : said)),
+    onFinal: (said) => {
+      /* The answer to a question Sakhi just asked is sent as soon as it is
+         heard — waiting for a Send press would make a spoken answer pointless. */
+      if (awaitingAnswer.current) {
+        awaitingAnswer.current = false;
+        dictation.stop();
+        void handleSendMessage(said);
+        return;
+      }
+      setChatInput((prev) => (prev ? `${prev.replace(/\s+$/, '')} ${said}` : said));
+    },
   });
 
   /* Real microphone loudness, so the waveform reflects the room rather than
@@ -1636,6 +1791,20 @@ export const App = () => {
     onUtterance: async (text) => {
       await handleSendMessage(text);
     },
+    /* Spoken over a running task — "stop", "no, open Notepad instead":
+       cancel what is running, then do the new thing. A bare stop just stops. */
+    onInterrupt: async (text) => {
+      await handleStop();
+      if (/^(?:stop|cancel|wait|hold on|never ?mind|forget (?:it|that)|no|nope)[\s.!]*$/i.test(text.trim())) {
+        void speakNow('Stopped.').catch(() => {});
+        return;
+      }
+      /* The cancelled turn has to finish closing before the next one opens,
+         or its late "completed" event would end the new turn early. */
+      const until = Date.now() + 3000;
+      while (busyRef.current && Date.now() < until) await new Promise((r) => setTimeout(r, 100));
+      await handleSendRef.current(text);
+    },
   });
 
   /**
@@ -1658,25 +1827,37 @@ export const App = () => {
   }, []);
 
   /**
-   * Auto-disappear after 5 seconds of inactivity.
+   * Put the overlay away after ten quiet seconds.
+   *
+   * "Quiet" means nothing happened: no words heard (even partial ones), no
+   * reply streaming, no tool running, nothing waiting for permission. Each of
+   * those resets the clock, so she never vanishes mid-task or while being
+   * spoken to — only once the user has genuinely stopped. She then goes back
+   * to listening for her name alone.
    */
+  const IDLE_MS = 10_000;
+  const lastActivity = useRef(Date.now());
+  const toolsRunning = Object.values(session.tools).some((t) => t.status === 'running');
   useEffect(() => {
-    const api = (window as any).sakhi;
-    if (!api?.hideWidget) return;
-    
-    if (call.state === 'idle') {
-      const timer = setTimeout(() => {
-        const activeTools = Object.values(session.tools).filter(
-          (t) => t.status === 'running'
-        );
-        if (activeTools.length === 0) {
-          api.hideWidget();
-          setIsVoiceModeActive(false);
-        }
-      }, 5000);
-      return () => clearTimeout(timer);
-    }
-  }, [call.state, session.tools]);
+    lastActivity.current = Date.now();
+  }, [call.state, call.partial, call.heard, session.response, session.active, toolsRunning, session.permissions.length]);
+  useEffect(() => {
+    if (!isVoiceModeActive) return;
+    const t = window.setInterval(() => {
+      const quiet =
+        (call.state === 'idle' || call.state === 'listening') &&
+        !call.partial &&
+        !session.active &&
+        !toolsRunning &&
+        !session.permissions.length;
+      if (quiet && Date.now() - lastActivity.current >= IDLE_MS) {
+        void (window as any).sakhi?.hideWidget?.();
+        setIsVoiceModeActive(false);
+      }
+    }, 500);
+    return () => window.clearInterval(t);
+  }, [isVoiceModeActive, call.state, call.partial, session.active, toolsRunning, session.permissions.length]);
+
   const stoodDownFor = useRef<string | null>(null);
   useEffect(() => {
     const api = (window as any).sakhi;
@@ -1732,8 +1913,15 @@ export const App = () => {
     const show = () => void api.showWidget?.();
     const hide = () => void api.hideWidget?.();
 
+    /* Called by name from another app: the overlay IS the conversation,
+       wherever the user is, until it goes idle. */
+    if (voiceOrigin === 'wake') {
+      show();
+      return;
+    }
+
     // document.hasFocus() covers the case where the app was already in the
-    // background when voice mode opened (a wake word, typically).
+    // background when voice mode opened.
     if (document.hasFocus()) hide(); else show();
 
     window.addEventListener('blur', show);
@@ -1742,7 +1930,7 @@ export const App = () => {
       window.removeEventListener('blur', show);
       window.removeEventListener('focus', hide);
     };
-  }, [isVoiceModeActive]);
+  }, [isVoiceModeActive, voiceOrigin]);
 
   useEffect(() => {
     const api = (window as any).sakhi;
@@ -1753,11 +1941,27 @@ export const App = () => {
 
     api.updateWidget({
       state: call.state,
-      you: lastUser?.text ?? '',
-      sakhi: lastBot?.text ?? '',
+      /* The words being spoken right now — the live transcript. */
+      partial: call.partial ?? '',
+      you: call.heard || lastUser?.text || '',
+      /* The reply as it streams, falling back to the last finished one. */
+      sakhi: session.response || lastBot?.text || '',
+      agent: session.agent && session.agent !== 'planner' ? session.agent : undefined,
       isDark: applied === 'dark',
     });
-  }, [isVoiceModeActive, call.state, messages, applied]);
+  }, [isVoiceModeActive, call.state, call.partial, call.heard, session.response, session.agent, messages, applied]);
+
+  /* The overlay's chat box and close button, forwarded by the main process. */
+  useEffect(() => {
+    const api = (window as any).sakhi;
+    if (!api?.onWidgetChat) return;
+    const offChat = api.onWidgetChat((text: string) => {
+      lastActivity.current = Date.now();
+      void handleSendMessage(text);
+    });
+    const offDismiss = api.onWidgetDismiss?.(() => setIsVoiceModeActive(false));
+    return () => { offChat?.(); offDismiss?.(); };
+  });
 
   /* A call reads the answer straight off the event stream as it arrives — see
      the `reply` prop on useVoiceCall — so there is nothing to hand it once the
@@ -1802,6 +2006,18 @@ export const App = () => {
     setVoiceTranscript(call.partial || call.heard || '');
   }, [call.partial, call.heard, isVoiceModeActive]);
 
+  /* Flush a question queued from the Projects page. Running it from an
+     effect means `activeProject` is already the project that was asked
+     about, which is the whole point of asking from there. */
+  useEffect(() => {
+    if (!pendingAsk) return;
+    const text = pendingAsk;
+    setPendingAsk(null);
+    void handleSendMessage(text);
+    // handleSendMessage is rebuilt every render; re-running on it would loop.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pendingAsk, activeProject?.id]);
+
   const handleStop = async () => {
     if (!pendingTurn.current && !isSending) return;
     stopped.current = true;
@@ -1832,223 +2048,290 @@ export const App = () => {
     push({ id: `d${id}`, type: 'notice.dismissed', timestamp: Date.now(), payload: { id } });
   };
 
-  return (
-    <div className={`app-shell ${mounted ? 'app-mounted' : ''} ${activeTab === 'Chat' ? 'app-shell--chat-active' : ''}`}
-      style={{
-        position: 'relative', // Needed so the absolute GradientWaves sits nicely
-        background: 'transparent'
-      }}>
-      {/* No background canvas here. Section 3: the room has one light, and it
-          is mounted on .app-shell::before. A second animated source fought it. */}
+  /* ── The composer, built once and placed twice ──────────────────────
+     Home's dashboard puts it in the right-hand column under the detail
+     panel; every other screen keeps it in the centred column. It is a
+     hundred and thirty lines of dictation state, menus and send logic, so
+     it is built here as one node rather than written out at both sites and
+     left to drift apart. */
+  /* The map replaces the whole Home screen while the thread is empty. Once a
+     question has been asked the answer is the thing to read, so the greeting
+     and the centred composer come back. */
+  /* The bell counts things that are actually late, read from the calendar
+     store the dashboard and the calendar page both use. A bell that always
+     shows a dot is a bell nobody looks at. */
+  const alertCount = useMemo(() => {
+    try {
+      const raw = localStorage.getItem('sakhi.calendar.v2');
+      const rows = raw ? JSON.parse(raw) : [];
+      if (!Array.isArray(rows)) return 0;
+      const d = new Date();
+      const today = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+      return rows.filter((r: { date: string; status: string; kind: string }) =>
+        r.date < today && r.status !== 'Completed' && r.status !== 'Cancelled'
+        && (r.kind === 'Task' || r.kind === 'Deadline')).length;
+    } catch {
+      return 0;
+    }
+  }, [activeTab]);
 
-      {/* ══════════ HEADER (7.3) ══════════ */}
-      <header className="app-header">
-        {/* 7.2 — the logo is one of the three permitted accent elements. */}
-        <div className="logo-mark" title="Sakhi">
-          <img src={logoImg} alt="Sakhi" />
+  const composerNode = (
+    <div
+      className={`composer stagger-3 ${composerFocused ? 'composer--focused' : ''} ${
+        dictation.recording ? 'composer--recording' : ''
+      }`}
+    >
+      {/* The travelling border.
+
+          This was a WebGL shader (PulsatingBorder) until the glow came off
+          it. Once softness, bloom and smoke were all zero the shader was
+          drawing a plain hairline — a full GPU canvas, a ResizeObserver and
+          a scroll listener, for something two masked gradients do. ShineBorder
+          is that, in CSS, and it runs on the same three hues.
+
+          `glow` is off for the same reason the shader's bloom was: this
+          surface wants a line and nothing else. */}
+      <ShineBorder
+        className="composer-shine"
+        shineColor={["#F9A8D4", "#FFFFFF", "#7DD3FC"]}
+        borderRadius={32}
+        borderWidth={1}
+        duration={9}
+        glow={false}
+      />
+      {/* Dictation transcript above the input/footer */}
+      {dictation.recording && (
+        <div className="cv-dictation-top" style={{ padding: '8px 12px 0 12px', color: dictation.recording ? 'rgba(255, 255, 255, 0.6)' : '#FFF', fontSize: '14px', lineHeight: '1.5', whiteSpace: 'pre-wrap', wordBreak: 'break-word', transition: 'color 0.3s ease' }}>
+          {chatInput ? (
+            <span>{chatInput}</span>
+          ) : (
+            <span style={{ opacity: 0.5, fontStyle: 'italic' }}>Listening...</span>
+          )}
         </div>
+      )}
 
-        {/* The four places you work. Everything else is in the rail. */}
-        <nav className="nav-pill shine shine--pill" aria-label="Primary">
-          {PRIMARY_NAV.map(({ name, icon: Icon, label }) => (
-            <button
-              key={name}
-              type="button"
-              className={`nav-pill-item ${activeTab === name ? 'nav-pill-item--active ring-active' : ''}`}
-              onClick={() => setActiveTab(name)}
-              aria-current={activeTab === name ? 'page' : undefined}
-            >
-              <Icon size={18} strokeWidth={1.5} aria-hidden="true" />
-              <span>{label ?? name}</span>
-            </button>
-          ))}
-        </nav>
+      {/* The hint row that used to sit here explained the routing —
+          which is machinery, not something the person typing needs
+          to act on, and it pushed the field down the bar. */}
+      <div className="cv-input-stack">
+        {!dictation.recording && (
+          <textarea
+            ref={textareaRef}
+            className="composer-input"
+            placeholder="What's on your mind?"
+            rows={2}
+            value={chatInput}
+            onChange={e => setChatInput(e.target.value)}
+            onKeyDown={e => {
+              if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                handleSendMessage();
+              }
+            }}
+            onFocus={() => {
+              setComposerFocused(true);
+            }}
+            onBlur={() => setComposerFocused(false)}
+            aria-label="What's on your mind?"
+          />
+        )}
+      </div>
+      <div className="composer-footer">
+        <PlusMenu
+          onAttach={(a) => setAttachments((prev) => [...prev, ...a])}
+          webSearch={webSearch}
+          onToggleWebSearch={setWebSearch}
+          onOpenSettings={() => setActiveTab('Settings')}
+        />
 
-        <div className="header-right">
-          {/* 7.10 — one container, two targets, only one ever looks active.
-              Selection is a surface lift rather than the accent ring 7.10 asks
-              for: Section 9 caps the view at three accent elements, and the
-              logo, the current location and the primary action already spend
-              them. Section 9 outranks the recipe by its own wording. */}
-          <div className="theme-toggle shine shine--pill">
-            <button
-              type="button"
-              className={`icon-btn icon-btn--40 ${applied === 'light' ? 'icon-btn--selected' : ''}`}
-              onClick={() => setPreference('light')}
-              aria-pressed={applied === 'light'}
-              aria-label="Light theme"
-            >
-              <Sun size={20} strokeWidth={1.5} aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              className={`icon-btn icon-btn--40 ${applied === 'dark' ? 'icon-btn--selected' : ''}`}
-              onClick={() => setPreference('dark')}
-              aria-pressed={applied === 'dark'}
-              aria-label="Dark theme"
-            >
-              <Moon size={20} strokeWidth={1.5} aria-hidden="true" />
-            </button>
+        {/* Mode chip. Deep research is the one mode with a real
+            backend switch behind it, so it is the one shown. */}
+        {!dictation.recording && (
+          <button
+            type="button"
+            className={`mode-chip ${webSearch ? 'mode-chip--on ring-active' : ''}`}
+            onClick={() => setWebSearch(!webSearch)}
+            aria-pressed={webSearch}
+          >
+            <Telescope size={18} strokeWidth={1.5} aria-hidden="true" />
+            <span>Deep research</span>
+          </button>
+        )}
+
+        {dictation.recording && (
+          <div className="composer-center-waveform" style={{ flex: 1, margin: '0 4px', height: 28, display: 'flex', alignItems: 'center' }}>
+            <LiveWaveform
+              active={dictation.recording}
+              processing={dictation.transcribing}
+              level={mic.level}
+              height={28}
+              barWidth={3}
+              barGap={2}
+              sensitivity={4}
+              fadeEdges={false}
+              mode="static"
+              barColor="var(--waveform-color, var(--text-1))"
+            />
           </div>
+        )}
 
-          {/* The reference puts support and notifications here. Sakhi has
-              neither, so the cluster holds the two switches it does have. */}
-          <div className="header-cluster shine shine--pill">
+        <div className="composer-footer-right">
+          {dictation.recording && (
             <button
+              className="icon-btn"
               type="button"
-              className="icon-btn icon-btn--40"
-              onClick={() => setSpeakReplies(v => !v)}
-              aria-pressed={speakReplies}
-              aria-label={speakReplies ? 'Mute spoken replies' : 'Read replies aloud'}
+              onClick={() => { dictation.stop(); setChatInput(''); }}
+              aria-label="Discard transcript"
             >
-              {speakReplies
-                ? <Volume2 size={20} strokeWidth={1.5} aria-hidden="true" />
-                : <VolumeX size={20} strokeWidth={1.5} aria-hidden="true" />}
+              <X size={18} strokeWidth={1.5} aria-hidden="true" />
             </button>
-            <button
-              type="button"
-              className="icon-btn icon-btn--40"
-              onClick={() => {
-                setIsOfflineMode(prev => {
-                  const next = !prev;
-                  if (next && localModels.length > 0 && !selectedModel.includes('(Local)')) {
-                    setSelectedModel(localModels[0]);
-                  }
-                  return next;
-                });
-              }}
-              aria-pressed={isOfflineMode}
-              aria-label={isOfflineMode ? 'Switch to cloud models' : 'Switch to local models'}
-            >
-              {isOfflineMode
-                ? <HardDrive size={20} strokeWidth={1.5} aria-hidden="true" />
-                : <Globe size={20} strokeWidth={1.5} aria-hidden="true" />}
-            </button>
-          </div>
+          )}
+          <button
+            className={`btn-mic ${dictation.recording ? 'active is-recording' : ''}`}
+            type="button"
+            onClick={dictation.toggle}
+            aria-label={dictation.recording ? 'Stop dictation' : 'Dictate into the box'}
+            aria-pressed={dictation.recording}
+          >
+            {dictation.recording
+              ? <Square size={16} strokeWidth={1.5} aria-hidden="true" />
+              : <Mic size={20} strokeWidth={1.5} aria-hidden="true" />}
+          </button>
 
-          <div className="account-wrap" ref={profileRef} style={{ position: 'relative' }}>
-            <button
-              className="avatar"
-              onClick={() => setProfileOpen(o => !o)}
-              aria-haspopup="menu"
-              aria-expanded={profileOpen}
-              aria-label="Account"
-            >
-              SV
-            </button>
-
-            {profileOpen && (
-              <div
-                className="profile-menu"
-                role="menu"
-                style={{ position: 'absolute', right: 0, top: 'calc(100% + 12px)', width: 248, padding: 8, zIndex: 80 }}
-              >
-                <div style={{ display: 'flex', alignItems: 'center', gap: 12, padding: 8 }}>
-                  <div className="avatar avatar--36" style={{ cursor: 'default' }}>SV</div>
-                  <div>
-                    <div className="t-body" style={{ fontWeight: 500 }}>Surya Vignesh</div>
-                    <div className="t-caption">surya@sakhi.ai</div>
-                  </div>
-                </div>
-
-                <div className="profile-menu-sep" />
-
-                {PROFILE_MENU.map(({ label, icon: Icon, hint, action }) => (
-                  <button
-                    key={label}
-                    className="profile-menu-item"
-                    role="menuitem"
-                    onClick={() => {
-                      setProfileOpen(false);
-                      action({ setActiveTab, setIsVoiceModeActive, toggleTheme });
-                    }}
-                  >
-                    <Icon size={16} strokeWidth={1.5} aria-hidden="true" />
-                    <span>{label}</span>
-                    {hint && <span className="profile-menu-hint">{hint}</span>}
-                  </button>
-                ))}
-              </div>
-            )}
-          </div>
-        </div>
-      </header>
-
-      <div className="app-columns">
-        {/* ══════════ LEFT RAIL (7.4) — bare column, not a panel ══════════ */}
-        <nav className="sidebar app-rail" aria-label="Secondary navigation">
-          <div className="rail-group rail-group--top">
-            {RAIL_NAV.map(({ name, icon: Icon, label }) => (
+          {!dictation.recording && (
+            <>
               <button
-                key={name}
+                className={`btn-mic ${isVoiceModeActive ? 'active' : ''}`}
                 type="button"
-                className={`icon-btn ${activeTab === name ? 'icon-btn--active ring-active' : ''}`}
-                onClick={() => setActiveTab(name)}
-                aria-current={activeTab === name ? 'page' : undefined}
-                aria-label={label ?? name}
-                data-label={label ?? name}
+                onClick={() => setIsVoiceModeActive(!isVoiceModeActive)}
+                aria-label="Hands-free voice conversation"
+                aria-pressed={isVoiceModeActive}
               >
-                <Icon size={20} strokeWidth={1.5} aria-hidden="true" />
+                <AudioLines size={20} strokeWidth={1.5} aria-hidden="true" />
               </button>
-            ))}
-          </div>
+              <button
+                className="btn-send"
+                type="button"
+                onClick={() => handleSendMessage()}
+                disabled={!chatInput.trim()}
+                aria-label="Send message"
+              >
+                <SendHorizontal size={18} strokeWidth={1.5} aria-hidden="true" />
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
 
-          <div className="rail-group rail-group--foot">
-            <button
-              type="button"
-              className={`icon-btn ${isVoiceModeActive ? 'icon-btn--active ring-active' : ''}`}
-              onClick={() => setIsVoiceModeActive(v => !v)}
-              aria-pressed={isVoiceModeActive}
-              aria-label="Voice mode"
-              data-label="Voice mode"
-            >
-              <AudioLines size={20} strokeWidth={1.5} aria-hidden="true" />
-            </button>
-            <button
-              type="button"
-              className={`icon-btn ${activeTab === 'Settings' ? 'icon-btn--active ring-active' : ''}`}
-              onClick={() => setActiveTab('Settings')}
-              aria-current={activeTab === 'Settings' ? 'page' : undefined}
-              aria-label="Settings"
-              data-label="Settings"
-            >
-              <Settings2 size={20} strokeWidth={1.5} aria-hidden="true" />
-            </button>
-          </div>
-        </nav>
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
+    try {
+      return localStorage.getItem('sakhi.sidebar.collapsed') === 'true';
+    } catch {
+      return false;
+    }
+  });
+  const [researchPanelOpen, setResearchPanelOpen] = useState(false);
+  const [researchData, setResearchData] = useState<ResearchPackage | null>(null);
 
-      {/* ══════════ MAIN COLUMN ══════════ */}
-      <main className="main-col">
-        <div className="panel shine">
-          {/* The panel header. Page name on the left, the controls that act on
-              this page on the right — the model picker included, since which
-              model answers is a property of the conversation, not of the app.
-              Calendar and Planner render their own header band, so they get
-              the bare panel rather than two stacked headers. */}
-          {activeTab !== 'Calendar' && activeTab !== 'Planner' && (
+  /* Opens the dossier for the research package behind a message. A message
+     that was not researched has nothing to show, so nothing opens — the old
+     panel filled that case with sample data, which read as real. */
+  const handleOpenResearchDetail = useCallback((detail: any) => {
+    const pkg: ResearchPackage | undefined = detail?.research ?? session.research;
+    if (!pkg) return;
+    setResearchData(pkg);
+    setSidebarCollapsed(true);
+    setResearchPanelOpen(true);
+  }, [session.research]);
+
+  /** The chat surface, shared by the main chat and each project's workspace. */
+  const renderChatView = (bare = false) => (
+    <ChatView
+      bare={bare}
+      messages={messages}
+      session={session}
+      busy={busy}
+      startedAt={turnStartedAt}
+      connected={conn === 'open'}
+      offlineMode={isOfflineMode}
+      chatInput={chatInput}
+      setChatInput={setChatInput}
+      onSend={handleSendMessage}
+      onStop={handleStop}
+      onPermission={handlePermission}
+      onDismissNotice={dismissNotice}
+      logoSrc={logoImg}
+      textareaRef={textareaRef}
+      composerFocused={composerFocused}
+      setComposerFocused={setComposerFocused}
+      voiceActive={isVoiceModeActive}
+      onToggleVoice={() => setIsVoiceModeActive(!isVoiceModeActive)}
+      onAttach={(a) => setAttachments((prev) => [...prev, ...a])}
+      webSearch={webSearch}
+      onToggleWebSearch={setWebSearch}
+      onOpenSettings={() => setActiveTab('Settings')}
+      activeProject={threadKey !== 'global' ? activeProject : null}
+      /* A contextual thread is filed against the conversation the
+         passage was in, and runs on the model the user picked — so
+         both have to reach the selection assistant inside ChatView. */
+      conversationId={conversationId}
+      model={getSelected()?.id}
+      provider={backendProvider(getSelected())}
+      onOpenResearchDetail={handleOpenResearchDetail}
+    />
+  );
+
+  const handleSidebarTab = (tabId: string) => {
+    if (tabId === 'Chat') {
+      /* "New chat" is the main chat. The previous one is already saved in the
+         local database turn by turn; a project's thread is left untouched. */
+      switchThread('global');
+      setMessages([]);
+      setConversationId(undefined);
+      setChatInput('');
+      setAttachments([]);
+      stopSpeaking();
+      setActiveTab('Chat');
+      setLeftSidebarOpen(false);
+    } else {
+      setActiveTab(tabId);
+    }
+  };
+
+  return (
+    <div className={`app-shell ${mounted ? 'app-mounted' : ''}`}>
+      {/* One column of chrome and nothing above the content. The nav carries
+          what the top bar used to: brand, destinations, theme, notifications,
+          settings and sign-out. */}
+      <div className="app-columns">
+        <SideNav
+          tabs={NAV_TABS}
+          activeTab={activeTab}
+          onTab={handleSidebarTab}
+          theme={applied}
+          onToggleTheme={toggleTheme}
+          onOpenSettings={openSettings}
+          collapsed={sidebarCollapsed}
+          onToggleCollapse={setSidebarCollapsed}
+        />
+
+        <main className="app-main-panel">
+          <div className="panel" style={{ height: '100%', display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+          {/* The panel header — the model picker and the chat menu — belongs
+              to the pages that chat. Device, remote and other section pages
+              carry their own headers and had these two buttons floating over
+              them for no reason. */}
+          {(activeTab === 'Chat' || activeTab === 'Projects') && (
             <div className="panel-head">
               {/* Section pages write their own heading, and a fuller one — the
                   panel would otherwise stack "Agents" above "AI Agents". */}
-              {(activeTab === 'Home' || activeTab === 'Chat') && (
-                <h1 className="panel-title">{activeTab === 'Home' ? 'Sakhi' : 'AI Chat'}</h1>
-              )}
+              {/* The dashboard says the brand in the top bar and greets you
+                  in 50px type immediately below; a third "Sakhi" between the
+                  two was the same word three times in 90 pixels. */}
+              {/* AI Chat heading removed per user request */}
               <div className="panel-head-actions" ref={modelRef}>
-                {/* Followed the History panel out of the right column — it is
-                    the one action that panel carried that still has work to do. */}
-                {(activeTab === 'Home' || activeTab === 'Chat') && messages.length > 0 && (
-                  <button
-                    type="button"
-                    className="pill-action"
-                    onClick={() => {
-                      setMessages([]);
-                      setConversationId(undefined);
-                      setChatInput('');
-                    }}
-                  >
-                    <Plus size={16} strokeWidth={1.5} aria-hidden="true" />
-                    <span>New chat</span>
-                  </button>
-                )}
                 <ModelSelector
                   onChange={(m) => {
                     setSelectedModel(m.name);
@@ -2056,14 +2339,50 @@ export const App = () => {
                     setIsOfflineMode(m.provider === 'local');
                   }}
                 />
-                <button
-                  type="button"
-                  className="icon-btn icon-btn--40"
-                  onClick={() => setModelModalOpen(true)}
-                  aria-label="Model and provider hub"
-                >
-                  <MoreVertical size={20} strokeWidth={1.5} aria-hidden="true" />
-                </button>
+                <div className="chat-menu-wrap" ref={chatMenuRef} style={{ position: 'relative' }}>
+                  <button
+                    type="button"
+                    className="icon-btn icon-btn--40"
+                    onClick={() => setChatMenuOpen(o => !o)}
+                    aria-label="Chat options"
+                    data-label="Options"
+                  >
+                    <MoreVertical size={20} strokeWidth={1.5} aria-hidden="true" />
+                  </button>
+
+                  {/* Its own class, not `.profile-menu` with inline patches.
+
+                        That class is written for the sidebar foot: bottom-
+                        anchored, `left: 0; right: 0; width: 100%`. Overriding
+                        only `right` and `top` inline left `left: 0` in force,
+                        so the 220px box grew rightwards from the wrap and ran
+                        off the panel — which clips. And setting `top` without
+                        clearing `bottom` squeezed the menu between both edges:
+                        it measured 220x16, which is the empty sliver that
+                      showed under the button. */}
+                  {chatMenuOpen && (
+                    <div className="chat-menu-pop" role="menu">
+
+                      <button
+                        type="button"
+                        className="profile-menu-item jelly-item"
+                        onClick={() => {
+                          /* The chat being left is already in the local
+                             database — every turn is written as it happens. */
+                          setChatMenuOpen(false);
+                          switchThread('global');
+                          setMessages([]);
+                          setConversationId(undefined);
+                          setChatInput('');
+                        }}
+                      >
+                        <Plus size={16} strokeWidth={1.5} aria-hidden="true" />
+                        <span>New chat</span>
+                      </button>
+
+                    </div>
+                  )}
+                </div>
               </div>
             </div>
           )}
@@ -2074,7 +2393,7 @@ export const App = () => {
             out of the centred 940px measure the chat column uses. Leaving them
             inside it was what squeezed the Books grid into a column narrower
             than one book card. */}
-        <div className={`content-col ${FULL_BLEED_TABS.has(activeTab) ? 'content-col--full' : ''}`}>
+        <div className={`content-col ${(FULL_BLEED_TABS.has(activeTab) || (activeTab === 'Chat' && researchPanelOpen)) ? 'content-col--full' : ''}`}>
           {activeTab === 'Planner' ? (
             <PlannerView
               tasks={plannerTasks}
@@ -2119,63 +2438,73 @@ export const App = () => {
           ) : activeTab === 'Projects' ? (
             <ProjectsView
               activeId={activeProject?.id}
+              /* The open project's workspace: its own chat thread, beside its
+                 memory and brief. The main chat is untouched by anything here. */
+              openProject={activeProject && threadKey === activeProject.id ? activeProject : null}
+              chat={renderChatView(true)}
               onOpen={(p) => {
                 setActiveProject(p);
-                // Opening a project drops you into its conversation.
-                if (p) setActiveTab('Chat');
+                switchThread(p ? p.id : 'global');
+              }}
+              /* Asking from a project card starts a fresh thread inside that
+                 project, so the answer is scoped to its brief and memory
+                 rather than continuing whatever was on screen before. */
+              onAsk={(p, prompt) => {
+                setActiveProject(p);
+                switchThread(p.id);
+                setChatInput('');
+                setPendingAsk(prompt);
               }}
             />
           ) : activeTab === 'Books' ? (
-            <BooksView
+            <SearchView
               offlineMode={isOfflineMode}
               onAskAI={(prompt) => {
                 setChatInput(prompt);
-                setActiveTab('Home');
+                setActiveTab('Chat');
                 handleSendMessage(prompt);
               }}
             />
+          ) : activeTab === 'Remote' ? (
+            <RemoteView />
           ) : activeTab === 'Chat' ? (
-            <ChatView
-              messages={messages}
-              session={session}
-              busy={busy}
-              startedAt={turnStartedAt}
-              connected={conn === 'open'}
-              offlineMode={isOfflineMode}
-              chatInput={chatInput}
-              setChatInput={setChatInput}
-              onSend={handleSendMessage}
-              onStop={handleStop}
-              onPermission={handlePermission}
-              onDismissNotice={dismissNotice}
-              logoSrc={logoImg}
-              textareaRef={textareaRef}
-              composerFocused={composerFocused}
-              setComposerFocused={setComposerFocused}
-              voiceActive={isVoiceModeActive}
-              onToggleVoice={() => setIsVoiceModeActive(!isVoiceModeActive)}
-              onAttach={(a) => setAttachments((prev) => [...prev, ...a])}
-              webSearch={webSearch}
-              onToggleWebSearch={setWebSearch}
-              onOpenSettings={() => setActiveTab('Settings')}
-              activeProject={activeProject}
-              /* A contextual thread is filed against the conversation the
-                 passage was in, and runs on the model the user picked — so
-                 both have to reach the selection assistant inside ChatView. */
-              conversationId={conversationId}
-              model={getSelected()?.id}
-              provider={backendProvider(getSelected())}
-            />
+            <div className={`chat-split-container ${researchPanelOpen ? 'has-research-panel' : ''}`}>
+              <div className="chat-split-left">
+                {renderChatView()}
+              </div>
+              {researchPanelOpen && (
+                <div className="chat-split-right">
+                  {researchData && (
+                    <ResearchDossier pkg={researchData} onClose={() => setResearchPanelOpen(false)} />
+                  )}
+                </div>
+              )}
+            </div>
           ) : activeTab === 'Calendar' ? (
             <CalendarView initialView={tabSection as CalendarViewMode | undefined} />
           ) : activeTab === 'Memory' ? (
             <MemorySectionView messages={messages} />
+          ) : activeTab === 'Agents' && tabSection === 'tools' ? (
+            <AgentsSectionView initialSection="tools" />
           ) : activeTab === 'Agents' ? (
-            <AgentsSectionView initialSection={tabSection ?? 'agents'} />
-          ) : activeTab === 'Automations' ? (
-            <AutomationsSectionView />
+            <AgentsView
+              onTry={(name, prompt) => {
+                /* Straight into a chat addressed to the agent, cursor after
+                   its name, ready for the request — or with a suggested
+                   request already filled in. */
+                setActiveTab('Chat');
+                setChatInput(prompt ?? `@${name} `);
+                requestAnimationFrame(() => textareaRef.current?.focus());
+              }}
+            />
+          ) : activeTab === 'Devices' ? (
+            /* Sakhi Connect lives here: the phones paired to this workspace,
+               what each may do to this computer, and what they have done. */
+            <DevicesView />
           ) : activeTab === 'Integrations' ? (
             <IntegrationsSectionView />
+          ) : activeTab === 'Automations' ? (
+            <AutomationsSectionView />
           ) : (
             <>
               {/* The greeting is a *welcome*, so it belongs to an empty thread
@@ -2185,7 +2514,9 @@ export const App = () => {
               {messages.length === 0 && (
                 <div className="content-hero stagger-1">
                   <h1 className="greeting-line-1">
-                    <span className="g-light">Good afternoon,</span>{' '}
+                    {/* Read off the clock. This said "Good afternoon" at
+                        every hour of the day, including 3am. */}
+                    <span className="g-light">{greeting},</span>{' '}
                     <span className="g-bold">Surya</span>
                   </h1>
                   <h2 className="greeting-line-2">
@@ -2205,145 +2536,8 @@ export const App = () => {
                 onSpeak={() => speakMessage('current', session.response)}
               />
 
-              {/* Compact Composer Chat Bar */}
-              <div
-                className={`composer stagger-3 ${composerFocused ? 'composer--focused' : ''} ${
-                  dictation.recording ? 'composer--recording' : ''
-                }`}
-              >
-                {/* Dictation transcript above the input/footer */}
-                {dictation.recording && (
-                  <div className="cv-dictation-top" style={{ padding: '8px 12px 0 12px', color: dictation.recording ? 'rgba(255, 255, 255, 0.6)' : '#FFF', fontSize: '14px', lineHeight: '1.5', whiteSpace: 'pre-wrap', wordBreak: 'break-word', transition: 'color 0.3s ease' }}>
-                    {chatInput ? (
-                      <span>{chatInput}</span>
-                    ) : (
-                      <span style={{ opacity: 0.5, fontStyle: 'italic' }}>Listening...</span>
-                    )}
-                  </div>
-                )}
+              {composerNode}
 
-                {/* 7.8 — the empty hero state gets a hint row above the box. */}
-                {messages.length === 0 && !dictation.recording && (
-                  <p className="composer-hint">
-                    <Sparkles size={18} strokeWidth={1.5} aria-hidden="true" />
-                    Start your request, and Sakhi will route it to the right agent.
-                  </p>
-                )}
-
-                <div className="cv-input-stack">
-                  {!dictation.recording && (
-                    <textarea
-                      ref={textareaRef}
-                      className="composer-input"
-                      placeholder="What's on your mind?"
-                      rows={2}
-                      value={chatInput}
-                      onChange={e => setChatInput(e.target.value)}
-                      onKeyDown={e => {
-                        if (e.key === 'Enter' && !e.shiftKey) {
-                          e.preventDefault();
-                          handleSendMessage();
-                        }
-                      }}
-                      onFocus={() => {
-                        setComposerFocused(true);
-                        if (activeTab === 'Home') {
-                          setActiveTab('Chat');
-                          setLeftSidebarOpen(false);
-                        }
-                      }}
-                      onBlur={() => setComposerFocused(false)}
-                      aria-label="What's on your mind?"
-                    />
-                  )}
-                </div>
-                <div className="composer-footer">
-                  <PlusMenu
-                    onAttach={(a) => setAttachments((prev) => [...prev, ...a])}
-                    webSearch={webSearch}
-                    onToggleWebSearch={setWebSearch}
-                    onOpenSettings={() => setActiveTab('Settings')}
-                  />
-
-                  {/* Mode chip. Deep research is the one mode with a real
-                      backend switch behind it, so it is the one shown. */}
-                  {!dictation.recording && (
-                    <button
-                      type="button"
-                      className={`mode-chip ${webSearch ? 'mode-chip--on ring-active' : ''}`}
-                      onClick={() => setWebSearch(!webSearch)}
-                      aria-pressed={webSearch}
-                    >
-                      <Telescope size={18} strokeWidth={1.5} aria-hidden="true" />
-                      <span>Deep research</span>
-                    </button>
-                  )}
-
-                  {dictation.recording && (
-                    <div className="composer-center-waveform" style={{ flex: 1, margin: '0 4px', height: 28, display: 'flex', alignItems: 'center' }}>
-                      <LiveWaveform
-                        active={dictation.recording}
-                        processing={dictation.transcribing}
-                        level={mic.level}
-                        height={28}
-                        barWidth={3}
-                        barGap={2}
-                        sensitivity={4}
-                        fadeEdges={false}
-                        mode="static"
-                        barColor="var(--waveform-color, var(--text-1))"
-                      />
-                    </div>
-                  )}
-
-                  <div className="composer-footer-right">
-                    {dictation.recording && (
-                      <button
-                        className="icon-btn"
-                        type="button"
-                        onClick={() => { dictation.stop(); setChatInput(''); }}
-                        aria-label="Discard transcript"
-                      >
-                        <X size={18} strokeWidth={1.5} aria-hidden="true" />
-                      </button>
-                    )}
-                    <button
-                      className={`btn-mic ${dictation.recording ? 'active is-recording' : ''}`}
-                      type="button"
-                      onClick={dictation.toggle}
-                      aria-label={dictation.recording ? 'Stop dictation' : 'Dictate into the box'}
-                      aria-pressed={dictation.recording}
-                    >
-                      {dictation.recording
-                        ? <Square size={16} strokeWidth={1.5} aria-hidden="true" />
-                        : <Mic size={20} strokeWidth={1.5} aria-hidden="true" />}
-                    </button>
-
-                    {!dictation.recording && (
-                      <>
-                        <button
-                          className={`btn-mic ${isVoiceModeActive ? 'active' : ''}`}
-                          type="button"
-                          onClick={() => setIsVoiceModeActive(!isVoiceModeActive)}
-                          aria-label="Hands-free voice conversation"
-                          aria-pressed={isVoiceModeActive}
-                        >
-                          <AudioLines size={20} strokeWidth={1.5} aria-hidden="true" />
-                        </button>
-                        <button
-                          className="btn-send"
-                          type="button"
-                          onClick={() => handleSendMessage()}
-                          disabled={!chatInput.trim()}
-                          aria-label="Send message"
-                        >
-                          <SendHorizontal size={18} strokeWidth={1.5} aria-hidden="true" />
-                        </button>
-                      </>
-                    )}
-                  </div>
-                </div>
-              </div>
             </>
           )}
           </div>
@@ -2355,7 +2549,7 @@ export const App = () => {
       {/* Settings Modal View */}
       {activeTab === 'Settings' && (
         <SettingsView
-          onClose={() => setActiveTab('Home')}
+          onClose={() => setActiveTab('Chat')}
           metrics={{
             cpu: sysInfo?.cpu ?? 0,
             mem: sysInfo?.mem ?? 0,
@@ -2366,6 +2560,7 @@ export const App = () => {
           }}
           themePreference={preference}
           onThemeChange={setPreference}
+          initialCategory={settingsCategory}
           /* Settings configures; the workspace is where you do the thing. Its
              pointers out to Memory, Agents and Integrations navigate for real
              rather than describing where to go. */
@@ -2416,7 +2611,7 @@ export const App = () => {
             {offlineWarning && (
               <div className="lm-offline-alert">
                 <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-                  <HardDrive size={16} color="#F59E0B" />
+                  <HardDrive size={16} color="#A6A6A6" />
                   <span>{offlineWarning}</span>
                 </div>
                 <button
@@ -2489,7 +2684,7 @@ export const App = () => {
       )}
       {/* Voice AI Agent Full Overlay Screen (Triggered by wake words "Hey Feter", "Sakhi" or mic button) */}
       <VoiceAgentOverlay
-        isOpen={isVoiceModeActive}
+        isOpen={isVoiceModeActive && voiceOrigin !== 'wake'}
         onClose={() => setIsVoiceModeActive(false)}
         transcript={call.partial}
         callState={call.state}
@@ -2508,11 +2703,12 @@ export const App = () => {
            this is a live transcript, not the archive. */
         turns={messages.slice(-12).map((m) => ({
           id: m.id,
-          who: m.sender === 'user' ? ('you' as const) : ('eva' as const),
+          who: m.sender === 'user' ? ('you' as const) : ('sakhi' as const),
           text: m.text,
           live: m.sender === 'assistant' && busy && m.id === messages[messages.length - 1]?.id,
         }))}
       />
+
     </div>
   );
 };

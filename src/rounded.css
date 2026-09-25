@@ -1,0 +1,200 @@
+/* ═══ ROUNDED ═══════════════════════════════════════════════════════════
+   One shape language for the whole app: every card is a soft rounded card,
+   every button a pill (or a circle when it is only an icon), every field a
+   rounded capsule. Loaded after every other sheet so it wins ties.
+
+   Rather than re-declaring radii in forty files, the shared radius tokens are
+   raised here. Everything that reads `--r-*` follows automatically; the
+   components below are the ones that hard-coded a small or square corner. */
+
+:root,
+:root[data-theme='dark'],
+:root[data-theme='light'] {
+  --r-sm: 12px;
+  --r-md: 14px;
+  --r-lg: 18px;
+  --r-xl: 22px;
+  --r-2xl: 26px;
+  --r-chip: 12px;
+  --r-item: 16px;
+  --r-inner: 14px;
+  --r-pill: 999px;
+  /* The main page frame stays edge to edge; it is a surface, not a card. */
+  --r-panel: 0px;
+}
+
+/* Focus rings follow the shape they sit on. The square white box around the
+   task title was the global outline drawn round an input with no radius. */
+:focus-visible { outline-offset: 3px; }
+input:focus-visible,
+textarea:focus-visible,
+select:focus-visible { outline: none; }
+
+/* ─── BUTTONS ─────────────────────────────────────────────────────────── */
+
+.btn, .btn-primary, .btn-secondary, .btn-ghost,
+.icon-btn, .btn-mic, .btn-send, .btn-mic-discard,
+.pm-trigger, .model-selector, .chat-menu-wrap > button,
+.cv-msg-actions button, .cv-suggest button, .cv-choice,
+.cal-kindrow button, .cal-editor-foot button, .cal-sub-add, .cal-sub > button,
+.cal-editor-head > button:last-child, .cal-task-open,
+.cal-prio, .cal-frog, .cal-quickadd,
+.pm-head button, .pm-chip, .pm-chip button,
+.mb-chip, .mb-btn, .mb-exec-btn, .mb-mirror-btn, .mb-back, .mb-seg button {
+  border-radius: 999px !important;
+}
+
+/* Rows inside menus are rounded, not pills — a pill row in a list reads as a
+   button floating free of its menu. */
+.pm-item, .pm-app, .jelly-item, .sknav-menu [role='menuitem'] {
+  border-radius: 14px !important;
+}
+
+/* ─── CARDS AND POPOVERS ──────────────────────────────────────────────── */
+
+.pm-pop,
+.sknav-menu,
+.ms-pop, .ms-panel, .model-selector-pop,
+.cal-subs,
+.cv-offline,
+.mb-device, .mb-exec, .mb-win, .mb-notice {
+  border-radius: 22px !important;
+}
+
+.cal-root .cal-editor { border-radius: 28px; }
+.cal-root .cal-panel,
+.cal-root .cal-sheet { border-radius: 22px; }
+.cal-root .cal-ev { border-radius: 14px; }
+.cal-root .cal-chip { border-radius: 12px; }
+
+/* ─── THE + MENU ──────────────────────────────────────────────────────── */
+
+.pm-pop {
+  padding: 8px;
+  overflow: hidden;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.45);
+}
+.pm-trigger { width: 38px; height: 38px; display: grid; place-items: center; }
+
+/* ─── TASK EDITOR ─────────────────────────────────────────────────────── */
+
+.cal-editor-head { padding: 18px 22px 16px; gap: 14px; }
+
+/* The category mark: a dot, not a bar. */
+.cal-editor-swatch { width: 14px !important; height: 14px !important; border-radius: 50% !important; }
+
+.cal-editor-title {
+  height: 46px;
+  padding: 0 18px !important;
+  border-radius: 999px !important;
+  background: rgba(255, 255, 255, 0.04) !important;
+  border: 1px solid rgba(255, 255, 255, 0.08) !important;
+  transition: border-color 140ms var(--ease), background 140ms var(--ease);
+}
+.cal-editor-title:focus {
+  border-color: rgba(255, 255, 255, 0.35) !important;
+  background: rgba(255, 255, 255, 0.06) !important;
+}
+
+.cal-editor-head > button:last-child { width: 38px; height: 38px; }
+
+.cal-editor-body { padding: 20px 22px; gap: 16px; }
+
+.cal-kindrow { gap: 8px; }
+.cal-kindrow button { padding: 8px 16px; font-size: 12.5px; }
+
+/* Every field the same height and the same capsule, whatever the control.
+   Date and time inputs used to come out a few pixels taller than selects
+   beside them, which is what made the grid look uneven. */
+.cal-field input,
+.cal-field select {
+  height: 46px;
+  padding: 0 18px !important;
+  border-radius: 999px !important;
+  font-size: 13.5px !important;
+}
+.cal-field textarea {
+  padding: 14px 18px !important;
+  border-radius: 20px !important;
+  font-size: 13.5px !important;
+}
+.cal-field select {
+  appearance: none;
+  -webkit-appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%23A3A3AC' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") !important;
+  background-repeat: no-repeat !important;
+  background-position: right 16px center !important;
+  padding-right: 40px !important;
+}
+.cal-field input:focus,
+.cal-field select:focus,
+.cal-field textarea:focus { border-color: rgba(255, 255, 255, 0.4) !important; }
+.cal-field input::-webkit-calendar-picker-indicator { filter: invert(1); opacity: 0.6; cursor: pointer; }
+.cal-field > span { padding-left: 6px; }
+
+.cal-subs { padding: 16px 18px; gap: 10px; }
+.cal-sub input { border-bottom: 0 !important; padding: 6px 0; }
+
+.cal-editor-foot { padding: 16px 22px; }
+.cal-editor-foot button { height: 42px; padding: 0 22px; font-size: 13px; }
+
+/* ─── SPRING CHECK INSIDE LISTS ───────────────────────────────────────── */
+
+.cal-tasklist li { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.cal-tasklist .spring-check { flex: 1 1 auto; min-width: 0; min-height: 40px; }
+.cal-tasklist .spring-check__label,
+.pl-subs .spring-check__label,
+.mb-spring .spring-check__label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cal-task-open {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  border: 0;
+  background: transparent;
+  color: var(--text-3, #6e6e6e);
+  cursor: pointer;
+}
+.cal-task-open:hover { background: rgba(255, 255, 255, 0.08); color: var(--text-1, #fff); }
+.cal-toggle-spring { align-self: flex-start; min-height: 36px; }
+.cal-sub .spring-check { min-height: 32px; }
+
+.mb-spring { width: 100%; min-height: 40px; }
+.mb-spring + .mb-list-meta { padding-left: 34px; }
+
+/* Blur is switched off app-wide, so a translucent popover shows the page
+   through it. The + menu is a solid card. */
+/* --bg-elevated is itself translucent, so it is layered over the solid base. */
+.pm-pop {
+  background-color: var(--bg-base, #0b0b0f) !important;
+  background-image: linear-gradient(var(--bg-elevated, #141417), var(--bg-elevated, #141417)) !important;
+}
+/* The footer and the input share z-index 2, so an open menu has to lift its
+   own row above the text box it opens over. */
+.composer-footer:has(.pm-pop) { z-index: 30; }
+
+.cal-ghost { border: 1px solid rgba(255, 255, 255, 0.16) !important; }
+
+/* The dictation pill at rest sits beside the voice-call button, which is a
+   ringed circle; the pill wears the same ring so the pair reads as one set. */
+/* Drawn as an outline: the pill's own capsule is painted over its box, so an
+   inset shadow on the button itself never shows. */
+.cv-voice-pill[data-state='idle'] {
+  outline: 1px solid var(--border-strong, rgba(255, 255, 255, 0.16));
+  outline-offset: -1px;
+}
+.cv-voice-pill[data-state='idle']:focus-visible { outline: 2px solid var(--text-primary, #fff); }
+
+/* The collapsed Send button was left at the disabled-button opacity (0.5)
+   with its 1px border, which drew a hairline at the composer's right edge. */
+.btn-send.is-hidden {
+  opacity: 0 !important;
+  border-width: 0 !important;
+  visibility: hidden;
+}

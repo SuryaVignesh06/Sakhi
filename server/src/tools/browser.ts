@@ -495,4 +495,9 @@ async function runBrowserInner(args: BrowserArgs, ctx: ToolContext): Promise<Rec
   }
 }
 
+/** The page Sakhi's own browser has open, if any — used by the page driver. */
+export function openBrowserPage(): Page | null {
+  return page && !page.isClosed() ? page : null;
+}
+
 export const _internals = { httpUrl, dismissConsent };

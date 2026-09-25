@@ -14,8 +14,8 @@ import './selection.css';
  * to the side or slides up as a sheet.
  */
 
-/** Below this the side panel would leave the conversation unreadable. */
-const SHEET_BREAKPOINT = 900;
+/** Below this a floating card would cover most of the window; a sheet fits. */
+const SHEET_BREAKPOINT = 560;
 
 export const SelectionAssistant: React.FC<{
   conversationId: string;
@@ -47,19 +47,24 @@ export const SelectionAssistant: React.FC<{
    */
   const { selection, clear } = useTextSelection();
 
-  const [variant, setVariant] = useState<'side' | 'sheet'>(
-    () => (window.innerWidth < SHEET_BREAKPOINT ? 'sheet' : 'side')
+  const [variant, setVariant] = useState<'float' | 'sheet'>(
+    () => (window.innerWidth < SHEET_BREAKPOINT ? 'sheet' : 'float')
   );
   useEffect(() => {
     const onResize = () =>
-      setVariant(window.innerWidth < SHEET_BREAKPOINT ? 'sheet' : 'side');
+      setVariant(window.innerWidth < SHEET_BREAKPOINT ? 'sheet' : 'float');
     window.addEventListener('resize', onResize);
     return () => window.removeEventListener('resize', onResize);
   }, []);
 
+  /* The card floats over the thread, so the chat never has to make room for
+     it: the thread keeps its full width whether or not the card is open. */
   useEffect(() => {
-    onOpenChange?.(open);
+    onOpenChange?.(false);
   }, [open, onOpenChange]);
+
+  /* Where the passage was when the card opened, so it can sit beside it. */
+  const [anchor, setAnchor] = useState<CapturedSelection['rect'] | null>(null);
 
   /* The Range is kept out of state: it is a live DOM object, and storing it in
      React state invites a stale one being painted after a re-render. */
@@ -68,6 +73,7 @@ export const SelectionAssistant: React.FC<{
   const openFor = useCallback(
     (s: CapturedSelection) => {
       paintedRange.current = s.range;
+      setAnchor(s.rect);
       thread.open({
         text: s.text,
         messageId: s.messageId,
@@ -133,6 +139,7 @@ export const SelectionAssistant: React.FC<{
           onClose={close}
           onPermission={onPermission}
           variant={variant}
+          anchor={anchor}
         />
       )}
     </>

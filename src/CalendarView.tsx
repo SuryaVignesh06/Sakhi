@@ -4,7 +4,9 @@ import {
   MapPin, Plus, Search, Sparkles, Target, Trash2, X,
 } from 'lucide-react';
 
+import JellyRadio from './components/ui/JellyRadio';
 import './CalendarView.css';
+import SpringCheck from './components/reactbits/SpringCheck';
 
 /* ─── MODEL ───────────────────────────────────────────────────────────
    Everything on this page is one record type. A task is an item whose
@@ -42,9 +44,6 @@ export interface CalItem {
   subtasks: Subtask[];
 }
 
-/* One source for a category's colour: `edge` is the left rule, the dot and
-   the text; `tint` is the card fill. Kept together so a category can never
-   disagree with itself across the five views. */
 export interface CategoryDef {
   id: string;
   label: string;
@@ -53,12 +52,12 @@ export interface CategoryDef {
 }
 
 const CATEGORIES: CategoryDef[] = [
-  { id: 'coding',   label: 'Coding',     edge: '#8B7CF6', tint: 'rgba(139, 124, 246, 0.16)' },
-  { id: 'study',    label: 'Study',      edge: '#4F86F7', tint: 'rgba(79, 134, 247, 0.16)' },
-  { id: 'meetings', label: 'Meetings',   edge: '#34D399', tint: 'rgba(52, 211, 153, 0.15)' },
-  { id: 'personal', label: 'Personal',   edge: '#FB923C', tint: 'rgba(251, 146, 60, 0.15)' },
-  { id: 'health',   label: 'Health',     edge: '#F87171', tint: 'rgba(248, 113, 113, 0.15)' },
-  { id: 'admin',    label: 'Admin',      edge: '#A9A3B0', tint: 'rgba(169, 163, 176, 0.15)' },
+  { id: 'coding',   label: 'Coding',     edge: '#888888', tint: 'rgba(136, 136, 136, 0.16)' },
+  { id: 'study',    label: 'Study',      edge: '#828282', tint: 'rgba(130, 130, 130, 0.16)' },
+  { id: 'meetings', label: 'Meetings',   edge: '#ADADAD', tint: 'rgba(173, 173, 173, 0.15)' },
+  { id: 'personal', label: 'Personal',   edge: '#A2A2A2', tint: 'rgba(162, 162, 162, 0.15)' },
+  { id: 'health',   label: 'Health',     edge: '#8E8E8E', tint: 'rgba(142, 142, 142, 0.15)' },
+  { id: 'admin',    label: 'Admin',      edge: '#A5A5A5', tint: 'rgba(165, 165, 165, 0.15)' },
 ];
 
 const catOf = (id: string) => CATEGORIES.find(c => c.id === id) ?? CATEGORIES[CATEGORIES.length - 1];
@@ -113,6 +112,32 @@ function isoWeek(date: Date): number {
   firstThu.setUTCDate(firstThu.getUTCDate() - ((firstThu.getUTCDay() + 6) % 7) + 3);
   return 1 + Math.round((d.getTime() - firstThu.getTime()) / (7 * 864e5));
 }
+
+const getTimezoneLabel = () => {
+  const offset = -new Date().getTimezoneOffset();
+  const sign = offset >= 0 ? '+' : '-';
+  const hours = Math.floor(Math.abs(offset) / 60);
+  const mins = Math.abs(offset) % 60;
+  return `GMT${sign}${hours}${mins ? `:${pad(mins)}` : ''}`;
+};
+
+const gutterHourLabel = (h: number) => {
+  if (h === 0) return '12 am';
+  if (h < 12) return `${h} am`;
+  if (h === 12) return '12 pm';
+  return `${h - 12} pm`;
+};
+
+const clockRangeLabel = (startMins: number, durationMins: number) => {
+  const endMins = startMins + durationMins;
+  const formatTime = (m: number) => {
+    const h24 = Math.floor(m / 60) % 24;
+    const mins = m % 60;
+    const h = h24 % 12 === 0 ? 12 : h24 % 12;
+    return mins === 0 ? `${h}` : `${h}:${pad(mins)}`;
+  };
+  return `${formatTime(startMins)} - ${formatTime(endMins)}`;
+};
 
 const hhmm = (mins: number) => {
   const h24 = Math.floor(mins / 60) % 24;
@@ -286,6 +311,11 @@ export default function CalendarView({ initialView }: { initialView?: ViewMode }
   const [hidden, setHidden] = useState<Set<string>>(new Set());
   const [editing, setEditing] = useState<CalItem | null>(null);
   const [isNew, setIsNew] = useState(false);
+  /* The month cell the user asked to see in full, if any.
+     "+2 more" used to jump to Day view, which answered "show me this day" by
+     taking away the other thirty — the cell expands in place instead. */
+  const [expandedDay, setExpandedDay] = useState<string | null>(null);
+
   const [matrixOpen, setMatrixOpen] = useState(false);
   const [quickTask, setQuickTask] = useState('');
   const searchRef = useRef<HTMLInputElement>(null);
@@ -330,6 +360,13 @@ export default function CalendarView({ initialView }: { initialView?: ViewMode }
   }, [visible]);
 
   /* ── the range the header describes and the views draw ── */
+  /* An expanded cell belongs to one month grid. Moving off it — a new view,
+     a different month — should not leave a stale key behind that reopens a
+     cell when the user comes back. */
+  useEffect(() => {
+    setExpandedDay(null);
+  }, [view, anchor.getMonth(), anchor.getFullYear()]);
+
   const weekStart = useMemo(() => startOfWeek(anchor), [anchor]);
   const weekDays = useMemo(() => Array.from({ length: 7 }, (_, i) => addDays(weekStart, i)), [weekStart]);
   const gridDays = view === 'Day' ? [anchor] : weekDays;
@@ -503,9 +540,12 @@ export default function CalendarView({ initialView }: { initialView?: ViewMode }
     const it = p.item;
     const c = catOf(it.category);
     const top = (it.start / 60) * HOUR_H;
-    const height = Math.max((it.duration / 60) * HOUR_H - 3, 22);
-    const width = `calc(${100 / p.cols}% - 4px)`;
-    const left = `calc(${(p.col * 100) / p.cols}% + 2px)`;
+    /* 24px was below the block's own content height: 16px of padding plus a
+       12px title on two lines cannot fit, so a 15-minute event had its
+       descenders sheared off. 30 is the smallest that clears one line. */
+    const height = Math.max((it.duration / 60) * HOUR_H - 4, 30);
+    const width = `calc(${100 / p.cols}% - 6px)`;
+    const left = `calc(${(p.col * 100) / p.cols}% + 3px)`;
     const done = it.status === 'Completed';
 
     return (
@@ -531,8 +571,14 @@ export default function CalendarView({ initialView }: { initialView?: ViewMode }
           )}
           <span className="cal-ev-name">{it.title}</span>
         </span>
-        {height > 44 && (
-          <span className="cal-ev-time">{hhmm(it.start)} – {hhmm(it.start + it.duration)}</span>
+        {height > 34 && (
+          <span className="cal-ev-time">{clockRangeLabel(it.start, it.duration)}</span>
+        )}
+        {height > 65 && (it.kind === 'Meeting' || it.subtasks.length > 0 || it.location) && (
+          <div className="cal-ev-avatars">
+            <span className="cal-avatar" style={{ background: c.edge }}>SV</span>
+            <span className="cal-avatar" style={{ background: '#A5A5A5' }}>AI</span>
+          </div>
         )}
         {it.priority === 'Urgent' && !done && <span className="cal-ev-flag" style={{ background: c.edge }} />}
       </button>
@@ -586,7 +632,15 @@ export default function CalendarView({ initialView }: { initialView?: ViewMode }
           </div>
 
           <div className="cal-quickadd">
-            <Plus size={14} strokeWidth={2.4} />
+            <button
+              type="button"
+              className="cal-quickadd-btn"
+              onClick={addQuickTask}
+              title="Add task to selected day"
+              aria-label="Add task"
+            >
+              <Plus size={14} strokeWidth={2.4} />
+            </button>
             <input
               value={quickTask}
               onChange={e => setQuickTask(e.target.value)}
@@ -603,19 +657,24 @@ export default function CalendarView({ initialView }: { initialView?: ViewMode }
               const done = t.status === 'Completed';
               return (
                 <li key={t.id}>
-                  <span
-                    className={`cal-task-box ${done ? 'is-on' : ''}`}
-                    style={{ borderColor: c.edge, background: done ? c.edge : 'transparent' }}
-                    onClick={() => toggleDone(t.id)}
-                    role="checkbox"
-                    aria-checked={done}
-                    tabIndex={0}
-                    onKeyDown={e => e.key === 'Enter' && toggleDone(t.id)}
-                  >
-                    {done && <Check size={10} strokeWidth={3.4} />}
-                  </span>
-                  <button className={`cal-task-title ${done ? 'is-done' : ''}`} onClick={() => openExisting(t)}>
-                    {t.title}
+                  <SpringCheck
+                    className="cal-spring"
+                    label={t.title}
+                    checked={done}
+                    onChange={() => toggleDone(t.id)}
+                    color="var(--text-primary, #fff)"
+                    fillColor={c.edge}
+                    checkColor="#0b0b0f"
+                    boxSize={20}
+                    boxRadius={10}
+                    fontSize={14}
+                    bounce={0.2}
+                    strikeLag={0.12}
+                    doneOpacity={0.42}
+                    strike="left"
+                  />
+                  <button className="cal-task-open" onClick={() => openExisting(t)} aria-label={`Open ${t.title}`}>
+                    <ChevronRight size={14} strokeWidth={2} />
                   </button>
                   {!t.allDay && <span className="cal-task-time">{hhmm(t.start)}</span>}
                 </li>
@@ -653,78 +712,117 @@ export default function CalendarView({ initialView }: { initialView?: ViewMode }
 
       {/* ── MAIN ── */}
       <main className="cal-main">
-        {/* The page says what it is before it says which week it is. */}
-        <div className="cal-titlebar">
-          <span className="cal-titlemark" aria-hidden="true">
-            <CalendarDays size={20} strokeWidth={1.5} />
-          </span>
-          <div className="cal-titletext">
-            <h1 className="cal-titlename">Calendar</h1>
-            <p className="cal-titlesub">Plan smarter. Do more. With Sakhi.</p>
-          </div>
-          <button className="cal-create" onClick={createHere} title="New item (N)">
-            <Plus size={16} strokeWidth={1.5} /> Add event
-          </button>
-        </div>
-
         <header className="cal-head">
-          <div className="cal-arrows">
-            <button onClick={() => step(-1)} aria-label="Previous" title="Previous (←)">
-              <ChevronLeft size={20} strokeWidth={2.2} />
+          <div className="cal-head-left">
+            <h1 className="cal-range">{MONTHS[anchor.getMonth()]} {anchor.getFullYear()}</h1>
+
+            <button className="cal-todaybtn" onClick={() => setAnchor(new Date())} title="Jump to today (T)">
+              Today
             </button>
-            <button onClick={() => step(1)} aria-label="Next" title="Next (→)">
-              <ChevronRight size={20} strokeWidth={2.2} />
-            </button>
-          </div>
 
-          <h1 className="cal-range">{rangeLabel}</h1>
-
-          {(view === 'Week' || view === 'Day' || view === 'Agenda') && (
-            <span className="cal-weekpill">Week {isoWeek(view === 'Day' ? anchor : weekStart)}</span>
-          )}
-
-          <button className="cal-todaybtn" onClick={() => setAnchor(new Date())} title="Jump to today (T)">
-            Today
-          </button>
-
-          <div className="cal-search">
-            <Search size={15} strokeWidth={1.9} />
-            <input
-              ref={searchRef}
-              value={query}
-              onChange={e => setQuery(e.target.value)}
-              placeholder="Search…"
-              aria-label="Search the calendar"
-            />
-          </div>
-
-          <div className="cal-viewseg" role="tablist" aria-label="Calendar view">
-            {VIEWS.map(v => (
-              <button
-                key={v}
-                role="tab"
-                aria-selected={view === v}
-                className={view === v ? 'is-on' : ''}
-                onClick={() => setView(v)}
-              >
-                {v}
+            <div className="cal-arrows">
+              <button onClick={() => step(-1)} aria-label="Previous" title="Previous (←)">
+                <ChevronLeft size={18} strokeWidth={2.2} />
               </button>
-            ))}
+              <button onClick={() => step(1)} aria-label="Next" title="Next (→)">
+                <ChevronRight size={18} strokeWidth={2.2} />
+              </button>
+            </div>
+
+            {(view === 'Week' || view === 'Day' || view === 'Agenda') && (
+              <span className="cal-weekpill">Week {isoWeek(view === 'Day' ? anchor : weekStart)}</span>
+            )}
           </div>
 
+          <div className="cal-head-right">
+            {/* Search beside Add event; the view switcher sits under them. */}
+            <div className="cal-head-actions">
+              <div className="cal-search">
+                <Search size={15} strokeWidth={1.9} />
+                <input
+                  ref={searchRef}
+                  value={query}
+                  onChange={e => setQuery(e.target.value)}
+                  placeholder="Search…"
+                  aria-label="Search the calendar"
+                />
+              </div>
+
+              <button className="cal-create" onClick={createHere} title="New item (N)">
+                <Plus size={16} strokeWidth={2} /> Add event
+              </button>
+            </div>
+
+            {/* Day / week / month / year / agenda.
+
+                Was five buttons in a segmented pill. JellyRadio is the same
+                control with the selection given weight: the chosen chip
+                swells, its neighbours barge out of the way, and the springs
+                settle with a stagger that runs outwards from whatever was
+                picked.
+
+                Driven rather than uncontrolled — `view` is also set by the
+                1-5 number keys, by double-clicking a day, and by the section
+                the page was opened at, so the chip has to follow state it
+                does not own. */}
+            <JellyRadio
+              className="cal-viewseg jelly-radio--sakhi"
+              ariaLabel="Calendar view"
+              items={VIEWS.map(v => ({ value: v, label: v.toLowerCase() }))}
+              value={view}
+              onChange={v => setView(v as ViewMode)}
+              size="sm"
+              gap={4}
+              radius={10}
+              swell={0.16}
+              barge={5}
+              shrink={0.04}
+              /* Passed as props, not set in a stylesheet.
+
+                 The component writes these four as inline custom properties
+                 on the group, and an inline declaration beats any class — so
+                 a `.jelly-radio--sakhi { --jr-chip: ... }` rule is simply
+                 never seen. It looked right in dark mode only because the
+                 upstream zinc default happens to sit near this theme's
+                 surfaces; in light mode the chips stayed dark on a white page.
+                 Handing the tokens in is the only way they reach the chips. */
+              chipColor="var(--bg-active)"
+              activeColor="var(--text-1)"
+              textColor="var(--text-2)"
+              activeTextColor="var(--bg-base)"
+            />
+
+          </div>
         </header>
 
         {/* ── DAY / WEEK ── */}
         {(view === 'Week' || view === 'Day') && (
           <div className="cal-sheet">
             <div className={`cal-daybar ${view === 'Day' ? 'is-day' : ''}`}>
-              <div className="cal-gutter-head" />
+              <div className="cal-gutter-head">
+                <span className="cal-tz-pill">{getTimezoneLabel()}</span>
+              </div>
               {gridDays.map(d => (
-                <div key={iso(d)} className={`cal-dayhead ${sameDay(d, today) ? 'is-today' : ''}`}>
-                  <span className="cal-dayname">{DAY_UPPER[(d.getDay() + 6) % 7]}</span>
-                  <button className="cal-daynum" onClick={() => { setAnchor(d); setView('Day'); }}>
-                    {d.getDate()}
-                  </button>
+                /* Selecting a day is not the same as wanting to see only
+                   that day. A click moves the selection — the rail, the
+                   quick-add and the "next up" line all follow it — and the
+                   rest of the week stays where it is. Double-click is the
+                   explicit "just this one", and so is the day tab above. */
+                <div
+                  key={iso(d)}
+                  className={`cal-dayhead ${sameDay(d, today) ? 'is-today' : ''} ${
+                    view === 'Week' && sameDay(d, anchor) ? 'is-sel' : ''
+                  }`}
+                  onClick={() => setAnchor(d)}
+                  onDoubleClick={() => { setAnchor(d); setView('Day'); }}
+                  role="button"
+                  tabIndex={0}
+                  aria-pressed={sameDay(d, anchor)}
+                  onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setAnchor(d); } }}
+                  title={`${DAY_SHORT[(d.getDay() + 6) % 7]} ${d.getDate()} — click to select, double-click to open on its own`}
+                >
+                  <span className="cal-dayname">{DAY_SHORT[(d.getDay() + 6) % 7].toLowerCase()}</span>
+                  <span className="cal-daynum">{d.getDate()}</span>
                 </div>
               ))}
             </div>
@@ -771,7 +869,7 @@ export default function CalendarView({ initialView }: { initialView?: ViewMode }
                 <div className="cal-gutter">
                   {hours.map(h => (
                     <div key={h} className="cal-gutter-cell" style={{ height: HOUR_H }}>
-                      <span>{pad(h)}:00</span>
+                      <span>{gutterHourLabel(h)}</span>
                     </div>
                   ))}
                 </div>
@@ -781,7 +879,12 @@ export default function CalendarView({ initialView }: { initialView?: ViewMode }
                   const timed = (byDate.get(key) ?? []).filter(it => !it.allDay);
                   const placed = layoutDay(timed);
                   return (
-                    <div key={key} className={`cal-col ${sameDay(d, today) ? 'is-today' : ''}`}>
+                    <div
+                      key={key}
+                      className={`cal-col ${sameDay(d, today) ? 'is-today' : ''} ${
+                        view === 'Week' && sameDay(d, anchor) ? 'is-sel' : ''
+                      }`}
+                    >
                       {hours.map(h => (
                         <div
                           key={h}
@@ -827,11 +930,17 @@ export default function CalendarView({ initialView }: { initialView?: ViewMode }
                 return (
                   <div
                     key={key}
-                    className={`cal-month-cell ${out ? 'is-out' : ''} ${sameDay(d, today) ? 'is-today' : ''}`}
+                    className={`cal-month-cell ${out ? 'is-out' : ''} ${sameDay(d, today) ? 'is-today' : ''} ${
+                      sameDay(d, anchor) ? 'is-sel' : ''
+                    } ${expandedDay === key ? 'is-open' : ''}`}
+                    /* The whole cell is the target, not just the number —
+                       most of a month cell is empty space, and clicking it
+                       used to do nothing at all. */
+                    onClick={() => setAnchor(d)}
                     onDoubleClick={() => openNew(d, 9 * 60)}
                   >
                     <div className="cal-month-top">
-                      <button className="cal-month-num" onClick={() => { setAnchor(d); setView('Day'); }}>
+                      <button className="cal-month-num" onClick={() => setAnchor(d)}>
                         {d.getDate() === 1 ? `${MONTHS_SHORT[d.getMonth()]} 1` : d.getDate()}
                       </button>
                       <button className="cal-month-add" onClick={() => openNew(d, 9 * 60)} aria-label={`Add on ${key}`}>
@@ -839,7 +948,7 @@ export default function CalendarView({ initialView }: { initialView?: ViewMode }
                       </button>
                     </div>
                     <div className="cal-month-list">
-                      {list.slice(0, 3).map(it => {
+                      {(expandedDay === key ? list : list.slice(0, 3)).map(it => {
                         const c = catOf(it.category);
                         const done = it.status === 'Completed';
                         return (
@@ -855,8 +964,15 @@ export default function CalendarView({ initialView }: { initialView?: ViewMode }
                         );
                       })}
                       {list.length > 3 && (
-                        <button className="cal-month-more" onClick={() => { setAnchor(d); setView('Day'); }}>
-                          +{list.length - 3} more
+                        <button
+                          className="cal-month-more"
+                          onClick={e => {
+                            e.stopPropagation();
+                            setAnchor(d);
+                            setExpandedDay(expandedDay === key ? null : key);
+                          }}
+                        >
+                          {expandedDay === key ? 'Show less' : `+${list.length - 3} more`}
                         </button>
                       )}
                     </div>
@@ -898,7 +1014,7 @@ export default function CalendarView({ initialView }: { initialView?: ViewMode }
                               sameDay(d, today) ? 'is-today' : '',
                               list.length ? 'has-items' : '',
                             ].join(' ')}
-                            onClick={() => { setAnchor(d); setView('Day'); }}
+                            onClick={() => { setAnchor(d); setView('Month'); }}
                             title={list.length ? `${list.length} item${list.length > 1 ? 's' : ''}` : undefined}
                           >
                             {d.getDate()}
@@ -957,6 +1073,13 @@ export default function CalendarView({ initialView }: { initialView?: ViewMode }
             })}
           </div>
         )}
+
+        {/* ── TASKS VIEW ── */}
+        {/* The Tasks view lived here: a flat list of every task, in a
+            calendar. It was the Planner page rebuilt inside a date grid, and
+            it answered "what is on my plate" without reference to when — the
+            one question a calendar is not for. The day's tasks are in the
+            rail, where they belong to a date. */}
       </main>
 
       {/* ── EDITOR ── */}
@@ -1059,14 +1182,19 @@ export default function CalendarView({ initialView }: { initialView?: ViewMode }
                 </label>
               </div>
 
-              <label className="cal-toggle">
-                <input
-                  type="checkbox"
-                  checked={editing.allDay}
-                  onChange={e => setEditing({ ...editing, allDay: e.target.checked })}
-                />
-                <span>All day / no fixed time</span>
-              </label>
+              <SpringCheck
+                className="cal-toggle-spring"
+                label="All day / no fixed time"
+                checked={editing.allDay}
+                onChange={v => setEditing({ ...editing, allDay: v })}
+                color="var(--text-primary, #fff)"
+                fillColor="var(--text-primary, #fff)"
+                checkColor="var(--bg-base, #0b0b0f)"
+                boxSize={20}
+                boxRadius={10}
+                fontSize={14}
+                strike="none"
+              />
 
               <label className="cal-field">
                 <span><MapPin size={12} strokeWidth={2} /> Location or link</span>
@@ -1086,18 +1214,22 @@ export default function CalendarView({ initialView }: { initialView?: ViewMode }
                 </div>
                 {editing.subtasks.map(s => (
                   <div key={s.id} className="cal-sub">
-                    <span
-                      className={`cal-task-box ${s.done ? 'is-on' : ''}`}
-                      style={{ borderColor: catOf(editing.category).edge, background: s.done ? catOf(editing.category).edge : 'transparent' }}
-                      role="checkbox"
-                      aria-checked={s.done}
-                      onClick={() => setEditing({
+                    <SpringCheck
+                      label=""
+                      ariaLabel={s.done ? `Mark "${s.title}" not done` : `Mark "${s.title}" done`}
+                      checked={s.done}
+                      onChange={() => setEditing({
                         ...editing,
                         subtasks: editing.subtasks.map(x => (x.id === s.id ? { ...x, done: !x.done } : x)),
                       })}
-                    >
-                      {s.done && <Check size={10} strokeWidth={3.4} />}
-                    </span>
+                      color="var(--text-primary, #fff)"
+                      fillColor={catOf(editing.category).edge}
+                      checkColor="#0b0b0f"
+                      boxSize={20}
+                      boxRadius={10}
+                      fontSize={14}
+                      strike="none"
+                    />
                     <input
                       className={s.done ? 'is-done' : ''}
                       value={s.title}

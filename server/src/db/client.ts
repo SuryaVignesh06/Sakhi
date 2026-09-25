@@ -24,9 +24,9 @@ function degrade(op: string, e: unknown) {
 export const db = {
   raw: prisma,
 
-  async newConversation(title?: string) {
+  async newConversation(title?: string, projectId?: string) {
     try {
-      return await prisma.conversation.create({ data: { title } });
+      return await prisma.conversation.create({ data: { title, projectId } });
     } catch (e) {
       degrade('newConversation', e);
       return { id: crypto.randomUUID(), title: title ?? null } as { id: string; title: string | null };
@@ -71,11 +71,29 @@ export const db = {
 
   async listConversations(take = 30) {
     try {
-      return await prisma.conversation.findMany({ orderBy: { updatedAt: 'desc' }, take });
+      /* The main chat's history only — project threads live with their project. */
+      return await prisma.conversation.findMany({ where: { projectId: null }, orderBy: { updatedAt: 'desc' }, take });
     } catch (e) {
       degrade('listConversations', e);
       return [];
     }
+  },
+
+  /** The most recent conversation inside a project, to reopen it. */
+  async latestProjectConversation(projectId: string) {
+    try {
+      return await prisma.conversation.findFirst({ where: { projectId }, orderBy: { updatedAt: 'desc' } });
+    } catch (e) {
+      degrade('latestProjectConversation', e);
+      return null;
+    }
+  },
+
+  /** Keeps `updatedAt` moving so "latest" means the one last used. */
+  async touchConversation(conversationId: string, projectId?: string) {
+    try {
+      await prisma.conversation.update({ where: { id: conversationId }, data: { updatedAt: new Date(), ...(projectId ? { projectId } : {}) } });
+    } catch { /* a missing row is created by addMessage */ }
   },
 
   async logAgent(

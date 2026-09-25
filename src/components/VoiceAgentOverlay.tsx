@@ -40,7 +40,7 @@ export type CallState =
 
 export interface TranscriptTurn {
   id: string;
-  who: 'you' | 'eva';
+  who: 'you' | 'sakhi';
   text: string;
   /** True while this line is still being added to. */
   live?: boolean;

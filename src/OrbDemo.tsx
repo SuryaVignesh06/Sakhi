@@ -26,7 +26,7 @@ export const OrbDemo: React.FC = () => {
                 padding: '8px 16px',
                 borderRadius: '8px',
                 border: '1px solid #D2CED8',
-                background: orbState === st ? '#9D4EDD' : '#FAFAFB',
+                background: orbState === st ? '#696969' : '#FAFAFB',
                 color: orbState === st ? '#ffffff' : '#16131D',
                 fontWeight: 600,
                 cursor: 'pointer'
@@ -38,7 +38,7 @@ export const OrbDemo: React.FC = () => {
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 12, width: 300 }}>
-          <label style={{ fontSize: '0.85rem', fontWeight: 600, color: '#3D3847' }}>
+          <label style={{ fontSize: '0.85rem', fontWeight: 600, color: '#3A3A3A' }}>
             Voice Level: {Math.round(voiceLevel * 100)}%
           </label>
           <input 

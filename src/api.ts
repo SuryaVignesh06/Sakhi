@@ -1,4 +1,5 @@
 import type { ModelInfo, ProviderId } from './modelStore';
+import { storedHost } from './connect/host';
 
 /**
  * The one place the frontend talks to the backend.
@@ -9,10 +10,35 @@ import type { ModelInfo, ProviderId } from './modelStore';
  * response body. That is what keeps the UI incapable of inventing progress.
  */
 
+/**
+ * Where the backend is.
+ *
+ * Resolved rather than fixed, because this bundle is served to two different
+ * machines. On the desktop the page and the API share a host. On a phone the
+ * page is served from the desktop's LAN address, and `localhost` there means
+ * the phone itself — which is why this reads the host the page was loaded
+ * from before falling back.
+ */
+function resolveApiBase(): string {
+  const configured = (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/$/, '');
+  if (configured) return configured;
+
+  /* The packaged mobile app serves its own pages, so the origin names the
+     phone rather than the desktop. It stores the address it paired with; see
+     connect/host.ts for why this branch cannot affect the desktop or the web
+     phone client. */
+  const paired = storedHost();
+  if (paired) return paired;
+
+  if (typeof window !== 'undefined') {
+    const host = window.location.hostname;
+    if (host && host !== 'localhost' && host !== '127.0.0.1') return `http://${host}:3007`;
+  }
+  return 'http://localhost:3007';
+}
+
 /** Vite exposes only VITE_-prefixed vars; the fallback keeps dev zero-config. */
-export const API_BASE =
-  (import.meta.env.VITE_API_URL as string | undefined)?.replace(/\/$/, '') ??
-  'http://localhost:3007';
+export const API_BASE = resolveApiBase();
 
 export const EVENTS_URL =
   (import.meta.env.VITE_SSE_URL as string | undefined) ?? `${API_BASE}/api/events`;
@@ -54,6 +80,8 @@ export async function sendChat(body: {
   model?: string;
   /** Scopes memory recall and storage to one project. */
   projectId?: string;
+  /** The composer's Deep research switch. */
+  deepResearch?: boolean;
 }): Promise<SendResult> {
   try {
     const r = await fetch(`${API_BASE}/api/chat`, {
@@ -72,6 +100,20 @@ export async function sendChat(body: {
         `Start it with "npm run dev" in the server folder. (${(e as Error).message})`,
     };
   }
+}
+
+/** A backend-relative path ("/api/artifacts/…") as a URL the page can load. */
+export function apiUrl(p: string): string {
+  return /^https?:|^data:|^blob:/i.test(p) ? p : `${API_BASE}${p.startsWith('/') ? '' : '/'}${p}`;
+}
+
+/** Opens a generated file in its default app, or shows it in the file manager. */
+export async function openArtifact(rel: string, reveal = false): Promise<void> {
+  await fetch(`${API_BASE}/api/artifacts/open`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ rel, reveal }),
+  }).catch(() => {});
 }
 
 export async function cancelChat(requestId?: string): Promise<void> {
@@ -181,6 +223,31 @@ export async function fetchHealth(): Promise<{ ok: boolean; database?: { ok: boo
   } catch {
     return null;
   }
+}
+
+/* ─── OPEN WINDOWS (Remote page) ──────────────────────────────────── */
+export interface DesktopWindow { pid: number; process: string; app: string; title: string; }
+
+export async function fetchWindows(): Promise<DesktopWindow[]> {
+  try {
+    const r = await fetch(`${API_BASE}/api/windows`, { signal: AbortSignal.timeout(6000) });
+    if (!r.ok) return [];
+    return (await r.json()).windows ?? [];
+  } catch {
+    return [];
+  }
+}
+
+export async function closeDesktopWindow(pid: number): Promise<void> {
+  await fetch(`${API_BASE}/api/windows/close`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ pid }),
+  });
+}
+
+export async function closeDesktopApp(application: string): Promise<void> {
+  await fetch(`${API_BASE}/api/windows/close-app`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ application }),
+  });
 }
 
 /* ─── APP CONNECTIONS ─────────────────────────────────────────────────
@@ -565,5 +632,378 @@ export async function searchBookCatalogue(
       books: [],
       error: `Cannot reach the Sakhi backend. (${(e as Error).message})`,
     };
+  }
+}
+
+/* ─── DASHBOARD ANALYTICS ────────────────────────────────────────────
+   Real aggregates over Project and Task. Every field the schema cannot
+   answer arrives as null, so the dashboard empty-states it rather than
+   rendering a zero that reads as a measurement. */
+
+export interface ProjectAnalytics {
+  projects: {
+    total: number;
+    active: number;
+    archived: number;
+    /** Null when there is no prior window to compare against. */
+    delta: number | null;
+    /** Always null: Project carries no status field. See FINDINGS.md OBS-1. */
+    pending: null;
+  };
+  tasks: {
+    total: number;
+    completed: number;
+    running: number;
+    pending: number;
+    failed: number;
+    completionRate: number | null;
+  };
+  activity: { date: string; created: number; completed: number }[];
+  peak: { date: string; total: number } | null;
+  upcoming: { id: string; title: string; dueAt: string; status: string }[];
+  recentProjects: { id: string; name: string; updatedAt: string }[];
+}
+
+/**
+ * Null means "could not be measured", and the caller must render an empty
+ * state rather than substituting zeroes. A failed fetch is not an empty
+ * dashboard, it is an unknown one.
+ */
+export async function fetchProjectAnalytics(days = 7): Promise<ProjectAnalytics | null> {
+  try {
+    const r = await fetch(`${API_BASE}/api/analytics/projects?days=${days}`, {
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!r.ok) return null;
+    return (await r.json()) as ProjectAnalytics;
+  } catch {
+    return null;
+  }
+}
+
+export interface SystemTelemetry {
+  cpu: number;
+  cpuSpeedGhz: number;
+  mem: number;
+  memUsedGb: number;
+  memTotalGb: number;
+  memFreeGb: number;
+  swapUsedGb: number;
+  processes: number;
+  temperature: number;
+  gpu: {
+    usage: number;
+    vramUsedGb: number;
+    vramTotalGb: number;
+    fanSpeed: string;
+    temperature: number;
+  } | null;
+  cores: number;
+  cpuModel: string;
+  platform: string;
+  uptimeSec: number;
+}
+
+export async function fetchSystemTelemetry(): Promise<SystemTelemetry | null> {
+  try {
+    const r = await fetch(`${API_BASE}/api/system`, {
+      signal: AbortSignal.timeout(3000),
+    });
+    if (!r.ok) return null;
+    return (await r.json()) as SystemTelemetry;
+  } catch {
+    return null;
+  }
+}
+
+
+/* ─── VIDEOS BESIDE AN ANSWER ─────────────────────────────────────────
+   The rail next to the chat thread. The backend decides whether a question is
+   one a video answers at all, so the client asks about every message and
+   renders whatever comes back — there is no second copy of that judgement
+   here to drift out of step with the first. */
+
+export interface VideoHit {
+  id: string;
+  title: string;
+  url: string;
+  thumbnail: string;
+  channel: string;
+  duration?: string;
+  views?: string;
+  published?: string;
+  live: boolean;
+}
+
+export interface VideoSuggestion {
+  suggestable: boolean;
+  query: string;
+  reason: string;
+  videos: VideoHit[];
+}
+
+const NO_VIDEOS: VideoSuggestion = {
+  suggestable: false,
+  query: '',
+  reason: 'unreachable',
+  videos: [],
+};
+
+/**
+ * Videos worth watching alongside the answer to `message`.
+ *
+ * `prior` is the earlier user turns, oldest first. The backend uses them only
+ * when `message` cannot stand on its own — "i want them in order" is clear to
+ * anyone who read the line before it and meaningless to a search engine, and
+ * searched literally it returned cartoons for a question about Marvel films.
+ *
+ * Never throws and never rejects: an empty suggestion is a perfectly good
+ * answer, and the rail is an extra beside the real reply. Takes an optional
+ * signal so a fast follow-up can abandon the previous lookup.
+ */
+export async function fetchVideoSuggestions(
+  message: string,
+  signal?: AbortSignal,
+  limit = 2,
+  prior: string[] = [],
+): Promise<VideoSuggestion> {
+  if (!message.trim()) return NO_VIDEOS;
+  try {
+    const qs = new URLSearchParams({ q: message, limit: String(limit) });
+    /* Repeated rather than joined: a message may contain any separator we
+       could have picked. */
+    for (const m of prior) qs.append('ctx', m);
+
+    const r = await fetch(`${API_BASE}/api/videos/suggest?${qs}`, {
+      signal: signal ?? AbortSignal.timeout(9000),
+    });
+    if (!r.ok) return NO_VIDEOS;
+    return (await r.json()) as VideoSuggestion;
+  } catch {
+    return NO_VIDEOS;
+  }
+}
+
+/* ─── THE SHELF ───────────────────────────────────────────────────────
+   The user's own library, as the backend stores it.
+
+   These went through a hardcoded `http://localhost:3007` inside BooksView
+   until now, which worked on the desktop and nowhere else — on a paired
+   phone "localhost" is the phone. They resolve against API_BASE like every
+   other call in this file, so the page works wherever it is opened from. */
+
+export interface ShelfBook {
+  id: string;
+  title: string;
+  author: string;
+  category: string;
+  progress: number;
+  rating: number;
+  coverColor: string;
+  summary: string;
+  pages: number;
+}
+
+export async function fetchShelf(): Promise<ShelfBook[] | null> {
+  try {
+    const r = await fetch(`${API_BASE}/api/books`, { signal: AbortSignal.timeout(6000) });
+    if (!r.ok) return null;
+    const body = (await r.json()) as { books?: ShelfBook[] };
+    return body.books ?? [];
+  } catch {
+    /* null, not []: "the backend did not answer" and "the shelf is empty"
+       are different facts, and the page renders them differently. */
+    return null;
+  }
+}
+
+export async function createShelfBook(
+  book: Partial<ShelfBook> & { title: string },
+): Promise<ShelfBook | null> {
+  try {
+    const r = await fetch(`${API_BASE}/api/books`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(book),
+    });
+    if (!r.ok) return null;
+    return ((await r.json()) as { book: ShelfBook }).book;
+  } catch {
+    return null;
+  }
+}
+
+/** Partial by design: the progress slider sends one field, not the whole row. */
+export async function updateShelfBook(
+  id: string,
+  patch: Partial<Omit<ShelfBook, 'id'>>,
+): Promise<ShelfBook | null> {
+  try {
+    const r = await fetch(`${API_BASE}/api/books/${encodeURIComponent(id)}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(patch),
+    });
+    if (!r.ok) return null;
+    return ((await r.json()) as { book: ShelfBook }).book;
+  } catch {
+    return null;
+  }
+}
+
+export async function deleteShelfBook(id: string): Promise<boolean> {
+  try {
+    const r = await fetch(`${API_BASE}/api/books/${encodeURIComponent(id)}`, { method: 'DELETE' });
+    return r.ok;
+  } catch {
+    return false;
+  }
+}
+
+export async function semanticBookSearch(query: string): Promise<ShelfBook[] | null> {
+  try {
+    const r = await fetch(`${API_BASE}/api/books/semantic_search`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query }),
+      signal: AbortSignal.timeout(20000),
+    });
+    if (!r.ok) return null;
+    return ((await r.json()) as { books?: ShelfBook[] }).books ?? [];
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * A cover for a book that arrived without one.
+ *
+ * Every book added from the form used to get the same slate gradient, so a
+ * shelf of five new books was five identical rectangles and the covers — the
+ * one thing that makes a shelf scannable — carried no information at all.
+ *
+ * The hue comes from the title, so it is stable: the same book is the same
+ * colour on every device and after every reload, with no colour stored.
+ */
+export function coverFor(title: string): string {
+  let hash = 0;
+  for (let i = 0; i < title.length; i++) {
+    hash = (hash * 31 + title.charCodeAt(i)) >>> 0;
+  }
+  const hue = hash % 360;
+  /* Two stops around one hue, dark enough that white type sits on them at
+     full contrast whichever hue comes out. */
+  return `linear-gradient(135deg, hsl(${hue} 52% 22%) 0%, hsl(${(hue + 36) % 360} 58% 44%) 100%)`;
+}
+
+/* ─── DISCOVER ────────────────────────────────────────────────────────
+   Repositories, documentation and the open web, behind one call. The kind is
+   a parameter because the Search page is one query with a row of buttons over
+   it: switching kind must not mean retyping. */
+
+export type SearchKind = 'repos' | 'docs' | 'web' | 'books' | 'library';
+
+export interface Finding {
+  id: string;
+  title: string;
+  url: string;
+  summary: string;
+  source: string;
+  stars?: number;
+  forks?: number;
+  language?: string;
+  updatedAt?: string;
+  topics?: string[];
+}
+
+export interface SearchOutcome {
+  ok: boolean;
+  kind: SearchKind;
+  query: string;
+  results: Finding[];
+  error?: string;
+}
+
+/**
+ * Never rejects. A rate-limited GitHub and an unreachable backend are both
+ * states the page renders beside the search box, so they come back as
+ * `ok: false` with a sentence rather than as a thrown error.
+ */
+export async function discoverSearch(
+  kind: Exclude<SearchKind, 'books' | 'library'>,
+  query: string,
+  signal?: AbortSignal,
+  limit = 14,
+): Promise<SearchOutcome> {
+  const empty = (error: string): SearchOutcome => ({ ok: false, kind, query, results: [], error });
+  if (!query.trim()) return empty('Type something to search for.');
+
+  try {
+    const qs = new URLSearchParams({ q: query, kind, limit: String(limit) });
+    const r = await fetch(`${API_BASE}/api/search?${qs}`, {
+      signal: signal ?? AbortSignal.timeout(20000),
+    });
+    if (!r.ok) return empty(`The search failed (${r.status}).`);
+    return (await r.json()) as SearchOutcome;
+  } catch (e) {
+    if ((e as Error).name === 'AbortError') return empty('Cancelled.');
+    return empty(`Cannot reach the Sakhi backend at ${API_BASE}.`);
+  }
+}
+
+/* ─── YOUR AGENTS ─────────────────────────────────────────────────────── */
+
+export interface CustomAgent {
+  id: string;
+  name: string;
+  /** One line the planner routes by — the first sentence of the description. */
+  purpose: string;
+  /** How the user described the agent should work. This is its brief. */
+  instructions: string;
+  status: 'active' | 'paused';
+  /** The agent's routing id, e.g. "custom-email-writer". */
+  handle: string;
+  createdAt: string;
+}
+
+async function agentCall<T>(path: string, init?: RequestInit): Promise<T> {
+  const r = await fetch(`${API_BASE}/api/agents/custom${path}`, {
+    ...init,
+    headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) },
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error ?? `The server answered ${r.status}.`);
+  return j as T;
+}
+
+export const listCustomAgents = () =>
+  agentCall<{ agents: CustomAgent[] }>('').then((j) => j.agents ?? []);
+export const createCustomAgent = (name: string, description: string) =>
+  agentCall<{ agent: CustomAgent }>('', { method: 'POST', body: JSON.stringify({ name, description }) }).then((j) => j.agent);
+export const updateCustomAgent = (id: string, patch: { name?: string; description?: string; status?: 'active' | 'paused' }) =>
+  agentCall<{ agent: CustomAgent }>(`/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(patch) }).then((j) => j.agent);
+export const deleteCustomAgent = (id: string) =>
+  agentCall<{ success: boolean }>(`/${encodeURIComponent(id)}`, { method: 'DELETE' });
+
+/** A project's own thread: its latest conversation and messages, from the local database. */
+export async function fetchProjectConversation(
+  projectId: string
+): Promise<{ conversationId: string | null; messages: { id: string; role: string; content: string; createdAt: string; model?: string | null }[] }> {
+  try {
+    const r = await fetch(`${API_BASE}/api/projects/${projectId}/conversation`, { signal: AbortSignal.timeout(5000) });
+    if (!r.ok) return { conversationId: null, messages: [] };
+    return await r.json();
+  } catch {
+    return { conversationId: null, messages: [] };
+  }
+}
+
+/** Forget one thing a project remembered. */
+export async function deleteProjectMemory(projectId: string, memoryId: string): Promise<boolean> {
+  try {
+    const r = await fetch(`${API_BASE}/api/projects/${projectId}/memories/${memoryId}`, { method: 'DELETE' });
+    return r.ok;
+  } catch {
+    return false;
   }
 }

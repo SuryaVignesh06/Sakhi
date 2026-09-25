@@ -121,6 +121,40 @@ export function isConversational(message: string): boolean {
   return true;
 }
 
+/* ── Task or question ──────────────────────────────────────────────────
+   "Open youtube and play the paradise song" is an instruction to this
+   computer. "What is the paradise movie about" is a question. The first wants
+   the thing done and nothing else on screen; the second can be answered with
+   text, and a video beside it may help. Everything that decorates an answer —
+   the video rail most of all — asks this first. */
+
+/** How people soften an instruction. Stripped before the verb is read. */
+const SOFTENERS =
+  /^(?:(?:hey|hi|ok|okay|yo|so)[,\s]+)?(?:sakhi[,\s]+)?(?:(?:please|pls|kindly|now|just|quickly|also|then|go ahead and|can you|could you|would you|will you|can u|could u|i want you to|i need you to|i'd like you to|i would like you to)[,\s]+)*/i;
+
+/** The verbs that make a sentence something to DO on this machine. */
+const TASK_OPENER =
+  /^(?:open|launch|start|run|execute|play|put on|listen to|stream|watch|close|quit|exit|kill|stop|pause|resume|mute|unmute|skip|type|write (?:in|into|on|it)|click|press|scroll|switch to|focus|minimi[sz]e|maximi[sz]e|take (?:a )?screen ?shot|screen ?shot|copy|paste|cut|delete|remove|rename|move|save|download|upload|install|uninstall|restart|reboot|shut ?down|sleep|lock|unlock|search(?: for)?|google|look up|find (?:my|the|all|a file|files)|locate|organi[sz]e|clean(?: up)?|tidy(?: up)?|sort (?:my|the|out)|arrange|declutter|analy[sz]e (?:my|the|all|this|these)|scan|check my|show me my|list my|set|turn (?:on|off|up|down)|enable|disable|connect|disconnect|send|email|message|call|remind|schedule|add|create|make (?:a|an|new) (?:note|task|file|folder|document|reminder|event)|go to|navigate|visit|browse|increase|decrease|raise|lower|undo)\b/i;
+
+/** The message with its politeness removed — "can you please open x" → "open x". */
+export function stripSofteners(message: string): string {
+  return message.trim().replace(SOFTENERS, '').trim();
+}
+
+/**
+ * True when the user is telling the computer to do something, rather than
+ * asking something.
+ *
+ * Deliberately about the SHAPE of the sentence, not its topic: "play the
+ * paradise song" and "who composed the paradise song" share every noun and
+ * differ only in the verb that opens them.
+ */
+export function isTaskRequest(message: string): boolean {
+  const m = stripSofteners(message);
+  if (!m) return false;
+  return TASK_OPENER.test(m);
+}
+
 /* ── Fresh sources ────────────────────────────────────────────────────
    Whether this turn should go and READ THE LIVE WEB before answering.
 

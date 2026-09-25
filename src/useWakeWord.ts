@@ -4,11 +4,10 @@ import { PcmRecorder, SAMPLE_RATE, transcribe } from './speech';
 /**
  * Always-on wake word: "Sakhi" / "Hey Sakhi".
  *
- * This used to run on `webkitSpeechRecognition`, which Electron does not ship
- * — so the wake word had never fired even once in the desktop app. It now
- * listens locally through Moonshine, which suits the job better anyway:
- * always-on detection should not be streaming a live microphone to a cloud
- * service all day.
+ * Listens locally — NVIDIA Parakeet on this machine when it is installed,
+ * Moonshine otherwise (the server picks; the request says 'moonshine', which
+ * means "local"). Always-on detection should not be streaming a live
+ * microphone to a cloud service all day.
  *
  * Only SHORT bursts are transcribed. Between them the audio is thrown away,
  * so nothing is retained, and the model only runs on ~1.5s of speech at a
@@ -16,78 +15,22 @@ import { PcmRecorder, SAMPLE_RATE, transcribe } from './speech';
  */
 
 /**
- * Does this transcript contain the wake word?
+ * Does this transcript contain the wake word — the name, and only the name?
  *
- * Recognisers do not hear "Sakhi". Measured against synthesised clips of the
- * name on this machine, every engine returned a neighbour and none returned
- * the name itself:
+ * Recognition now runs on NVIDIA Parakeet, which hears the name clearly; the
+ * server maps the spellings it produces ("Sakai", "Saki", "Sakhee"…) to
+ * "Sakhi" before the text arrives. That makes a strict match possible.
  *
- *     moonshine-base    "Hey sakai"
- *     whisper-base.en   "Hey Sakai"
- *     whisper-small.en  "Hey Sakai"     (8x slower, same miss)
- *
- * A bigger model does not fix this, and an ever-growing list of misspellings
- * is a losing game: the previous alternation had fourteen entries and still
- * missed "sakai", which is the single most common transcription.
- *
- * Matching is done on a consonant skeleton instead. Vowels, `h` and `y` carry
- * almost no information in a short name and are exactly what a recogniser
- * gets wrong, so they are dropped and the consonants compared:
- *
- *     sakhi sakai saki sockey psyche  ->  "sk"    accepted
- *     key ki                          ->  "k"     accepted, but only ALONE
- *     monkey                          ->  "mnk"   rejected
- *     keyboard                        ->  "kbrd"  rejected
- *
- * "key" is what an isolated "Sakhi" comes back as often enough to be worth
- * accepting, but only when it is the whole utterance -- otherwise every
- * "keyboard" and "the key to this" would wake her.
+ * The previous matcher compared consonant skeletons, which was needed for a
+ * weak model and far too loose for a strong one: "set the timer" (s-t),
+ * "for goodness sake" (s-k) and a bare "key" all woke her. Now only the name
+ * wakes her, as its own word.
  */
-
-/** Consonants only, doubles collapsed: the part a recogniser gets right. */
-function skeleton(word: string): string {
-  const consonants = word
-    .toLowerCase()
-    .replace(/[^a-z]/g, '')
-    // c and k are one sound here, so "sockey" and "saki" collapse alike.
-    .replace(/c/g, 'k')
-    .replace(/[aeiouhy]/g, '');
-
-  /* Runs of the same letter are collapsed with a loop rather than a regex
-     backreference: the backreference was silently lost once already in
-     transit, which left the matcher quietly matching nothing. */
-  let out = '';
-  for (const ch of consonants) {
-    if (ch !== out[out.length - 1]) out += ch;
-  }
-  return out;
-}
-
-/** Skeletons that mean the name itself, wherever they appear. */
-const NAME_SKELETONS = new Set(['sk', 'sks', 'sgk', 'zk', 'skt', 'st']);
-
-/** Accepted only when the user said nothing else. */
-const LONE_SKELETONS = new Set(['k', 'g']);
+const WAKE =
+  /\b(?:sakhi|sakai|saki|sakhee|sakee|sakhy|sakky|sakki|sakhie|saakhi|saakhee|sokhi|sokhee|sachi|sakhai|sukhi|sakhe)\b/i;
 
 export function matchesWake(transcript: string): boolean {
-  const words = transcript.toLowerCase().split(/[^a-z]+/).filter(Boolean);
-  if (!words.length) return false;
-
-  for (const w of words) {
-    const s = skeleton(w);
-    if (!s) continue;
-    if (NAME_SKELETONS.has(s)) return true;
-    /* A bare "key" counts, but only as a one-word utterance -- optionally
-       after "hey", which is how people actually address her. */
-    if (
-      LONE_SKELETONS.has(s) &&
-      words.length <= 2 &&
-      (words.length === 1 || words[0] === 'hey')
-    ) {
-      return true;
-    }
-  }
-  return false;
+  return WAKE.test(transcript);
 }
 
 /**
@@ -109,7 +52,7 @@ const WINDOW_MS = 1400;
  * spoken across a boundary was cut in half and neither half was recognisable
  * — whether "Sakhi" registered came down to the luck of when you said it.
  */
-const STEP_MS = 250;
+const STEP_MS = 400;
 
 /** Ignore a second trigger inside this window; one wake per utterance. */
 const COOLDOWN_MS = 2500;

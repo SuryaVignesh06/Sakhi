@@ -30,7 +30,8 @@ export const MAIN_CHANNEL = 'main';
 
 export type PlannerStage =
   | 'Understanding Request' | 'Analyzing Context' | 'Planning' | 'Selecting Agent'
-  | 'Selecting Model' | 'Preparing Tools' | 'Executing' | 'Generating Response' | 'Completed';
+  | 'Selecting Model' | 'Preparing Tools' | 'Executing' | 'Generating Response' | 'Completed'
+  | 'Planning research' | 'Searching' | 'Reading sources' | 'Cross-checking' | 'Writing report';
 
 export type AgentName =
   | 'planner' | 'browser' | 'desktop' | 'coding' | 'memory'
@@ -68,6 +69,17 @@ export type AppEvent =
   /** `id` is the correlation key POST /api/chat/permission answers with. */
   | Envelope<'permission.required', { id: string; permission: string; reason: string }>
   | Envelope<'permission.resolved', { id: string; granted: boolean }>
+  /**
+   * The turn ends on a question the user has to answer — "which Chrome
+   * profile?". The answer comes back as the next ordinary message; `choices`
+   * are offered as one-tap replies whose label IS that message.
+   */
+  | Envelope<'clarify.required', {
+      question: string;
+      choices: { id: string; label: string; detail?: string; badge?: string; kind?: 'profile' | 'folder' | 'option' }[];
+      /** Longer form for text-to-speech, e.g. with the options read out. */
+      spoken?: string;
+    }>
   | Envelope<'task.started', { taskId: string; title: string }>
   | Envelope<'task.updated', { taskId: string; progress: number }>
   | Envelope<'task.completed', { taskId: string }>
@@ -82,7 +94,16 @@ export type AppEvent =
   | Envelope<'embedding_complete', { chunk_count?: number }>
   | Envelope<'rag_indexed', { chunk_count?: number }>
   | Envelope<'local_rag_retrieval', { chunk_count: number; sources: string[] }>
-  | Envelope<'search_trace_complete', { total_sources: number; total_hops: number }>;
+  | Envelope<'search_trace_complete', { total_sources: number; total_hops: number }>
+  /** The finished research package (research/engine.ts), for the dossier panel. */
+  | Envelope<'research.package', Record<string, unknown>>
+  /** The final answer replaces what streamed (the research answer layer fixed it). */
+  | Envelope<'response.replace', { text: string }>
+  /** A file or image a tool made (tools/create.ts). */
+  | Envelope<'artifact.created', {
+      kind: 'image' | 'file'; name: string; url: string; path: string; mime: string;
+      size: number; format: string; prompt?: string; provider?: string; rel?: string;
+    }>;
 
 export type EventType = AppEvent['type'];
 export type PayloadOf<T extends EventType> = Extract<AppEvent, { type: T }>['payload'];

@@ -7,6 +7,7 @@ import { routeByKeywords, type RouteHint } from './router.js';
 import { isConversational, isSmallTalk } from './triage.js';
 import { runAgent, type RunOptions } from './specialist.js';
 import { providers } from '../providers/manager.js';
+import { isUnusable, markUnusable } from '../providers/unusable.js';
 import type { AgentDefinition, AgentResult, AgentTask } from './types.js';
 
 /**
@@ -53,6 +54,8 @@ export interface SupervisorInput {
    * "asked, and nothing matched"; omitted means "not asked".
    */
   routeHint?: RouteHint | null;
+  /** The planner already ran the research engine; `message` carries the brief. */
+  researched?: boolean;
 }
 
 export interface SupervisorOutcome {
@@ -79,7 +82,20 @@ type AgentRun = AgentResult & { text: string };
 
 /** A model/provider problem, as opposed to the user declining something. */
 function isProviderFailure(r: AgentRun): boolean {
-  return r.status === 'failed' && Boolean(r.error) && r.error !== 'denied' && !r.text.trim();
+  if (r.error === 'denied') return false;
+  if (r.status === 'failed' && Boolean(r.error) && !r.text.trim()) return true;
+  if (!r.text.trim()) {
+    /* Empty prose is only a PROVIDER failure when the agent also achieved
+       nothing. An agent that ran its tools and finished — "open YouTube and
+       play X", where the work is the point and there is no essay to write —
+       legitimately returns no text, and `answer()` below turns its summary
+       into the reply. Treating that as a dead model sent the turn into the
+       fallback path, which then crashed on the error string it assumed was
+       there, and the user got "I could not answer that one" for a request that
+       had in fact just been carried out. */
+    return r.status !== 'success' && r.rounds === 0;
+  }
+  return false;
 }
 
 /**
@@ -107,18 +123,29 @@ function explain(error: string): string {
 
 /** Turns a specialist result into the turn's answer, failure included. */
 function answer(h: RequestHandle, r: AgentRun, agentsUsed: AgentName[]): SupervisorOutcome {
-  if (!isProviderFailure(r)) {
+  if (r.text.trim()) {
     return { text: r.text, agentsUsed, toolRounds: r.rounds };
   }
-  const said = explain(r.error!);
-  h.emit('notification', { level: 'error', message: r.error! });
-  // Streamed like any other answer, so it is shown AND spoken.
+
+  let said = '';
+  if (r.summary && r.summary !== `${r.agent} completed the task.` && r.summary.length > 20) {
+    said = r.summary;
+  } else if (r.error) {
+    said = explain(r.error);
+    h.emit('notification', { level: 'error', message: r.error });
+  } else {
+    said = 'I completed the request steps, but the selected model could not generate the final reply. Try asking again or selecting another model in Settings.';
+  }
+
   h.emit('response.chunk', { text: said });
   return { text: said, agentsUsed, toolRounds: r.rounds };
 }
 
-/** Provider errors arrive as a wall of JSON; a notification wants a sentence. */
-function short(error: string): string {
+/** Provider errors arrive as a wall of JSON; a notification wants a sentence.
+ *  Tolerates a missing error: a run can be judged a failure without one, and a
+ *  crash while explaining a failure loses the whole turn for the user. */
+function short(error: string | undefined | null): string {
+  if (!error) return 'no response';
   const m = error.match(/"(?:message|error)"\s*:\s*"([^"]{4,160})"/);
   return (m ? m[1] : error).replace(/\s+/g, ' ').slice(0, 160);
 }
@@ -146,6 +173,9 @@ async function fallbackCandidates(
     // but never the identical pair.
     const key = `${provider.id}/${model}`;
     if (seen.has(key)) return;
+    // A 402/403 will say the same thing on the retry; spending a round trip
+    // and a warning toast on it twice per turn helps nobody.
+    if (isUnusable(provider.id, model)) return;
     seen.add(key);
     out.push({ provider, model });
   };
@@ -180,6 +210,7 @@ async function runOrFallback(
 ): Promise<AgentRun> {
   const first = await runAgent(h, agent, task, opts);
   if (!isProviderFailure(first)) return first;
+  markUnusable(opts.provider.id, opts.model, first.error);
 
   /* More than one candidate, because the obvious one is often no better: a
      rate-limited free model fell back to the default, which turned out to be
@@ -196,9 +227,15 @@ async function runOrFallback(
     const retry = await runAgent(h, agent, task, { ...opts, provider: alt.provider, model: alt.model });
     if (!isProviderFailure(retry)) return retry;
 
+    /* Remembered before the notice, so the next turn quietly skips it rather
+       than repeating this same pair of toasts. */
+    const permanent = markUnusable(alt.provider.id, alt.model, retry.error);
+
     h.emit('notification', {
       level: 'warn',
-      message: `${alt.provider.label} · ${alt.model} also failed: ${short(retry.error!)}`,
+      message:
+        `${alt.provider.label} · ${alt.model} also failed: ${short(retry.error!)}` +
+        (permanent ? ' It will not be offered again this session.' : ''),
     });
   }
 
@@ -369,6 +406,24 @@ export async function supervise(
     return answer(h, r, ['planner']);
   }
 
+  /* ── Researched question ───────────────────────────────────────
+     The evidence is already in the message, ranked and cited. What remains
+     is writing it up, so there is no routing call and no tool round: letting
+     the model call `research` again here doubled the wait and, on local
+     coder models, produced shell calls printed as text instead. */
+  if (input.researched) {
+    const researcher = getAgent('research') ?? generalist;
+    h.emit('agent.selected', { agent: researcher.name });
+    h.emit('planner.stage', { stage: 'Writing report', description: 'Synthesising cited findings' });
+    const r = await runOrFallback(
+      h, researcher,
+      { id: crypto.randomUUID(), agent: researcher.name, objective: input.message },
+      { provider: input.provider, model: input.model, stream: true,
+        baseSystem: input.baseSystem, history: input.history, toolsAllowed: false, temperature: 0.3 }
+    );
+    return answer(h, r, [researcher.name]);
+  }
+
   /* ── Keyword route ─────────────────────────────────────────────
      Matched against what the user typed, not against the retrieved-context
      wrapper the Planner may have built around it. "Open youtube and play
@@ -386,10 +441,11 @@ export async function supervise(
     if (agent) {
       /* A model that cannot call tools cannot be the thing that acts. Where
          the wording already determined the call, run it. */
-      if (input.toolsAllowed === false && routed.fallback) {
+      if (routed.fallback && (input.toolsAllowed === false || routed.direct)) {
         return runFallback(h, routed as RouteHint & { fallback: NonNullable<RouteHint['fallback']> });
       }
 
+      h.emit('agent.selected', { agent: routed.agent });
       h.emit('planner.stage', {
         stage: 'Executing',
         description: `${agent.title} agent — ${routed.why}`,
@@ -454,6 +510,7 @@ export async function supervise(
   if (plan.steps.length === 1) {
     const step = plan.steps[0];
     const agent = getAgent(step.agent)!;
+    h.emit('agent.selected', { agent: step.agent });
     h.emit('planner.stage', { stage: 'Executing', description: `${agent.title} agent` });
 
     const r = await runOrFallback(
@@ -478,6 +535,7 @@ export async function supervise(
     const agent = getAgent(step.agent);
     if (!agent) continue;
 
+    h.emit('agent.selected', { agent: step.agent });
     h.emit('planner.stage', {
       stage: 'Executing',
       description: `${agent.title} agent (${i + 1} of ${plan.steps.length})`,
@@ -504,6 +562,13 @@ export async function supervise(
     results.push(r);
     used.push(step.agent);
     totalRounds += r.rounds;
+
+    /* A specialist asked the user something. The rest of the plan depends on
+       the answer, so it stops here and the question is the reply. */
+    if (r.asked) {
+      h.emit('response.chunk', { text: r.asked.question });
+      return { text: r.asked.question, agentsUsed: used, toolRounds: totalRounds };
+    }
 
     /* A refusal ends the plan. Later steps were premised on this one, and
        running them anyway produces confident work built on nothing. */

@@ -1,6 +1,10 @@
 import { readdir } from 'node:fs/promises';
 import { homedir, platform } from 'node:os';
 import path from 'node:path';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
+
+const execFileAsync = promisify(execFile);
 
 /**
  * What is actually installed on this machine.
@@ -40,11 +44,15 @@ function scanRoots(): { dir: string; ext: string }[] {
 
   if (IS_WIN) {
     const appData = process.env.APPDATA ?? path.join(home, 'AppData/Roaming');
+    const localAppData = process.env.LOCALAPPDATA ?? path.join(home, 'AppData/Local');
     const programData = process.env.ProgramData ?? 'C:/ProgramData';
     return [
       { dir: path.join(appData, 'Microsoft/Windows/Start Menu/Programs'), ext: '.lnk' },
       { dir: path.join(programData, 'Microsoft/Windows/Start Menu/Programs'), ext: '.lnk' },
       { dir: path.join(home, 'Desktop'), ext: '.lnk' },
+      { dir: path.join(localAppData, 'Microsoft/WindowsApps'), ext: '.exe' },
+      { dir: path.join(localAppData, 'Programs'), ext: '.lnk' },
+      { dir: path.join(localAppData, 'Programs'), ext: '.exe' },
     ];
   }
 
@@ -105,6 +113,31 @@ async function walk(dir: string, ext: string, depth: number, out: InstalledApp[]
   }
 }
 
+/**
+ * Windows' own list of launchable apps, Store apps included.
+ *
+ * Store (MSIX) apps — Claude, WhatsApp, Spotify from the Store, the new
+ * Notepad — have no .lnk in any Start Menu folder, so the walk above never
+ * sees them and "open claude app" was answered with "not installed" on a
+ * machine that had it. `Get-StartApps` is what the Start menu itself reads;
+ * its AppID opens through `shell:AppsFolder`.
+ */
+async function startApps(out: InstalledApp[]): Promise<void> {
+  try {
+    const { stdout } = await execFileAsync(
+      'powershell',
+      ['-NoProfile', '-NonInteractive', '-Command', 'Get-StartApps | ForEach-Object { "$($_.Name)`t$($_.AppID)" }'],
+      { windowsHide: true, timeout: 15_000, maxBuffer: 4 * 1024 * 1024 }
+    );
+    for (const line of stdout.split(/\r?\n/)) {
+      const [name, id] = line.split('\t').map((s) => s?.trim());
+      /* Plain paths are already covered by the .lnk walk with a better target. */
+      if (!name || !id || /^[a-z]:\\/i.test(id) || /^https?:/i.test(id)) continue;
+      out.push({ name, key: appKey(name), path: `shell:AppsFolder\\${id}` });
+    }
+  } catch { /* no Get-StartApps (old Windows) — the walk still stands */ }
+}
+
 /* Cached for the process. Installing an app mid-session is rare enough that a
    five-minute window is not worth a filesystem watcher, and the alternative —
    walking three trees on every message — is a router that costs more than the
@@ -116,16 +149,29 @@ export async function installedApps(): Promise<InstalledApp[]> {
   if (cache && Date.now() - cache.at < TTL_MS) return cache.apps;
 
   const out: InstalledApp[] = [];
-  await Promise.all(scanRoots().map((r) => walk(r.dir, r.ext, 0, out)));
+  await Promise.all([
+    ...scanRoots().map((r) => walk(r.dir, r.ext, 0, out)),
+    IS_WIN ? startApps(out) : Promise.resolve(),
+  ]);
 
   /* One entry per app: the Start Menu happily lists the same program in a
      vendor folder and at the top level. */
   const seen = new Set<string>();
+  /* A real shortcut beats an AppsFolder id for the same app: it carries the
+     program's own arguments and working directory. */
+  out.sort((a, b) => Number(a.path.startsWith('shell:')) - Number(b.path.startsWith('shell:')));
   const apps = out.filter((a) => a.key && !seen.has(a.key) && seen.add(a.key));
 
   cache = { at: Date.now(), apps };
   return apps;
 }
+
+/** `claude-ssh-proxy`, `code-tunnel`, `spotify_cli`: command-line executables, not apps anyone opens. */
+const CLI_LIKE = /^[a-z0-9]+(?:[-_][a-z0-9]+)+$/;
+
+/** Start-menu entries that sit next to an app but are not it. */
+const HELPER =
+  /\b(uninstall|uninstaller|askpass|helper|updater|update|setup|installer|readme|read me|help|documentation|docs|license|website|release notes|manual|crash|reporter|repair|safe mode|debug|console|command line|cli|config|configuration|migration|tool ?kit|sdk)\b|[-_](askpass|helper|updater|setup|uninstall)\b/i;
 
 /**
  * The installed app a name refers to, or null.
@@ -139,12 +185,61 @@ export async function findInstalledApp(name: string): Promise<InstalledApp | nul
   if (key.length < 3) return null; /* Two letters match half the Start Menu. */
 
   const apps = await installedApps();
-  return (
+  /* A prefix or substring match must be the app itself, not something that
+     ships beside it. "claude" used to resolve to "claude-ssh-askpass" — a
+     credential helper — and "open claude app" launched that. Of what is
+     left, the shortest name is the closest to what was said. */
+  const real = apps.filter((a) => !HELPER.test(a.name) && !CLI_LIKE.test(a.name));
+  const shortest = (list: InstalledApp[]) => list.sort((a, b) => a.key.length - b.key.length)[0];
+  const found =
     apps.find((a) => a.key === key) ??
-    apps.find((a) => a.key.startsWith(key)) ??
-    apps.find((a) => a.key.includes(key)) ??
-    null
-  );
+    shortest(real.filter((a) => a.key.startsWith(key))) ??
+    shortest(real.filter((a) => a.key.includes(key))) ??
+    null;
+
+  if (found) return found;
+
+  /* Check if system has the binary or protocol handler (e.g. Spotify, Slack) */
+  try {
+    if (IS_WIN) {
+      const { stdout } = await execFileAsync('where.exe', [key], { windowsHide: true, timeout: 2000 });
+      /* PATH is mostly command-line tools. `where claude` finds the Claude
+         Code CLI in ~/.local/bin, and "open claude app" must not answer that
+         by starting a console — only an installed program's own .exe counts. */
+      const first = stdout
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .find((l) =>
+          /\.exe$/i.test(l) &&
+          /\\(Program Files( \(x86\))?|WindowsApps|AppData\\Local\\Programs)\\/i.test(l) &&
+          !/\\(bin|node_modules|npm|scripts)\\/i.test(l));
+      if (first) {
+        const title = name.trim().charAt(0).toUpperCase() + name.trim().slice(1);
+        return { name: title, key, path: first };
+      }
+    } else {
+      const { stdout } = await execFileAsync('which', [key], { timeout: 2000 });
+      const first = stdout.split(/\r?\n/)[0]?.trim();
+      if (first) {
+        const title = name.trim().charAt(0).toUpperCase() + name.trim().slice(1);
+        return { name: title, key, path: first };
+      }
+    }
+  } catch {
+    /* not in PATH */
+  }
+
+  if (IS_WIN) {
+    try {
+      await execFileAsync('reg', ['query', `HKCR\\${key}`], { windowsHide: true, timeout: 2000 });
+      const title = name.trim().charAt(0).toUpperCase() + name.trim().slice(1);
+      return { name: title, key, path: `${key}:` };
+    } catch {
+      /* protocol not registered */
+    }
+  }
+
+  return null;
 }
 
 /** Drops the cache, so a freshly installed app is visible without a restart. */

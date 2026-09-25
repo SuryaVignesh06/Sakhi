@@ -5,6 +5,7 @@ import {
 } from 'lucide-react';
 import type { Subtask, TaskItem } from './taskTypes';
 import './PlannerView.css';
+import SpringCheck from './components/reactbits/SpringCheck';
 
 /**
  * Tasks and calendar on one page.
@@ -21,8 +22,8 @@ const END_HOUR = 18;
 const HOUR_PX = 74;
 
 const PROJECT_DOT: Record<string, string> = {
-  Sakhi: '#EC6A9C', College: '#5B8DEF', Portfolio: '#F0A030',
-  Hackathon: '#9B7BEA', Internship: '#38BDA8', Research: '#3FBF71',
+  Sakhi: '#898989', College: '#898989', Portfolio: '#A9A9A9',
+  Hackathon: '#8A8A8A', Internship: '#9F9F9F', Research: '#9E9E9E',
 };
 
 const startOfWeek = (d: Date) => {
@@ -590,14 +591,18 @@ export default function PlannerView({
                   {detail.subtasks.length === 0 && <li className="pl-empty">No subtasks.</li>}
                   {detail.subtasks.map((s) => (
                     <li key={s.id}>
-                      <button
-                        className={`pl-box ${s.completed ? 'is-done' : ''}`}
-                        onClick={() => toggleSub(detail, s)}
-                        aria-label={`Toggle ${s.title}`}
-                      >
-                        {s.completed && <Check size={11} strokeWidth={3} />}
-                      </button>
-                      <span className={s.completed ? 'is-struck' : ''}>{s.title}</span>
+                      <SpringCheck
+                        label={s.title}
+                        checked={s.completed}
+                        onChange={() => toggleSub(detail, s)}
+                        color="var(--text-primary, #fff)"
+                        fillColor="var(--text-primary, #fff)"
+                        checkColor="var(--bg-base, #0b0b0f)"
+                        boxSize={20}
+                        boxRadius={10}
+                        fontSize={14}
+                        strike="left"
+                      />
                     </li>
                   ))}
                 </ul>

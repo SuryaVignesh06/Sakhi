@@ -23,8 +23,8 @@ export interface CrawlOptions {
 }
 
 export async function runAgenticCrawl(options: CrawlOptions) {
-  const maxSources = options.maxSources || 5;
-  const maxHops = options.maxHops || 2;
+  const maxSources = options.maxSources || 6;
+  const maxHops = options.maxHops || 1;
   const query = options.query;
   const channel = options.channel;
 
@@ -35,7 +35,7 @@ export async function runAgenticCrawl(options: CrawlOptions) {
   const linkQueue: { url: string; depth: number }[] = [];
 
   // Step 1: Discover initial candidates
-  const candidates = await discoverLinks(query, 10, channel);
+  const candidates = await discoverLinks(query, 20, channel);
   for (const c of candidates) {
     if (!visitedUrls.has(c.url)) {
       linkQueue.push({ url: c.url, depth: 0 });
@@ -43,7 +43,7 @@ export async function runAgenticCrawl(options: CrawlOptions) {
   }
 
   // Step 2: Agentic loop
-  const MAX_CONCURRENT = 3;
+  const MAX_CONCURRENT = 8;
 
   while (linkQueue.length > 0 && totalSourcesAdded < maxSources) {
     const batch = [];
@@ -106,7 +106,7 @@ export async function runAgenticCrawl(options: CrawlOptions) {
 
         // If we haven't reached max depth, consider outbound links
         if (current.depth < maxHops) {
-          const newLinks = page.links.slice(0, 5).filter(l => !visitedUrls.has(l));
+          const newLinks = page.links.slice(0, 10).filter(l => !visitedUrls.has(l));
           
           for (const link of newLinks) {
              linkQueue.push({ url: link, depth: current.depth + 1 });

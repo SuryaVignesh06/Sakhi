@@ -138,32 +138,59 @@ function startPythonAgent() {
 
 
 /* ─── FLOATING DESKTOP WIDGET ─────────────────────────────────────────
-   A small frameless, transparent, always-on-top window holding just the orb
-   and a live transcript strip. It is what lets the assistant stay visible
-   over whatever app it was asked to open, instead of the main window having
-   to keep focus. */
+   Sakhi's presence outside the app, like a desktop pet: a frameless,
+   transparent window that floats above every other app — the live
+   transcript in a rounded card, and under it the agent's orb with a chat
+   box. Saying "Sakhi" brings it up; ten quiet seconds put it away.
+
+   It can be dragged anywhere and remembers where it was left. The window is
+   larger than what it draws, and the empty part must not swallow clicks
+   meant for the app underneath, so it ignores the mouse except while the
+   pointer is over the card itself (the renderer reports that). */
 let widget = null;
+
+const WIDGET_W = 440;
+const WIDGET_H = 380;
+const WIDGET_POS_FILE = () => path.join(app.getPath('userData'), 'widget-position.json');
+
+function savedWidgetPosition() {
+  try {
+    const p = JSON.parse(fs.readFileSync(WIDGET_POS_FILE(), 'utf8'));
+    if (typeof p.x !== 'number' || typeof p.y !== 'number') return null;
+    /* Only if that spot is still on a connected display — an unplugged
+       monitor would otherwise strand it off-screen. */
+    const onScreen = screen.getAllDisplays().some(({ workArea: a }) =>
+      p.x + WIDGET_W > a.x + 40 && p.x < a.x + a.width - 40 &&
+      p.y + WIDGET_H > a.y + 40 && p.y < a.y + a.height - 40);
+    return onScreen ? p : null;
+  } catch {
+    return null;
+  }
+}
 
 function createWidget() {
   if (widget && !widget.isDestroyed()) return widget;
 
   const { workArea } = screen.getPrimaryDisplay();
-  const W = 380;
-  const H = 300;
-  const M = 24;
+  const M = 16;
+  const pos = savedWidgetPosition() ?? {
+    // Bottom-right of the WORK area, so it never sits under the taskbar.
+    x: workArea.x + workArea.width - WIDGET_W - M,
+    y: workArea.y + workArea.height - WIDGET_H - M,
+  };
 
   widget = new BrowserWindow({
-    width: W,
-    height: H,
-    // Bottom-right of the WORK area, so it never sits under the taskbar.
-    x: workArea.x + workArea.width - W - M,
-    y: workArea.y + workArea.height - H - M,
+    width: WIDGET_W,
+    height: WIDGET_H,
+    x: pos.x,
+    y: pos.y,
     frame: false,
     transparent: true,
     resizable: false,
     movable: true,
     minimizable: false,
     maximizable: false,
+    fullscreenable: false,
     skipTaskbar: true,
     alwaysOnTop: true,
     focusable: true,
@@ -173,6 +200,7 @@ function createWidget() {
     webPreferences: {
       nodeIntegration: false,
       contextIsolation: true,
+      backgroundThrottling: false,
       preload: path.join(__dirname, 'preload.cjs'),
     },
   });
@@ -180,21 +208,36 @@ function createWidget() {
   // "screen-saver" keeps it above full-screen apps, which "floating" does not.
   widget.setAlwaysOnTop(true, 'screen-saver');
   widget.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  // Click-through until the pointer is over the card.
+  widget.setIgnoreMouseEvents(true, { forward: true });
+
+  let saveTimer = null;
+  widget.on('moved', () => {
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => {
+      if (!widget || widget.isDestroyed()) return;
+      const [x, y] = widget.getPosition();
+      try { fs.writeFileSync(WIDGET_POS_FILE(), JSON.stringify({ x, y })); } catch { /* best effort */ }
+    }, 300);
+  });
 
   const q = 'widget=1';
   if (DEV) widget.loadURL(`http://localhost:${VITE_PORT}?${q}`);
   else widget.loadFile(DIST_INDEX, { search: q });
 
-  widget.once('ready-to-show', () => widget.showInactive());
   widget.on('closed', () => { widget = null; });
   return widget;
 }
 
-ipcMain.handle('widget:show', () => {
+function showWidget() {
   const w = createWidget();
-  if (!w.isVisible()) w.showInactive();
-  return true;
-});
+  const reveal = () => { if (!w.isDestroyed() && !w.isVisible()) w.showInactive(); };
+  if (w.webContents.isLoading()) w.webContents.once('did-finish-load', reveal);
+  else reveal();
+  return w;
+}
+
+ipcMain.handle('widget:show', () => { showWidget(); return true; });
 
 ipcMain.handle('widget:hide', () => {
   if (widget && !widget.isDestroyed()) widget.hide();
@@ -207,6 +250,37 @@ ipcMain.handle('widget:is', (e) =>
 
 ipcMain.on('widget:update', (_e, state) => {
   if (widget && !widget.isDestroyed()) widget.webContents.send('widget:state', state);
+});
+
+/* The renderer says whether the pointer is over something clickable. */
+ipcMain.on('widget:interactive', (e, on) => {
+  if (!widget || widget.isDestroyed() || e.sender.id !== widget.webContents.id) return;
+  widget.setIgnoreMouseEvents(!on, { forward: true });
+});
+
+/* Dragging by hand: the renderer sends pointer deltas while the grip is held.
+   Done this way rather than with -webkit-app-region, which on a transparent,
+   click-through window swallows the clicks meant for the orb. */
+ipcMain.on('widget:drag', (e, dx, dy) => {
+  if (!widget || widget.isDestroyed() || e.sender.id !== widget.webContents.id) return;
+  const [x, y] = widget.getPosition();
+  widget.setPosition(Math.round(x + dx), Math.round(y + dy));
+});
+
+/* Something typed into the widget's chat box, handed to the main window,
+   which owns the conversation. */
+ipcMain.on('widget:chat', (_e, text) => {
+  const win = mainWindow();
+  if (win && !win.isDestroyed() && typeof text === 'string' && text.trim()) {
+    win.webContents.send('widget:chat', text.trim());
+  }
+});
+
+/* The widget's close button ends the voice session in the main window. */
+ipcMain.on('widget:dismiss', () => {
+  const win = mainWindow();
+  if (win && !win.isDestroyed()) win.webContents.send('widget:dismiss');
+  if (widget && !widget.isDestroyed()) widget.hide();
 });
 
 /* ─── MAIN WINDOW CONTROL ─────────────────────────────────────────────
@@ -230,8 +304,7 @@ ipcMain.handle('window:standDown', () => {
   if (!win) return false;
   // minimize() rather than hide(): the user can still find her in the taskbar.
   if (!win.isMinimized()) win.minimize();
-  const w = createWidget();
-  if (!w.isVisible()) w.showInactive();
+  showWidget();
   return true;
 });
 
@@ -257,6 +330,11 @@ function createWindow(backendUp) {
     webPreferences: {
       nodeIntegration: false,
       contextIsolation: true,
+      /* The wake word runs in this window. Chromium throttles timers in a
+         minimised or background window — to once a minute after a while —
+         which would leave "Sakhi" unheard exactly when the user is working
+         in another app, the moment it matters most. */
+      backgroundThrottling: false,
       preload: path.join(__dirname, 'preload.cjs'),
     },
   });

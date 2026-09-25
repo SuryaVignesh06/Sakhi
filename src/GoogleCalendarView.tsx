@@ -29,19 +29,19 @@ export interface CalendarEvent {
 }
 
 const COLOR_SYSTEM: Record<string, { color: string; bg: string }> = {
-  Coding: { color: '#E2E8F0', bg: 'rgba(226, 232, 240, 0.18)' },
-  Study: { color: '#3B82F6', bg: 'rgba(59, 130, 246, 0.18)' },
-  Meetings: { color: '#10B981', bg: 'rgba(16, 185, 129, 0.18)' },
-  Health: { color: '#EF4444', bg: 'rgba(239, 68, 68, 0.18)' },
-  Personal: { color: '#F97316', bg: 'rgba(249, 115, 22, 0.18)' },
-  Reminder: { color: '#EAB308', bg: 'rgba(234, 179, 8, 0.18)' },
-  Automation: { color: '#06B6D4', bg: 'rgba(6, 182, 212, 0.18)' },
+  Coding: { color: '#E7E7E7', bg: 'rgba(231, 231, 231, 0.18)' },
+  Study: { color: '#7B7B7B', bg: 'rgba(123, 123, 123, 0.18)' },
+  Meetings: { color: '#919191', bg: 'rgba(145, 145, 145, 0.18)' },
+  Health: { color: '#686868', bg: 'rgba(104, 104, 104, 0.18)' },
+  Personal: { color: '#898989', bg: 'rgba(137, 137, 137, 0.18)' },
+  Reminder: { color: '#B2B2B2', bg: 'rgba(178, 178, 178, 0.18)' },
+  Automation: { color: '#939393', bg: 'rgba(147, 147, 147, 0.18)' },
   Completed: { color: '#7A7480', bg: 'rgba(122, 116, 128, 0.18)' },
-  Fitness: { color: '#10B981', bg: 'rgba(16, 185, 129, 0.18)' },
-  Finance: { color: '#10B981', bg: 'rgba(16, 185, 129, 0.18)' },
-  Shopping: { color: '#F97316', bg: 'rgba(249, 115, 22, 0.18)' },
-  Entertainment: { color: '#EC4899', bg: 'rgba(236, 72, 153, 0.18)' },
-  Custom: { color: '#E2E8F0', bg: 'rgba(226, 232, 240, 0.18)' },
+  Fitness: { color: '#919191', bg: 'rgba(145, 145, 145, 0.18)' },
+  Finance: { color: '#919191', bg: 'rgba(145, 145, 145, 0.18)' },
+  Shopping: { color: '#898989', bg: 'rgba(137, 137, 137, 0.18)' },
+  Entertainment: { color: '#717171', bg: 'rgba(113, 113, 113, 0.18)' },
+  Custom: { color: '#E7E7E7', bg: 'rgba(231, 231, 231, 0.18)' },
 };
 
 const INITIAL_EVENTS: CalendarEvent[] = [
@@ -53,8 +53,8 @@ const INITIAL_EVENTS: CalendarEvent[] = [
     duration: '2 Hours',
     eventType: 'Task',
     category: 'Coding',
-    color: '#E2E8F0',
-    bgLight: 'rgba(226, 232, 240, 0.18)',
+    color: '#E7E7E7',
+    bgLight: 'rgba(231, 231, 231, 0.18)',
     priority: 'High',
     status: 'In Progress',
     reminder: '15 Minutes Before',
@@ -70,8 +70,8 @@ const INITIAL_EVENTS: CalendarEvent[] = [
     duration: '1 Hour',
     eventType: 'Meeting',
     category: 'Meetings',
-    color: '#10B981',
-    bgLight: 'rgba(16, 185, 129, 0.18)',
+    color: '#919191',
+    bgLight: 'rgba(145, 145, 145, 0.18)',
     priority: 'High',
     status: 'Upcoming',
     location: 'Zoom Video Room',
@@ -89,8 +89,8 @@ const INITIAL_EVENTS: CalendarEvent[] = [
     duration: '1.5 Hours',
     eventType: 'Normal Event',
     category: 'Study',
-    color: '#8B5CF6',
-    bgLight: 'rgba(139, 92, 246, 0.18)',
+    color: '#717171',
+    bgLight: 'rgba(113, 113, 113, 0.18)',
     priority: 'Medium',
     status: 'Upcoming',
     location: 'Figma Huddle',
@@ -105,8 +105,8 @@ const INITIAL_EVENTS: CalendarEvent[] = [
     duration: '15 Mins',
     eventType: 'Automation',
     category: 'Automation',
-    color: '#06B6D4',
-    bgLight: 'rgba(6, 182, 212, 0.18)',
+    color: '#939393',
+    bgLight: 'rgba(147, 147, 147, 0.18)',
     priority: 'Low',
     status: 'Completed',
     automationTrigger: 'Open VS Code & GitHub',
@@ -121,8 +121,8 @@ const INITIAL_EVENTS: CalendarEvent[] = [
     duration: '1 Hour',
     eventType: 'Reminder',
     category: 'Health',
-    color: '#EF4444',
-    bgLight: 'rgba(239, 68, 68, 0.18)',
+    color: '#686868',
+    bgLight: 'rgba(104, 104, 104, 0.18)',
     priority: 'Medium',
     status: 'Upcoming',
     location: 'Equinox Gym',
@@ -137,8 +137,8 @@ const INITIAL_EVENTS: CalendarEvent[] = [
     duration: '1.5 Hours',
     eventType: 'Meeting',
     category: 'Meetings',
-    color: '#10B981',
-    bgLight: 'rgba(16, 185, 129, 0.18)',
+    color: '#919191',
+    bgLight: 'rgba(145, 145, 145, 0.18)',
     priority: 'High',
     status: 'Upcoming',
     location: 'Conference Room 4B',
@@ -152,8 +152,8 @@ const INITIAL_EVENTS: CalendarEvent[] = [
     duration: '1 Hour',
     eventType: 'Deadline',
     category: 'Coding',
-    color: '#C77DFF',
-    bgLight: 'rgba(199, 125, 255, 0.18)',
+    color: '#969696',
+    bgLight: 'rgba(150, 150, 150, 0.18)',
     priority: 'High',
     status: 'Upcoming',
     reminder: '1 Day Before'
@@ -617,7 +617,7 @@ export const GoogleCalendarView: React.FC<GoogleCalendarViewProps> = ({ onClose 
                 <span className="uu-stat-heading">PRODUCTIVITY SCORE</span>
                 <div className="uu-stat-score-row">
                   <span className="uu-score-num">94%</span>
-                  <Sparkles size={16} color="#10B981" />
+                  <Sparkles size={16} color="#919191" />
                 </div>
                 <div className="uu-stat-progress-track">
                   <div className="uu-stat-progress-bar" style={{ width: '94%' }} />
@@ -626,11 +626,11 @@ export const GoogleCalendarView: React.FC<GoogleCalendarViewProps> = ({ onClose 
 
               <div className="uu-stats-grid">
                 <div className="uu-mini-stat">
-                  <span className="mini-stat-val" style={{ color: '#10B981' }}>{completedCount}</span>
+                  <span className="mini-stat-val" style={{ color: '#919191' }}>{completedCount}</span>
                   <span className="mini-stat-lbl">Completed</span>
                 </div>
                 <div className="uu-mini-stat">
-                  <span className="mini-stat-val" style={{ color: '#F43F5E' }}>{pendingCount}</span>
+                  <span className="mini-stat-val" style={{ color: '#686868' }}>{pendingCount}</span>
                   <span className="mini-stat-lbl">Pending</span>
                 </div>
               </div>

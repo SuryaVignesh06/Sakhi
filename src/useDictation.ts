@@ -35,6 +35,12 @@ export type DictationError =
 interface Options {
   /** A phrase settled — insert it into the input. */
   onFinal: (text: string) => void;
+  /**
+   * The phrase being spoken right now, re-transcribed as it grows, so words
+   * appear while the user is still talking. Replaced — not appended — each
+   * time, and cleared ('') when the phrase settles into onFinal.
+   */
+  onInterim?: (text: string) => void;
   /** Offline keeps recognition on Moonshine; online reaches for Parakeet. */
   offline?: boolean;
 }
@@ -49,8 +55,12 @@ const PHRASE_GAP_MS = 450;
 const MIN_SPEECH_MS = 180;
 /** How often loudness is sampled. */
 const STEP_MS = 50;
+/** How often the phrase in progress is re-transcribed for the live preview. */
+const INTERIM_MS = 700;
+/** A phrase this long with no pause is closed anyway, so previews stay fast. */
+const MAX_PHRASE_S = 12;
 
-export function useDictation({ onFinal, offline = false }: Options) {
+export function useDictation({ onFinal, onInterim, offline = false }: Options) {
   const [recording, setRecording] = useState(false);
   const [capturing, setCapturing] = useState(false);
   const [transcribing, setTranscribing] = useState(false);
@@ -68,6 +78,14 @@ export function useDictation({ onFinal, offline = false }: Options) {
      polling loop stable so it is never torn down mid-phrase. */
   const onFinalRef = useRef(onFinal);
   onFinalRef.current = onFinal;
+  const onInterimRef = useRef(onInterim);
+  onInterimRef.current = onInterim;
+  /* Live preview bookkeeping. `phraseGen` moves on every settled phrase, so a
+     preview that comes back after its phrase was finalised is dropped rather
+     than painted over the final words. */
+  const interimBusy = useRef(false);
+  const lastInterimAt = useRef(0);
+  const phraseGen = useRef(0);
 
   const engineRef = useRef<SttEngine>('moonshine');
   engineRef.current = offline ? 'moonshine' : 'parakeet';
@@ -88,6 +106,8 @@ export function useDictation({ onFinal, offline = false }: Options) {
     rec.current = null;
     speechMs.current = 0;
     quietMs.current = 0;
+    phraseGen.current++;
+    onInterimRef.current?.('');
 
     setRecording(false);
     setCapturing(false);
@@ -123,7 +143,30 @@ export function useDictation({ onFinal, offline = false }: Options) {
       for (let i = 0; i < tail.length; i++) sum += tail[i] * tail[i];
       const loud = Math.sqrt(sum / Math.max(1, tail.length)) > SILENCE_RMS;
 
-      if (loud) {
+      /* Live preview: while a phrase is being spoken, send what there is so
+         far every INTERIM_MS. One request in flight at a time. */
+      const now = performance.now();
+      if (
+        onInterimRef.current &&
+        speechMs.current >= MIN_SPEECH_MS &&
+        !interimBusy.current &&
+        now - lastInterimAt.current >= INTERIM_MS
+      ) {
+        lastInterimAt.current = now;
+        interimBusy.current = true;
+        const gen = phraseGen.current;
+        void transcribe(all, engineRef.current)
+          .then((t) => {
+            const said = t?.text?.trim();
+            if (said && gen === phraseGen.current) onInterimRef.current?.(said);
+          })
+          .catch(() => { /* a failed preview is not an error; the final will say */ })
+          .finally(() => { interimBusy.current = false; });
+      }
+
+      const tooLong = all.length > SAMPLE_RATE * MAX_PHRASE_S;
+
+      if (loud && !tooLong) {
         speechMs.current += STEP_MS;
         quietMs.current = 0;
         setCapturing(true);
@@ -137,8 +180,8 @@ export function useDictation({ onFinal, offline = false }: Options) {
         return;
       }
 
-      quietMs.current += STEP_MS;
-      if (quietMs.current < PHRASE_GAP_MS || busy.current) return;
+      if (!tooLong) quietMs.current += STEP_MS;
+      if ((!tooLong && quietMs.current < PHRASE_GAP_MS) || busy.current) return;
 
       /* Phrase boundary. Drain and transcribe, but keep RECORDING — dictation
          is a monologue of many phrases, so the microphone stays open and the
@@ -147,6 +190,7 @@ export function useDictation({ onFinal, offline = false }: Options) {
       speechMs.current = 0;
       quietMs.current = 0;
       busy.current = true;
+      const gen = ++phraseGen.current;
       setCapturing(false);
       setTranscribing(true);
 
@@ -154,6 +198,9 @@ export function useDictation({ onFinal, offline = false }: Options) {
         .then((t) => {
           const said = t?.text?.trim();
           if (said) onFinalRef.current(said);
+          /* The preview for this phrase is now real text; clear it unless a
+             newer phrase has already started previewing. */
+          if (gen === phraseGen.current) onInterimRef.current?.('');
         })
         .catch((e) => setError({ kind: 'interrupted', message: (e as Error).message }))
         .finally(() => {

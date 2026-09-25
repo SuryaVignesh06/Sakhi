@@ -201,10 +201,10 @@ export default function PlusMenu({
         <div className="pm-pop" role="menu">
           {panel === 'root' && (
             <>
-              <button className="pm-item" role="menuitem" onClick={() => fileRef.current?.click()}>
+              <button className="pm-item jelly-item" role="menuitem" onClick={() => fileRef.current?.click()}>
                 <FileText size={15} /> <span>Upload File</span>
               </button>
-              <button className="pm-item" role="menuitem" onClick={() => folderRef.current?.click()}>
+              <button className="pm-item jelly-item" role="menuitem" onClick={() => folderRef.current?.click()}>
                 <Folder size={15} /> <span>Upload Folder</span>
               </button>
               <button
@@ -215,14 +215,14 @@ export default function PlusMenu({
                 <Globe size={15} /> <span>Web Search</span>
                 {webSearch && <Check size={14} className="pm-tick" />}
               </button>
-              <button className="pm-item" role="menuitem" onClick={pasteClipboard}>
+              <button className="pm-item jelly-item" role="menuitem" onClick={pasteClipboard}>
                 <Clipboard size={15} /> <span>Paste Clipboard</span>
               </button>
-              <button className="pm-item" role="menuitem" onClick={() => setPanel('apps')}>
+              <button className="pm-item jelly-item" role="menuitem" onClick={() => setPanel('apps')}>
                 <Link2 size={15} /> <span>Connect Apps</span>
                 <ChevronRight size={14} className="pm-more" />
               </button>
-              <button className="pm-item" role="menuitem" onClick={() => setPanel('more')}>
+              <button className="pm-item jelly-item" role="menuitem" onClick={() => setPanel('more')}>
                 <MoreHorizontal size={15} /> <span>More</span>
                 <ChevronRight size={14} className="pm-more" />
               </button>

@@ -1,0 +1,1546 @@
+/* ─── RETRO-TERMINAL HUD SETTINGS VIEW ────────────────────────
+   Faithful 1:1 match to reference sci-fi cyber-terminal image:
+   - Pure black background (#000000) with dot-matrix grid
+   - Geist Pixel typography everywhere
+   - Corner crosses (+), ticks (┌ ┐ └ ┘), and bracketed IDs [ 01 ]
+   - Notched active category item
+   - Hatched pixel toggle switches [ ⬭ OFF ] / [ ░░░ ON ]
+   - Bottom status bar (+ v1.0.0 / BUILT WITH PURPOSE +)
+──────────────────────────────────────────────────────────────── */
+
+.settings-modal-overlay {
+  --set-surface: #000000;
+  --set-surface-2: #050507;
+  --set-inset: #000000;
+  --set-control: #121215;
+  --set-control-hover: #1E1E22;
+
+  --set-line: rgba(255, 255, 255, 0.14);
+  --set-line-strong: rgba(255, 255, 255, 0.28);
+  --set-line-hover: rgba(255, 255, 255, 0.65);
+
+  --set-text: #FFFFFF;
+  --set-text-2: #8E8E93;
+  --set-text-3: #555555;
+
+  --set-accent: #FFFFFF;
+  --set-on-accent: #000000;
+
+  --set-font: ui-rounded, "SF Pro Rounded", "SF Pro Rounded Web", "Nunito", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+
+  position: fixed;
+  inset: 0;
+  padding: 24px;
+  background: rgba(0, 0, 0, 0.88);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  z-index: 1000;
+  box-sizing: border-box;
+  font-family: var(--set-font) !important;
+  animation: setOverlayFade var(--dur) var(--ease);
+}
+
+@keyframes setOverlayFade {
+  from { opacity: 0; backdrop-filter: blur(0); }
+  to { opacity: 1; backdrop-filter: blur(14px); }
+}
+
+/* Ensure font applies universally inside the modal */
+.settings-modal-overlay * {
+  font-family: var(--set-font) !important;
+  box-sizing: border-box;
+}
+
+/* ─── MODAL CARD (RETRO HUD FRAME) ─────────────────────────── */
+.settings-modal-overlay .retro-modal-card {
+  width: 1040px;
+  max-width: 96vw;
+  height: 740px;
+  max-height: 92vh;
+  background: #000000;
+  background-image: radial-gradient(rgba(255, 255, 255, 0.09) 1px, transparent 1px);
+  background-size: 16px 16px;
+  border: 1px solid var(--set-line-strong);
+  border-radius: 4px;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.8), 0 25px 80px -10px rgba(0, 0, 0, 0.95);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  position: relative;
+  color: var(--set-text);
+  animation: setCardIn var(--dur-slow) var(--ease);
+  will-change: transform, opacity;
+  transform: translateZ(0);
+  backface-visibility: hidden;
+}
+
+@keyframes setCardIn {
+  from { opacity: 0; transform: scale(0.96) translateY(12px); }
+  to { opacity: 1; transform: none; }
+}
+
+/* Modal corner crosses (+) */
+.modal-corner-cross {
+  position: absolute;
+  font-size: 13px;
+  line-height: 1;
+  color: rgba(255, 255, 255, 0.7);
+  pointer-events: none;
+  z-index: 20;
+  font-weight: 700;
+}
+.modal-corner-cross.cross-tl { top: -6px; left: -5px; }
+.modal-corner-cross.cross-tr { top: -6px; right: -5px; }
+.modal-corner-cross.cross-bl { bottom: -6px; left: -5px; }
+.modal-corner-cross.cross-br { bottom: -6px; right: -5px; }
+
+/* ─── HEADER BAR ────────────────────────────────────────────── */
+.retro-modal-header {
+  height: 50px;
+  padding: 0 20px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  border-bottom: 1px solid var(--set-line-strong);
+  background: #000000;
+  flex-shrink: 0;
+}
+
+.retro-settings-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.retro-brand-orb {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 2.5px solid #FFFFFF;
+  box-shadow: 0 0 6px rgba(255, 255, 255, 0.35);
+  flex-shrink: 0;
+}
+
+.retro-title-brand {
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  color: #FFFFFF;
+}
+
+.retro-title-divider {
+  font-size: 13px;
+  color: #555555;
+  margin: 0 2px 0 6px;
+}
+
+.retro-title-sub {
+  font-size: 12px;
+  letter-spacing: 0.12em;
+  color: #777777;
+  font-weight: 600;
+}
+
+.retro-close-btn {
+  width: 30px;
+  height: 30px;
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  border-radius: 4px;
+  background: transparent;
+  color: #FFFFFF;
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: var(--t-ui);
+}
+
+.retro-close-btn:hover {
+  background: rgba(255, 255, 255, 0.15);
+  border-color: #FFFFFF;
+}
+
+/* ─── BODY LAYOUT ───────────────────────────────────────────── */
+.settings-modal-overlay .settings-modal-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  overflow: hidden;
+}
+
+/* ─── SIDEBAR RAIL ──────────────────────────────────────────── */
+.retro-category-sidebar {
+  width: 245px;
+  flex-shrink: 0;
+  border-right: 1px solid var(--set-line-strong);
+  padding: 16px 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  background: #000000;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+.retro-category-sidebar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Search Box with Corner Brackets */
+.retro-search-wrap {
+  position: relative;
+  height: 36px;
+  border: 1px solid var(--set-line-strong);
+  background: #000000;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 10px;
+  border-radius: 2px;
+}
+
+.retro-search-tick {
+  position: absolute;
+  font-size: 9px;
+  line-height: 1;
+  color: rgba(255, 255, 255, 0.5);
+  pointer-events: none;
+}
+.retro-search-tick.tick-tl { top: -1px; left: -1px; }
+.retro-search-tick.tick-tr { top: -1px; right: -1px; }
+.retro-search-tick.tick-bl { bottom: -1px; left: -1px; }
+.retro-search-tick.tick-br { bottom: -1px; right: -1px; }
+
+.retro-search-icon {
+  color: #777777;
+  flex-shrink: 0;
+}
+
+.retro-search-wrap input {
+  flex: 1;
+  min-width: 0;
+  background: transparent;
+  border: none;
+  outline: none;
+  color: #FFFFFF;
+  font-size: 12.5px;
+}
+.retro-search-wrap input::placeholder {
+  color: #666666;
+}
+
+.retro-search-kbd {
+  font-size: 11px;
+  color: #666666;
+  padding: 1px 5px;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 2px;
+}
+
+.retro-search-clear {
+  background: transparent;
+  border: none;
+  color: #888888;
+  cursor: pointer;
+  padding: 2px;
+  display: grid;
+  place-items: center;
+}
+.retro-search-clear:hover {
+  color: #FFFFFF;
+}
+
+/* Category List */
+.retro-category-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.retro-category-item {
+  width: 100%;
+  height: 38px;
+  padding: 0 12px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: transparent;
+  border: 1px solid transparent;
+  color: #8E8E93;
+  font-size: 13px;
+  cursor: pointer;
+  position: relative;
+  border-radius: 2px;
+  transition: color 0.12s var(--ease), background 0.12s var(--ease);
+  text-align: left;
+}
+
+.retro-category-item:hover {
+  color: #FFFFFF;
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.retro-cat-icon {
+  flex-shrink: 0;
+  color: currentColor;
+}
+
+.retro-cat-label {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.retro-cat-arrow {
+  margin-left: auto;
+  font-size: 12px;
+  color: #555555;
+  font-weight: 600;
+}
+
+/* Active Category Notched Bracket Outline */
+.retro-category-item.active {
+  color: #FFFFFF;
+  border: 1px solid rgba(255, 255, 255, 0.7);
+  background: transparent;
+  font-weight: 600;
+}
+
+.retro-category-item.active .retro-cat-arrow {
+  color: #FFFFFF;
+}
+
+.notch-corner {
+  position: absolute;
+  width: 4px;
+  height: 4px;
+  border-color: #FFFFFF;
+  pointer-events: none;
+}
+.notch-tl { top: -2px; left: -2px; border-top: 2px solid #FFF; border-left: 2px solid #FFF; }
+.notch-tr { top: -2px; right: -2px; border-top: 2px solid #FFF; border-right: 2px solid #FFF; }
+.notch-bl { bottom: -2px; left: -2px; border-bottom: 2px solid #FFF; border-left: 2px solid #FFF; }
+.notch-br { bottom: -2px; right: -2px; border-bottom: 2px solid #FFF; border-right: 2px solid #FFF; }
+
+/* Sidebar Bottom Brand Card */
+.retro-sidebar-brand-card {
+  margin-top: auto;
+  border: 1px solid var(--set-line-strong);
+  padding: 12px 14px;
+  position: relative;
+  background: #000000;
+  border-radius: 2px;
+}
+
+.brand-tick {
+  position: absolute;
+  font-size: 10px;
+  line-height: 1;
+  color: rgba(255, 255, 255, 0.55);
+  font-weight: 700;
+}
+.brand-tick.tick-tl { top: -4px; left: -3px; }
+.brand-tick.tick-tr { top: -4px; right: -3px; }
+.brand-tick.tick-bl { bottom: -4px; left: -3px; }
+.brand-tick.tick-br { bottom: -4px; right: -3px; }
+
+.retro-brand-card-title {
+  font-size: 13.5px;
+  font-weight: 700;
+  color: #FFFFFF;
+  letter-spacing: 0.02em;
+}
+
+.retro-brand-card-subtitle {
+  font-size: 11px;
+  color: #777777;
+  margin-top: 2px;
+}
+
+.retro-brand-card-divider {
+  border-top: 1px dashed rgba(255, 255, 255, 0.2);
+  margin: 9px 0 8px;
+}
+
+.retro-brand-card-footer {
+  display: flex;
+  justify-content: space-between;
+  font-size: 9.5px;
+  letter-spacing: 0.12em;
+  color: #777777;
+  font-weight: 600;
+}
+
+/* ─── CONTENT PANE ──────────────────────────────────────────── */
+.retro-category-content {
+  flex: 1;
+  min-width: 0;
+  padding: 22px 28px 26px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.2) transparent;
+  background: transparent;
+}
+.retro-category-content::-webkit-scrollbar {
+  width: 6px;
+}
+.retro-category-content::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.2);
+  border-radius: 3px;
+}
+
+/* Panel Head */
+.retro-panel-head {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-bottom: 16px;
+  margin-bottom: 20px;
+  border-bottom: 1px dashed rgba(255, 255, 255, 0.18);
+}
+
+.retro-panel-title-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+}
+
+.retro-panel-heading {
+  font-size: 26px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: #FFFFFF;
+  margin: 0;
+}
+
+.retro-panel-tag {
+  font-size: 11px;
+  color: #666666;
+  letter-spacing: 0.08em;
+  font-weight: 600;
+}
+
+.retro-panel-sub {
+  font-size: 12.5px;
+  color: #888888;
+  margin: 0;
+  line-height: 1.4;
+}
+
+/* ─── CARDS (HUD TICK BOXES) ────────────────────────────────── */
+.retro-card {
+  background: #000000;
+  border: 1px solid var(--set-line-strong);
+  border-radius: 3px;
+  margin-bottom: 18px;
+  position: relative;
+}
+
+/* The travelling edge, behind the HUD corner ticks. The ticks are the card's
+   corners and this is its edge; at z-index 0 they read as one frame rather
+   than as a border with decoration on top of it. */
+.settings-card-shine {
+  z-index: 0;
+  border-radius: inherit;
+}
+
+/* No rule raising the card's children above it, deliberately.
+   ShineBorder masks with `exclude`, so it paints ONLY the 1px band on the
+   border path — there is no content under it to cover, whatever the stacking
+   order works out to. A `.retro-card > *` rule forcing `position: relative`
+   did exist here briefly and was wrong twice over: unnecessary, and it
+   overrode the `position: absolute` on the four HUD corner ticks, which
+   dropped them out of their corners and stacked them in the top-left. */
+
+/* Corner Ticks (┌ ┐ └ ┘) */
+.retro-card-tick {
+  position: absolute;
+  font-size: 11px;
+  line-height: 1;
+  color: rgba(255, 255, 255, 0.65);
+  font-weight: 700;
+  pointer-events: none;
+}
+.retro-card-tick.tick-tl { top: -2px; left: -1px; }
+.retro-card-tick.tick-tr { top: -2px; right: -1px; }
+.retro-card-tick.tick-bl { bottom: -2px; left: -1px; }
+.retro-card-tick.tick-br { bottom: -2px; right: -1px; }
+
+/* Card Head */
+.retro-card-head {
+  padding: 12px 18px;
+  border-bottom: 1px solid var(--set-line);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.retro-card-title-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.retro-card-icon {
+  color: #FFFFFF;
+  flex-shrink: 0;
+}
+
+.retro-card-head h4 {
+  margin: 0;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+  color: #FFFFFF;
+}
+
+.retro-card-badge {
+  font-size: 12px;
+  color: #777777;
+  letter-spacing: 0.06em;
+  font-weight: 600;
+}
+
+.retro-card-note {
+  margin: 3px 0 0;
+  font-size: 11.5px;
+  color: #777777;
+}
+
+/* Card Body */
+.retro-card-body {
+  padding: 2px 18px 6px;
+}
+
+/* ─── ROWS AND CONTROLS ─────────────────────────────────────── */
+.retro-modal-card .setting-row,
+.setting-row {
+  display: flex !important;
+  flex-direction: row !important;
+  align-items: center !important;
+  justify-content: space-between !important;
+  gap: 24px !important;
+  padding: 13px 0 !important;
+  border-bottom: 1px solid var(--set-line) !important;
+}
+
+.retro-modal-card .setting-row:not(.toggle-row),
+.setting-row:not(.toggle-row),
+.retro-modal-card .setting-row:has(.provider-grid),
+.retro-modal-card .setting-row:has(.color-row),
+.setting-row:has(.provider-grid),
+.setting-row:has(.color-row) {
+  flex-direction: column !important;
+  align-items: stretch !important;
+  justify-content: flex-start !important;
+  gap: 12px !important;
+}
+
+.retro-modal-card .setting-row:last-child,
+.setting-row:last-child {
+  border-bottom: none !important;
+}
+
+.retro-modal-card .setting-row-label,
+.setting-row-label {
+  flex: 1 !important;
+  min-width: 0 !important;
+  display: flex !important;
+  flex-direction: column !important;
+  gap: 3px !important;
+}
+
+.retro-modal-card .setting-row label,
+.setting-row label {
+  font-size: 13px;
+  font-weight: 600;
+  color: #FFFFFF;
+  letter-spacing: 0.01em;
+}
+
+.retro-modal-card .setting-desc,
+.setting-desc {
+  margin: 0;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: #777777;
+}
+
+/* Inputs & Selects with Retro Border */
+.retro-modal-card .retro-input,
+.retro-modal-card .retro-select,
+.retro-modal-card .setting-input-text,
+.retro-modal-card .setting-select,
+.retro-input,
+.retro-select,
+.setting-input-text,
+.setting-select {
+  width: 280px !important;
+  max-width: 50% !important;
+  flex-shrink: 0 !important;
+  height: 36px !important;
+  padding: 0 12px;
+  border-radius: 3px;
+  background: #000000;
+  border: 1px solid var(--set-line-strong);
+  color: #FFFFFF;
+  font-size: 12.5px;
+  outline: none;
+  transition: border-color 0.15s var(--ease), box-shadow 0.15s var(--ease);
+  box-sizing: border-box;
+}
+
+.retro-input:focus,
+.retro-select:focus,
+.setting-input-text:focus,
+.setting-select:focus {
+  border-color: #FFFFFF;
+  box-shadow: 0 0 6px rgba(255, 255, 255, 0.2);
+}
+
+.retro-select,
+.setting-select {
+  appearance: none;
+  -webkit-appearance: none;
+  cursor: pointer;
+  background-image: linear-gradient(45deg, transparent 50%, #FFFFFF 50%),
+                    linear-gradient(135deg, #FFFFFF 50%, transparent 50%);
+  background-position: calc(100% - 16px) 15px, calc(100% - 11px) 15px;
+  background-size: 5px 5px, 5px 5px;
+  background-repeat: no-repeat;
+  padding-right: 32px;
+}
+
+.retro-select option,
+.setting-select option {
+  background: #000000;
+  color: #FFFFFF;
+}
+
+/* ─── RETRO PIXEL TOGGLE SWITCH ─────────────────────────────── */
+.retro-switch-container {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.retro-sw {
+  width: 40px;
+  height: 22px;
+  padding: 2px;
+  border-radius: 9999px;
+  border: 1px solid rgba(255, 255, 255, 0.45);
+  background: #000000;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  transition: var(--t-ui);
+  position: relative;
+  box-sizing: border-box;
+}
+
+.retro-sw.is-on {
+  border-color: #FFFFFF;
+}
+
+.retro-sw-track {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  position: relative;
+}
+
+.retro-sw-knob {
+  width: 14px;
+  height: 14px;
+  border-radius: 9999px;
+  background: #FFFFFF;
+  transition: transform 0.16s var(--ease);
+  box-shadow: 0 0 4px rgba(255, 255, 255, 0.5);
+  position: absolute;
+  left: 1px;
+}
+
+.retro-sw.is-on .retro-sw-knob {
+  transform: translateX(18px);
+}
+
+/* Hatched / stippled pattern on the active side */
+.retro-sw-hatch {
+  position: absolute;
+  left: 1px;
+  top: 1px;
+  bottom: 1px;
+  width: 18px;
+  background: repeating-linear-gradient(
+    45deg,
+    rgba(255, 255, 255, 0.45) 0,
+    rgba(255, 255, 255, 0.45) 2px,
+    transparent 2px,
+    transparent 4px
+  );
+  border-radius: 9999px 0 0 9999px;
+}
+
+.retro-sw-label {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.retro-sw-label.is-off {
+  color: #666666;
+}
+
+.retro-sw-label.is-on {
+  color: #FFFFFF;
+}
+
+/* ─── FOOTER BAR ────────────────────────────────────────────── */
+.retro-modal-foot {
+  display: flex;
+  flex-direction: column;
+  border-top: 1px solid var(--set-line-strong);
+  background: #000000;
+  flex-shrink: 0;
+  position: relative;
+  z-index: 15;
+}
+
+.retro-foot-actions {
+  padding: 12px 22px;
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 14px;
+}
+
+.retro-toast {
+  font-size: 11px;
+  color: #FFFFFF;
+  margin-right: auto;
+}
+
+.retro-reset-btn {
+  background: transparent;
+  border: none;
+  color: #888888;
+  font-size: 12.5px;
+  cursor: pointer;
+  transition: color 0.14s var(--ease);
+  padding: 4px 8px;
+}
+.retro-reset-btn:hover:not(:disabled) {
+  color: #FFFFFF;
+}
+.retro-reset-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.retro-save-btn {
+  height: 32px;
+  padding: 0 22px;
+  border-radius: 4px;
+  background: transparent;
+  border: 1px solid rgba(255, 255, 255, 0.7);
+  color: #FFFFFF;
+  font-size: 12.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  cursor: pointer;
+  transition: var(--t-ui);
+}
+.retro-save-btn:hover {
+  background: #FFFFFF;
+  color: #000000;
+}
+
+/* Bottom Statusbar Line */
+.retro-foot-statusbar {
+  border-top: 1px solid rgba(255, 255, 255, 0.14);
+  padding: 7px 22px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 10.5px;
+  color: #666666;
+  letter-spacing: 0.08em;
+  font-weight: 600;
+}
+
+/* ─── COMPATIBILITY FOR BUTTONS / PILLS IN OTHER TABS ────────── */
+.provider-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(130px, 1fr));
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.provider-pill {
+  height: 34px;
+  border-radius: 3px;
+  background: #000000;
+  border: 1px solid var(--set-line-strong);
+  color: var(--set-text-2);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-size: 12px;
+  cursor: pointer;
+  transition: var(--t-ui);
+}
+.provider-pill:hover {
+  border-color: rgba(255, 255, 255, 0.5);
+  color: #FFFFFF;
+}
+.provider-pill.active {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: #FFFFFF;
+  color: #FFFFFF;
+  font-weight: 700;
+}
+
+.btn-primary,
+.btn-secondary,
+.btn-danger {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  padding: 7px 16px;
+  border-radius: 3px;
+  font-size: 12px;
+  cursor: pointer;
+  transition: var(--t-ui);
+}
+
+.btn-primary {
+  background: #FFFFFF;
+  color: #000000;
+  border: 1px solid #FFFFFF;
+  font-weight: 700;
+}
+.btn-primary:hover {
+  opacity: 0.9;
+}
+
+.btn-secondary {
+  background: transparent;
+  color: #FFFFFF;
+  border: 1px solid var(--set-line-strong);
+}
+.btn-secondary:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: #FFFFFF;
+}
+
+.btn-danger {
+  background: transparent;
+  color: #FF5555;
+  border: 1px solid rgba(255, 85, 85, 0.4);
+}
+.btn-danger:hover {
+  background: rgba(255, 85, 85, 0.15);
+  border-color: #FF5555;
+}
+
+.slider-wrap {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+.setting-slider {
+  flex: 1;
+  min-width: 0;
+  accent-color: #FFFFFF;
+}
+.slider-val {
+  min-width: 40px;
+  text-align: right;
+  font-size: 12px;
+  color: var(--set-text-2);
+}
+
+.folder-select-group {
+  display: flex;
+  gap: 8px;
+}
+.folder-select-group .setting-input-text {
+  flex: 1;
+}
+
+/* ─── API KEY INPUT GROUP & HELPERS ──────────────────────────── */
+.key-input-group {
+  display: flex;
+  align-items: center;
+  position: relative;
+  width: 280px !important;
+  max-width: 50% !important;
+}
+
+.key-input-group .setting-input-text {
+  width: 100% !important;
+  max-width: 100% !important;
+  padding-right: 62px !important;
+}
+
+.key-set {
+  position: absolute;
+  right: 32px;
+  font-size: 10px;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: #10B981;
+  font-weight: 700;
+  pointer-events: none;
+}
+
+.key-eye {
+  position: absolute;
+  right: 8px;
+  background: transparent;
+  border: none;
+  color: var(--set-text-2);
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  padding: 4px;
+}
+.key-eye:hover {
+  color: var(--set-text);
+}
+
+.setting-row-btns {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 0 4px;
+  flex-wrap: wrap;
+}
+
+.settings-inline-msg {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11.5px;
+  color: #10B981;
+}
+.settings-inline-msg.is-bad {
+  color: #EF4444;
+}
+
+/* ─── COLOR ACCENTS & PREVIEWS ──────────────────────────────── */
+.color-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  width: 100%;
+}
+
+.accent-set {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.accent-dot {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  cursor: pointer;
+  display: grid;
+  place-items: center;
+  color: #FFFFFF;
+  transition: transform 0.15s var(--ease), border-color 0.15s var(--ease);
+  padding: 0;
+}
+.accent-dot:hover {
+  transform: scale(1.15);
+}
+.accent-dot.is-on {
+  border-color: var(--set-text);
+  box-shadow: 0 0 0 2px var(--set-surface), 0 0 6px rgba(0, 0, 0, 0.4);
+}
+
+.accent-preview {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+.accent-preview-bar {
+  width: 120px;
+  height: 28px;
+  border-radius: 4px;
+  background: var(--set-control);
+  border: 1px solid var(--set-line-strong);
+  padding: 4px 8px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  position: relative;
+  box-shadow: 0 0 12px var(--pv-glow);
+}
+.accent-preview-line {
+  height: 3px;
+  width: 70%;
+  background: var(--pv);
+  border-radius: 2px;
+}
+.accent-preview-line--short {
+  width: 40%;
+  opacity: 0.6;
+}
+.accent-preview-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.accent-preview-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--pv-hot);
+}
+.accent-preview-pill {
+  width: 20px;
+  height: 8px;
+  border-radius: 4px;
+  background: var(--pv-lit);
+}
+.accent-preview figcaption {
+  font-size: 11px;
+  color: var(--set-text-2);
+  letter-spacing: 0.04em;
+}
+
+/* ─── ABOUT BRAND & DETAILS ─────────────────────────────────── */
+.about-brand {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  padding: 12px 0 16px;
+}
+.about-brand h4 {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--set-text);
+}
+.about-brand p {
+  margin: 2px 0 0;
+  font-size: 11.5px;
+  color: var(--set-text-2);
+}
+
+.about-details {
+  border-top: 1px solid var(--set-line);
+  border-bottom: 1px solid var(--set-line);
+  padding: 8px 0;
+  margin-bottom: 16px;
+}
+.status-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 7px 0;
+  font-size: 12px;
+  border-bottom: 1px dashed var(--set-line);
+}
+.status-row:last-child {
+  border-bottom: none;
+}
+.status-row span {
+  color: var(--set-text-2);
+}
+.status-row strong {
+  color: var(--set-text);
+}
+
+.settings-notwired-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 12px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid var(--set-line);
+  border-radius: 3px;
+  font-size: 11.5px;
+  color: var(--set-text-2);
+  margin-bottom: 12px;
+}
+
+/* ═══════════════════════════════════════════════════════════════════
+   LIGHT THEME: RETRO-TERMINAL CYBER HUD (LIGHT ADAPTATION)
+   High-contrast, crisp technical blueprint aesthetic:
+   - Clean white / slate ground with subtle dot matrix
+   - Deep midnight ink text (#0F172A)
+   - Sharp technical borders, corner crosses (+), ticks (┌ ┐ └ ┘)
+   - Hatched pixel toggle switches adapted for light surfaces
+   - Pure black and dark mode remain 100% pitch black
+   ═══════════════════════════════════════════════════════════════════ */
+
+:root[data-theme='light'] .settings-modal-overlay {
+  --set-surface: #FFFFFF;
+  --set-surface-2: #F8FAFC;
+  --set-inset: #F1F5F9;
+  --set-control: #F8FAFC;
+  --set-control-hover: #F1F5F9;
+
+  --set-line: rgba(0, 0, 0, 0.08);
+  --set-line-strong: rgba(0, 0, 0, 0.16);
+  --set-line-hover: rgba(0, 0, 0, 0.45);
+
+  --set-text: #0F172A;
+  --set-text-2: #64748B;
+  --set-text-3: #94A3B8;
+
+  --set-accent: #0F172A;
+  --set-on-accent: #FFFFFF;
+
+  background: rgba(15, 23, 42, 0.45);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+}
+
+/* Modal HUD Frame */
+:root[data-theme='light'] .settings-modal-overlay .retro-modal-card {
+  background: #FFFFFF !important;
+  background-image: radial-gradient(rgba(0, 0, 0, 0.07) 1px, transparent 1px) !important;
+  background-size: 16px 16px !important;
+  border: 1px solid rgba(0, 0, 0, 0.18) !important;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.06), 0 25px 80px -10px rgba(0, 0, 0, 0.22) !important;
+  color: #0F172A !important;
+}
+
+:root[data-theme='light'] .modal-corner-cross {
+  color: rgba(0, 0, 0, 0.45) !important;
+}
+
+/* Header Bar */
+:root[data-theme='light'] .retro-modal-header {
+  background: #FFFFFF !important;
+  border-bottom: 1px solid rgba(0, 0, 0, 0.12) !important;
+}
+
+:root[data-theme='light'] .retro-brand-orb {
+  border-color: #0F172A !important;
+  box-shadow: 0 0 6px rgba(0, 0, 0, 0.12) !important;
+}
+
+:root[data-theme='light'] .retro-title-brand {
+  color: #0F172A !important;
+}
+
+:root[data-theme='light'] .retro-title-divider {
+  color: #CBD5E1 !important;
+}
+
+:root[data-theme='light'] .retro-title-sub {
+  color: #64748B !important;
+}
+
+:root[data-theme='light'] .retro-close-btn {
+  border: 1px solid rgba(0, 0, 0, 0.18) !important;
+  color: #0F172A !important;
+  background: transparent !important;
+}
+
+:root[data-theme='light'] .retro-close-btn:hover {
+  background: rgba(0, 0, 0, 0.06) !important;
+  border-color: #0F172A !important;
+}
+
+/* Sidebar Rail */
+:root[data-theme='light'] .retro-category-sidebar {
+  background: #F8FAFC !important;
+  border-right: 1px solid rgba(0, 0, 0, 0.12) !important;
+}
+
+:root[data-theme='light'] .retro-search-wrap {
+  background: #FFFFFF !important;
+  border: 1px solid rgba(0, 0, 0, 0.18) !important;
+}
+
+:root[data-theme='light'] .retro-search-tick {
+  color: rgba(0, 0, 0, 0.35) !important;
+}
+
+:root[data-theme='light'] .retro-search-icon {
+  color: #64748B !important;
+}
+
+:root[data-theme='light'] .retro-search-wrap input {
+  color: #0F172A !important;
+}
+
+:root[data-theme='light'] .retro-search-wrap input::placeholder {
+  color: #94A3B8 !important;
+}
+
+:root[data-theme='light'] .retro-search-kbd {
+  color: #64748B !important;
+  border-color: rgba(0, 0, 0, 0.16) !important;
+  background: #F1F5F9 !important;
+}
+
+:root[data-theme='light'] .retro-search-clear {
+  color: #64748B !important;
+}
+
+:root[data-theme='light'] .retro-search-clear:hover {
+  color: #0F172A !important;
+}
+
+:root[data-theme='light'] .retro-category-item {
+  color: #475569 !important;
+}
+
+:root[data-theme='light'] .retro-category-item:hover {
+  color: #0F172A !important;
+  background: rgba(0, 0, 0, 0.04) !important;
+}
+
+:root[data-theme='light'] .retro-category-item.active {
+  color: #0F172A !important;
+  border: 1px solid #0F172A !important;
+  background: #FFFFFF !important;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05) !important;
+}
+
+:root[data-theme='light'] .retro-category-item.active .notch-corner {
+  border-color: #0F172A !important;
+}
+
+:root[data-theme='light'] .retro-cat-arrow {
+  color: #94A3B8 !important;
+}
+
+:root[data-theme='light'] .retro-category-item.active .retro-cat-arrow {
+  color: #0F172A !important;
+}
+
+:root[data-theme='light'] .retro-sidebar-brand-card {
+  background: #FFFFFF !important;
+  border: 1px solid rgba(0, 0, 0, 0.14) !important;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04) !important;
+}
+
+:root[data-theme='light'] .brand-tick {
+  color: rgba(0, 0, 0, 0.35) !important;
+}
+
+:root[data-theme='light'] .retro-brand-card-title {
+  color: #0F172A !important;
+}
+
+:root[data-theme='light'] .retro-brand-card-subtitle {
+  color: #64748B !important;
+}
+
+:root[data-theme='light'] .retro-brand-card-divider {
+  border-top: 1px dashed rgba(0, 0, 0, 0.12) !important;
+}
+
+:root[data-theme='light'] .retro-brand-card-footer {
+  color: #64748B !important;
+}
+
+/* Content Pane */
+:root[data-theme='light'] .retro-category-content {
+  background: #FAFAFA !important;
+  scrollbar-color: rgba(0, 0, 0, 0.2) transparent !important;
+}
+
+:root[data-theme='light'] .retro-category-content::-webkit-scrollbar-thumb {
+  background: rgba(0, 0, 0, 0.18) !important;
+}
+
+:root[data-theme='light'] .retro-panel-head {
+  border-bottom: 1px dashed rgba(0, 0, 0, 0.12) !important;
+}
+
+:root[data-theme='light'] .retro-panel-heading {
+  color: #0F172A !important;
+}
+
+:root[data-theme='light'] .retro-panel-tag {
+  color: #64748B !important;
+}
+
+:root[data-theme='light'] .retro-panel-sub {
+  color: #64748B !important;
+}
+
+/* Cards */
+:root[data-theme='light'] .retro-card {
+  background: #FFFFFF !important;
+  border: 1px solid rgba(0, 0, 0, 0.14) !important;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04) !important;
+}
+
+:root[data-theme='light'] .retro-card-tick {
+  color: rgba(0, 0, 0, 0.35) !important;
+}
+
+:root[data-theme='light'] .retro-card-head {
+  border-bottom: 1px solid rgba(0, 0, 0, 0.08) !important;
+}
+
+:root[data-theme='light'] .retro-card-icon {
+  color: #0F172A !important;
+}
+
+:root[data-theme='light'] .retro-card-head h4 {
+  color: #0F172A !important;
+}
+
+:root[data-theme='light'] .retro-card-badge {
+  color: #64748B !important;
+}
+
+:root[data-theme='light'] .retro-card-note {
+  color: #64748B !important;
+}
+
+/* Rows & Controls */
+:root[data-theme='light'] .retro-modal-card .setting-row,
+:root[data-theme='light'] .setting-row {
+  border-bottom: 1px solid rgba(0, 0, 0, 0.08) !important;
+}
+
+:root[data-theme='light'] .retro-modal-card .setting-row label,
+:root[data-theme='light'] .setting-row label {
+  color: #0F172A !important;
+}
+
+:root[data-theme='light'] .retro-modal-card .setting-desc,
+:root[data-theme='light'] .setting-desc {
+  color: #64748B !important;
+}
+
+:root[data-theme='light'] .retro-modal-card .retro-input,
+:root[data-theme='light'] .retro-modal-card .retro-select,
+:root[data-theme='light'] .retro-modal-card .setting-input-text,
+:root[data-theme='light'] .retro-modal-card .setting-select,
+:root[data-theme='light'] .retro-input,
+:root[data-theme='light'] .retro-select,
+:root[data-theme='light'] .setting-input-text,
+:root[data-theme='light'] .setting-select {
+  background: #F8FAFC !important;
+  border: 1px solid rgba(0, 0, 0, 0.18) !important;
+  color: #0F172A !important;
+}
+
+:root[data-theme='light'] .retro-input:focus,
+:root[data-theme='light'] .retro-select:focus,
+:root[data-theme='light'] .setting-input-text:focus,
+:root[data-theme='light'] .setting-select:focus {
+  border-color: #0F172A !important;
+  box-shadow: 0 0 0 2px rgba(15, 23, 42, 0.08) !important;
+}
+
+:root[data-theme='light'] .retro-select,
+:root[data-theme='light'] .setting-select {
+  background-image: linear-gradient(45deg, transparent 50%, #0F172A 50%),
+                    linear-gradient(135deg, #0F172A 50%, transparent 50%) !important;
+}
+
+:root[data-theme='light'] .retro-select option,
+:root[data-theme='light'] .setting-select option {
+  background: #FFFFFF !important;
+  color: #0F172A !important;
+}
+
+/* Switches */
+:root[data-theme='light'] .retro-sw {
+  border: 1px solid rgba(0, 0, 0, 0.28) !important;
+  background: #E2E8F0 !important;
+}
+
+:root[data-theme='light'] .retro-sw.is-on {
+  border-color: #0F172A !important;
+  background: #0F172A !important;
+}
+
+:root[data-theme='light'] .retro-sw-knob {
+  background: #FFFFFF !important;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.25) !important;
+}
+
+:root[data-theme='light'] .retro-sw-hatch {
+  background: repeating-linear-gradient(
+    45deg,
+    rgba(255, 255, 255, 0.35) 0,
+    rgba(255, 255, 255, 0.35) 2px,
+    transparent 2px,
+    transparent 4px
+  ) !important;
+}
+
+:root[data-theme='light'] .retro-sw-label.is-off {
+  color: #64748B !important;
+}
+
+:root[data-theme='light'] .retro-sw-label.is-on {
+  color: #0F172A !important;
+}
+
+/* Footer Bar */
+:root[data-theme='light'] .retro-modal-foot {
+  background: #FFFFFF !important;
+  border-top: 1px solid rgba(0, 0, 0, 0.12) !important;
+}
+
+:root[data-theme='light'] .retro-toast {
+  color: #0F172A !important;
+}
+
+:root[data-theme='light'] .retro-reset-btn {
+  color: #64748B !important;
+}
+
+:root[data-theme='light'] .retro-reset-btn:hover:not(:disabled) {
+  color: #0F172A !important;
+}
+
+:root[data-theme='light'] .retro-save-btn {
+  background: #0F172A !important;
+  border: 1px solid #0F172A !important;
+  color: #FFFFFF !important;
+}
+
+:root[data-theme='light'] .retro-save-btn:hover {
+  background: #1E293B !important;
+  border-color: #1E293B !important;
+  color: #FFFFFF !important;
+}
+
+:root[data-theme='light'] .retro-foot-statusbar {
+  border-top: 1px solid rgba(0, 0, 0, 0.08) !important;
+  color: #64748B !important;
+}
+
+/* Buttons & Pills */
+:root[data-theme='light'] .provider-pill {
+  background: #F8FAFC !important;
+  border: 1px solid rgba(0, 0, 0, 0.16) !important;
+  color: #475569 !important;
+}
+
+:root[data-theme='light'] .provider-pill:hover {
+  border-color: #0F172A !important;
+  color: #0F172A !important;
+}
+
+:root[data-theme='light'] .provider-pill.active {
+  background: #0F172A !important;
+  border-color: #0F172A !important;
+  color: #FFFFFF !important;
+}
+
+:root[data-theme='light'] .btn-primary {
+  background: #0F172A !important;
+  color: #FFFFFF !important;
+  border: 1px solid #0F172A !important;
+}
+
+:root[data-theme='light'] .btn-primary:hover {
+  background: #1E293B !important;
+}
+
+:root[data-theme='light'] .btn-secondary {
+  background: #FFFFFF !important;
+  color: #0F172A !important;
+  border: 1px solid rgba(0, 0, 0, 0.18) !important;
+}
+
+:root[data-theme='light'] .btn-secondary:hover:not(:disabled) {
+  background: #F1F5F9 !important;
+  border-color: #0F172A !important;
+}
+
+:root[data-theme='light'] .btn-danger {
+  color: #DC2626 !important;
+  border: 1px solid rgba(220, 38, 38, 0.35) !important;
+}
+
+:root[data-theme='light'] .btn-danger:hover {
+  background: rgba(220, 38, 38, 0.06) !important;
+  border-color: #DC2626 !important;
+}
+
+:root[data-theme='light'] .setting-slider {
+  accent-color: #0F172A !important;
+}
+
+:root[data-theme='light'] .slider-val {
+  color: #64748B !important;
+}
+
+:root[data-theme='light'] .about-brand h4 {
+  color: #0F172A !important;
+}
+
+:root[data-theme='light'] .about-brand p {
+  color: #64748B !important;
+}
+
+:root[data-theme='light'] .about-details {
+  border-top-color: rgba(0, 0, 0, 0.08) !important;
+  border-bottom-color: rgba(0, 0, 0, 0.08) !important;
+}
+
+:root[data-theme='light'] .status-row {
+  border-bottom-color: rgba(0, 0, 0, 0.06) !important;
+}
+
+:root[data-theme='light'] .status-row span {
+  color: #64748B !important;
+}
+
+:root[data-theme='light'] .status-row strong {
+  color: #0F172A !important;
+}
+
+:root[data-theme='light'] .settings-notwired-note {
+  background: #F1F5F9 !important;
+  border-color: rgba(0, 0, 0, 0.12) !important;
+  color: #475569 !important;
+}
+
+:root[data-theme='light'] .accent-preview-bar {
+  background: #F8FAFC !important;
+  border-color: rgba(0, 0, 0, 0.16) !important;
+}
+
+:root[data-theme='light'] .accent-dot.is-on {
+  border-color: #0F172A !important;
+  box-shadow: 0 0 0 2px #FFFFFF, 0 0 6px rgba(0, 0, 0, 0.15) !important;
+}
+
+
+/* The About mark.
+
+   `/logo.png` is a dark glyph on transparency. Every other copy of it in the
+   app runs through --logo-filter — `brightness(0) invert(1)` in dark, plain
+   `brightness(0)` in light — which flattens it to a silhouette and inverts it
+   per theme. This one was the only copy rendered raw, so on the dark settings
+   page it was a dark shape on a dark card and read as a missing image. */
+.about-logo {
+  width: 36px;
+  height: 36px;
+  object-fit: contain;
+  filter: var(--logo-filter);
+}

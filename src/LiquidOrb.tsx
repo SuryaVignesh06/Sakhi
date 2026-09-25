@@ -135,7 +135,7 @@ export const LiquidOrb: React.FC<LiquidOrbProps> = ({
         animate={{ opacity: isHovered ? 0.75 : 0.55 }}
         className="absolute rounded-full pointer-events-none"
         style={{
-          background: `radial-gradient(circle at 50% 50%, ${finalColors.c2} 0%, rgba(255, 100, 0, 0.15) 45%, transparent 70%)`,
+          background: `radial-gradient(circle at 50% 50%, ${finalColors.c2} 0%, rgba(126, 126, 126, 0.15) 45%, transparent 70%)`,
           filter: `blur(${numericSize * 0.28}px)`,
           inset: "-12%",
         }}
@@ -237,7 +237,7 @@ export const LiquidOrb: React.FC<LiquidOrbProps> = ({
             border-radius: 50%;
             position: relative;
             isolation: isolate;
-            box-shadow: 0 0 40px rgba(255, 100, 0, 0.3);
+            box-shadow: 0 0 40px rgba(126, 126, 126, 0.3);
           }
 
           .siri-orb::before,

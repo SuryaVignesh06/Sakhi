@@ -37,7 +37,8 @@ export const channelOf = (e: Envelope): string => e.channel ?? MAIN_CHANNEL;
 
 export type PlannerStage =
   | 'Understanding Request' | 'Analyzing Context' | 'Planning' | 'Selecting Agent'
-  | 'Selecting Model' | 'Preparing Tools' | 'Executing' | 'Generating Response' | 'Completed';
+  | 'Selecting Model' | 'Preparing Tools' | 'Executing' | 'Generating Response' | 'Completed'
+  | 'Planning research' | 'Searching' | 'Reading sources' | 'Cross-checking' | 'Writing report';
 
 export type AgentName =
   | 'planner' | 'browser' | 'desktop' | 'coding' | 'memory'
@@ -76,6 +77,12 @@ export type AppEvent =
   | Envelope<'permission.required', { id: string; permission: string; reason: string }>
   /** Emitted when anyone answers, so every client clears the same prompt. */
   | Envelope<'permission.resolved', { id: string; granted: boolean }>
+  /**
+   * The turn ends on a question the user has to answer — "which Chrome
+   * profile?". The answer comes back as the next ordinary message; `choices`
+   * are offered as one-tap replies whose label IS that message.
+   */
+  | Envelope<'clarify.required', { question: string; choices: ClarifyChoice[]; spoken?: string }>
   | Envelope<'task.started', { taskId: string; title: string }>
   | Envelope<'task.updated', { taskId: string; progress: number }>
   | Envelope<'task.completed', { taskId: string }>
@@ -96,7 +103,13 @@ export type AppEvent =
   | Envelope<'embedding_complete', { chunk_count?: number }>
   | Envelope<'rag_indexed', { chunk_count?: number }>
   | Envelope<'local_rag_retrieval', { chunk_count: number; sources: string[] }>
-  | Envelope<'search_trace_complete', { total_sources: number; total_hops: number }>;
+  | Envelope<'search_trace_complete', { total_sources: number; total_hops: number }>
+  /** The finished research package, for the dossier panel. */
+  | Envelope<'research.package', ResearchPackage>
+  /** The final answer replaces what streamed (the research answer layer fixed it). */
+  | Envelope<'response.replace', { text: string }>
+  /** A file or image a tool made. */
+  | Envelope<'artifact.created', ArtifactInfo>;
 
 export type EventType = AppEvent['type'];
 
@@ -179,6 +192,88 @@ export interface SessionState {
   notices: Notice[];
   permissions: PermissionAsk[];
   crawl: CrawlState;
+  /** The turn ended on a question back ("which Chrome profile?"). */
+  clarify?: { question: string; choices: ClarifyChoice[]; spoken?: string };
+  /** The research package this turn was answered from, if any. */
+  research?: ResearchPackage;
+  /** Files and images made during this turn. */
+  artifacts: ArtifactInfo[];
+  /** When the first word of the answer arrived, for the step timer. */
+  respondedAt?: number;
+}
+
+export interface ClarifyChoice {
+  id: string;
+  label: string;
+  detail?: string;
+  /** Small tag shown on the option, e.g. "Chrome" or "Last used". */
+  badge?: string;
+  kind?: 'profile' | 'folder' | 'option';
+}
+
+/** A file or image a tool made (server/src/tools/create.ts). */
+export interface ArtifactInfo {
+  kind: 'image' | 'file';
+  name: string;
+  url: string;
+  path: string;
+  rel?: string;
+  mime: string;
+  size: number;
+  format: string;
+  prompt?: string;
+  provider?: string;
+}
+
+/** The research engine's package (server/src/research/engine.ts). */
+export interface ResearchSourceInfo {
+  id: string;
+  url: string;
+  title: string;
+  domain: string;
+  favicon: string;
+  type: string;
+  typeLabel: string;
+  authority: number;
+  primary: boolean;
+  jurisdiction?: string;
+  pageType: string;
+  published?: string;
+  retrieval: 'direct' | 'reader' | 'snippet' | 'headline' | 'failed';
+  error?: string;
+  derivedFrom?: string;
+  independence: 'independent' | 'derived' | 'unknown';
+  score: number;
+  priority: 'P0' | 'P1' | 'P2' | 'P3';
+  foundBy: string[];
+}
+
+export interface ResearchPackage {
+  id: string;
+  mode: 'quick' | 'deep';
+  question: string;
+  plan: {
+    core: string;
+    intent: string;
+    sectors: string[];
+    jurisdiction: string | null;
+    timeRange: { recent: boolean; year: number | null; label: string };
+    version: string | null;
+    entities: string[];
+    siteTargets: string[];
+    queries: { q: string; purpose: string; hits: number }[];
+  };
+  sources: ResearchSourceInfo[];
+  evidence: { id: string; sourceId: string; text: string; score: number; supports: string[] }[];
+  coverage: { id: string; question: string; evidence: string; status: 'SUPPORTED' | 'PARTIALLY_SUPPORTED' | 'INSUFFICIENT_EVIDENCE' | 'CONFLICTED'; sources: string[] }[];
+  conflicts: { id: string; topic: string; values: { sourceId: string; value: string }[]; possibleReasons: string[] }[];
+  gaps: string[];
+  manifest: {
+    startedAt: string; completedAt: string; elapsedMs: number; candidates: number; selected: number;
+    retrieved: number; failed: number; readerFallbacks: number; skipped: Record<string, number>;
+    budgetMs: number; stoppedEarly: boolean;
+  };
+  dir?: string;
 }
 
 export const emptySession = (): SessionState => ({
@@ -194,6 +289,7 @@ export const emptySession = (): SessionState => ({
   notices: [],
   permissions: [],
   crawl: { mode: null, phase: 'idle', query: '', sources: [], totalSources: 0, offlineSources: [] },
+  artifacts: [],
 });
 
 /**
@@ -272,7 +368,7 @@ export function reduce(s: SessionState, e: AppEvent): SessionState {
       return { ...s, active: true, thinking: s.thinking + e.payload.text };
 
     case 'response.chunk':
-      return { ...s, active: true, response: s.response + e.payload.text };
+      return { ...s, active: true, response: s.response + e.payload.text, respondedAt: s.respondedAt ?? Date.now() };
 
     case 'response.completed':
       return { ...s, active: false, tokens: e.payload.tokens, duration: e.payload.duration };
@@ -303,6 +399,9 @@ export function reduce(s: SessionState, e: AppEvent): SessionState {
 
     case 'notice.dismissed':
       return { ...s, notices: s.notices.filter((n) => n.id !== e.payload.id) };
+
+    case 'clarify.required':
+      return { ...s, clarify: { question: e.payload.question, choices: e.payload.choices, spoken: e.payload.spoken } };
 
     case 'permission.resolved':
       return { ...s, permissions: s.permissions.filter((p) => p.id !== e.payload.id) };
@@ -362,22 +461,50 @@ export function reduce(s: SessionState, e: AppEvent): SessionState {
         }
       };
 
-    case 'source_fetch_complete':
+    case 'source_fetch_complete': {
+      const exists = s.crawl.sources.some(
+        (src) => src.id === e.payload.id || (src.url && src.url === e.payload.url)
+      );
+      const sources = exists
+        ? s.crawl.sources.map((src) =>
+            src.id === e.payload.id || (src.url && src.url === e.payload.url)
+              ? { ...src, ...e.payload, success: e.payload.success }
+              : src
+          )
+        : [
+            ...s.crawl.sources,
+            {
+              id: e.payload.id,
+              url: e.payload.url,
+              domain: e.payload.domain,
+              favicon_url: e.payload.favicon_url,
+              success: e.payload.success,
+            },
+          ];
       return {
         ...s,
         crawl: {
           ...s.crawl,
-          sources: s.crawl.sources.map((src) =>
-            src.id === e.payload.id ? { ...src, success: e.payload.success } : src
-          )
-        }
+          sources,
+          totalSources: sources.length,
+        },
       };
+    }
 
     case 'local_rag_retrieval':
       return { ...s, crawl: { ...s.crawl, phase: 'complete', offlineSources: e.payload.sources, totalSources: e.payload.chunk_count } };
 
     case 'search_trace_complete':
       return { ...s, crawl: { ...s.crawl, phase: 'complete', totalSources: e.payload.total_sources } };
+
+    case 'research.package':
+      return { ...s, research: e.payload };
+
+    case 'response.replace':
+      return { ...s, response: e.payload.text, respondedAt: s.respondedAt ?? Date.now() };
+
+    case 'artifact.created':
+      return s.artifacts.some((a) => a.url === e.payload.url) ? s : { ...s, artifacts: [...s.artifacts, e.payload] };
 
     default:
       // Unknown type: ignore rather than throw, so a newer backend can add
@@ -521,11 +648,23 @@ export function connect({ wsUrl, sseUrl, onEvent, onState }: StreamOptions): () 
     }
   };
 
-  if (wsUrl) {
+  /* The socket is retried with backoff rather than abandoned. The backend
+     restarts under `tsx watch` on every save and may simply not be up yet when
+     the page loads — both look like a refused socket, and both fix themselves
+     within seconds. SSE is the fallback only once the socket has failed several
+     times in a row, which is the shape of "this network will not carry a
+     WebSocket at all" rather than "the server is not there yet". */
+  let retryTimer: ReturnType<typeof setTimeout> | null = null;
+  let failures = 0;
+  const MAX_WS_FAILURES = 6;
+
+  const openWs = () => {
+    if (disposed || !wsUrl) return openSse();
     try {
       set('connecting');
+      let opened = false;
       ws = new WebSocket(wsUrl);
-      ws.onopen = () => set('open');
+      ws.onopen = () => { opened = true; failures = 0; set('open'); };
       ws.onmessage = (m) => {
         const e = parse(typeof m.data === 'string' ? m.data : '');
         if (e) handleEvent(e);
@@ -534,15 +673,18 @@ export function connect({ wsUrl, sseUrl, onEvent, onState }: StreamOptions): () 
       ws.onclose = () => {
         if (disposed) return;
         ws = null;
-        if (sseUrl) openSse();
-        else set('closed');
+        if (!opened) failures += 1;
+        if (failures >= MAX_WS_FAILURES && sseUrl) return openSse();
+        set(opened ? 'closed' : 'error');
+        const delay = Math.min(8000, 500 * 2 ** Math.min(failures, 4));
+        retryTimer = setTimeout(openWs, delay);
       };
     } catch {
       openSse();
     }
-  } else {
-    openSse();
-  }
+  };
+
+  openWs();
 
   return () => {
     disposed = true;
@@ -550,6 +692,7 @@ export function connect({ wsUrl, sseUrl, onEvent, onState }: StreamOptions): () 
       clearTimeout(flushTimer);
       flushTimer = null;
     }
+    if (retryTimer) clearTimeout(retryTimer);
     ws?.close();
     es?.close();
   };
@@ -567,3 +710,51 @@ export function makeEvent<T extends AppEvent['type']>(
     payload,
   } as AppEvent;
 }
+
+/* ─── STEP TIMINGS ────────────────────────────────────────────────── */
+
+/** Stages that are bookkeeping, not work the user is waiting on. */
+const QUIET_STAGES = new Set<PlannerStage>(['Understanding Request', 'Analyzing Context', 'Selecting Model', 'Preparing Tools', 'Completed']);
+
+const STAGE_SHORT: Partial<Record<PlannerStage, string>> = {
+  'Planning research': 'Planning',
+  'Searching': 'Searching',
+  'Reading sources': 'Reading',
+  'Cross-checking': 'Checking',
+  'Writing report': 'Writing',
+  'Executing': 'Working',
+  'Planning': 'Planning',
+  'Selecting Agent': 'Routing',
+  'Generating Response': 'Writing',
+};
+
+export interface StepTiming { label: string; ms: number; running?: boolean }
+
+/**
+ * How long each visible step took, from the times the stage events arrived.
+ * The last step runs until `end` (now, while live; completion, after).
+ * Time before the first real step is folded into "Starting", and time after
+ * the last stage while the answer streams is "Answering".
+ */
+export function stepTimings(stages: StageEntry[], startedAt: number, end: number, respondedAt?: number): StepTiming[] {
+  const real = stages.filter((s) => !QUIET_STAGES.has(s.stage) && (!respondedAt || s.at <= respondedAt));
+  const out: StepTiming[] = [];
+  const workEnd = respondedAt ?? end;
+  const first = real[0]?.at ?? workEnd;
+  if (first - startedAt > 300) out.push({ label: 'Starting', ms: first - startedAt, running: !real.length && !respondedAt });
+  real.forEach((s, i) => {
+    const next = real[i + 1]?.at ?? workEnd;
+    out.push({ label: STAGE_SHORT[s.stage] ?? s.stage, ms: Math.max(0, next - s.at), running: i === real.length - 1 && !respondedAt });
+  });
+  if (respondedAt) out.push({ label: 'Answering', ms: Math.max(0, end - respondedAt), running: true });
+  /* Merge consecutive steps with the same label ("Working" twice). */
+  const merged: StepTiming[] = [];
+  for (const t of out) {
+    const last = merged[merged.length - 1];
+    if (last && last.label === t.label) { last.ms += t.ms; last.running = t.running; }
+    else merged.push({ ...t });
+  }
+  return merged;
+}
+
+export const fmtSecs = (ms: number) => (ms < 10_000 ? `${(ms / 1000).toFixed(1)}s` : `${Math.round(ms / 1000)}s`);

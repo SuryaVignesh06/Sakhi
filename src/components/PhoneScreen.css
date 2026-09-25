@@ -1,0 +1,233 @@
+/* ─── PHONE SCREEN ────────────────────────────────────────────────────
+   The paired phone, on the laptop. Shares the Remote page's card vocabulary
+   so it sits beside the windows list and the phone controls rather than
+   looking like a component from somewhere else. */
+
+.ps-card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 18px;
+  border-radius: 16px;
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.ps-head {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.ps-head h2 {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  font-size: 15px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+  color: var(--text-1, #FFFFFF);
+}
+
+.ps-pick {
+  padding: 6px 10px;
+  border-radius: 8px;
+  font-family: inherit;
+  font-size: 12.5px;
+  color: var(--text-1, #FFFFFF);
+  background: rgba(0, 0, 0, 0.3);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  outline: none;
+  cursor: pointer;
+  max-width: 180px;
+}
+
+.ps-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 14px;
+  border-radius: 999px;
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+  border: 1px solid transparent;
+  white-space: nowrap;
+  transition: var(--t-ui);
+}
+
+.ps-btn.is-start { color: #000000; background: #FFFFFF; }
+.ps-btn.is-start:hover:not(:disabled) { background: #E4E4E4; }
+.ps-btn.is-start:disabled { opacity: 0.4; cursor: not-allowed; }
+
+.ps-btn.is-stop {
+  color: #FCA5A5;
+  background: rgba(220, 38, 38, 0.14);
+  border-color: rgba(248, 113, 113, 0.34);
+}
+.ps-btn.is-stop:hover { background: rgba(220, 38, 38, 0.24); }
+
+/* ─── NOTES ───────────────────────────────────────────────────────────
+   Everything the phone said about itself lands here. Deliberately plain
+   text rather than a toast: these are states to read and act on, not
+   events to acknowledge. */
+.ps-empty,
+.ps-note {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0;
+  font-size: 12.5px;
+  line-height: 1.5;
+  color: var(--text-2, #A0A0A0);
+}
+.ps-note > svg { flex-shrink: 0; margin-top: 1px; }
+.ps-note.is-bad { color: #FCA5A5; }
+
+/* ─── STAGE ───────────────────────────────────────────────────────────
+   Tall rather than wide, because a phone is. Capped so a long panel does
+   not push everything else on the Remote page off the screen. */
+.ps-stage {
+  display: grid;
+  place-items: center;
+  min-height: 300px;
+  max-height: 62vh;
+  padding: 14px;
+  border-radius: 14px;
+  background: rgba(0, 0, 0, 0.32);
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  overflow: hidden;
+}
+
+.ps-phone {
+  position: relative;
+  max-height: calc(62vh - 28px);
+  display: flex;
+  border-radius: 14px;
+  overflow: hidden;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 18px 44px rgba(0, 0, 0, 0.5);
+}
+
+.ps-phone img {
+  display: block;
+  max-width: 100%;
+  max-height: calc(62vh - 30px);
+  width: auto;
+  object-fit: contain;
+  /* A live frame is a picture of a UI, and smoothing a downscaled UI turns
+     hairlines into grey mush. */
+  image-rendering: -webkit-optimize-contrast;
+  user-select: none;
+}
+
+/* Drivable: the cursor says so, and so does the border. */
+.ps-phone.is-live { border-color: rgba(255, 255, 255, 0.3); }
+.ps-phone.is-live img { cursor: crosshair; }
+
+/* Whole-phone mirroring can be watched and not touched. Saying it on the
+   frame itself is what stops a user clicking at it and wondering. */
+.ps-watch {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: #FFFFFF;
+  background: rgba(0, 0, 0, 0.72);
+  pointer-events: none;
+}
+
+.ps-waiting {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  padding: 30px 20px;
+  text-align: center;
+  font-size: 13px;
+  line-height: 1.55;
+  color: var(--text-2, #A0A0A0);
+  max-width: 34ch;
+}
+.ps-waiting > svg { color: var(--text-3, #6E6E6E); }
+
+.ps-spin { animation: ps-spin 900ms linear infinite; }
+@keyframes ps-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .ps-spin { animation: none; } }
+
+/* ─── WHAT THIS MODE CAN DO ───────────────────────────────────────────
+   The one line that keeps the panel honest. It sits directly under the
+   frame, where someone deciding whether to click will actually read it. */
+.ps-mode {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  margin: 0;
+  padding: 9px 12px;
+  border-radius: 10px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--text-2, #A0A0A0);
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+}
+.ps-mode > svg { flex-shrink: 0; margin-top: 2px; }
+.ps-mode.is-full { color: var(--text-1, #FFFFFF); border-color: rgba(255, 255, 255, 0.16); }
+
+/* ─── CONTROLS ────────────────────────────────────────────────────────── */
+
+.ps-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.ps-controls button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 7px 12px;
+  border-radius: 9px;
+  font-family: inherit;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--text-2, #A0A0A0);
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  cursor: pointer;
+  transition: var(--t-ui);
+}
+.ps-controls button:hover {
+  color: var(--text-1, #FFFFFF);
+  background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(255, 255, 255, 0.18);
+}
+.ps-controls button.is-on {
+  color: #000000;
+  background: #FFFFFF;
+  border-color: #FFFFFF;
+}
+
+.ps-type {
+  width: 100%;
+  padding: 10px 13px;
+  border-radius: 10px;
+  font-family: inherit;
+  font-size: 13px;
+  color: var(--text-1, #FFFFFF);
+  background: rgba(0, 0, 0, 0.3);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  outline: none;
+}
+.ps-type::placeholder { color: var(--text-3, #6E6E6E); }
+.ps-type:focus { border-color: rgba(255, 255, 255, 0.45); }

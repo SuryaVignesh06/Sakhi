@@ -1,0 +1,292 @@
+/* Connected devices. Same monochrome language as the rest of the dashboard:
+   hairlines, no fills, one white accent. */
+
+.dv-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-8, 32px);
+  max-width: 820px;
+  padding: var(--s-8, 32px) var(--s-6, 24px) var(--s-12, 48px);
+  /* Devices is a full-bleed tab, so its parent (.content-col--full) is a fixed
+     height box with `overflow: hidden`. The other full-bleed views scroll
+     somewhere inside themselves; this one is an ordinary document-flow page, so
+     without its own scroller everything past the fold — most visibly the
+     permission switches revealed by Manage — was simply unreachable. */
+  height: 100%;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+
+.dv-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--s-6, 24px);
+}
+
+.dv-title {
+  margin: 0 0 6px;
+  font-size: 26px;
+  font-weight: 400;
+  letter-spacing: -0.01em;
+  color: var(--text-1, #fff);
+}
+
+.dv-sub {
+  margin: 0;
+  max-width: 54ch;
+  font-size: 13px;
+  line-height: 1.65;
+  color: var(--text-2, #A0A0A0);
+}
+
+.dv-primary {
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 38px;
+  padding: 0 var(--s-4, 16px);
+  border: 1px solid var(--fill-1, #fff);
+  border-radius: var(--r-md, 8px);
+  background: var(--fill-1, #fff);
+  color: var(--on-fill, #000);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+  transition: opacity var(--dur-fast);
+}
+.dv-primary:hover { opacity: 0.88; }
+
+.dv-error {
+  margin: 0;
+  padding: 10px 14px;
+  border: 1px solid var(--line-2, #2E2E2E);
+  border-radius: var(--r-md, 8px);
+  font-size: 12.5px;
+  color: var(--text-1, #fff);
+}
+
+/* ─── DEVICE LIST ────────────────────────────────────────────────── */
+
+.dv-list { margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--line, #1F1F1F); }
+
+.dv-item { border-bottom: 1px solid var(--line, #1F1F1F); }
+
+.dv-row {
+  display: flex;
+  align-items: center;
+  gap: var(--s-3, 12px);
+  padding: var(--s-4, 16px) 2px;
+}
+
+.dv-status {
+  flex: none;
+  width: 7px; height: 7px;
+  border: 1px solid var(--text-3, #6E6E6E);
+  border-radius: 50%;
+  background: transparent;
+}
+.dv-status.is-on { border-color: var(--text-1, #fff); background: var(--text-1, #fff); }
+
+.dv-icon { flex: none; display: grid; place-items: center; color: var(--text-2, #A0A0A0); }
+
+.dv-identity { flex: 1 1 auto; min-width: 0; }
+
+.dv-name {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 14px;
+  color: var(--text-1, #fff);
+}
+
+.dv-tag {
+  padding: 1px 7px;
+  border: 1px solid var(--line-2, #2E2E2E);
+  border-radius: 999px;
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-3, #6E6E6E);
+}
+
+.dv-meta { margin-top: 3px; font-size: 11.5px; color: var(--text-3, #6E6E6E); }
+
+.dv-row-actions { display: flex; gap: var(--s-2, 8px); flex: none; }
+
+.dv-ghost {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  min-height: 32px;
+  padding: 0 12px;
+  border: 1px solid var(--line-2, #2E2E2E);
+  border-radius: var(--r-sm, 6px);
+  background: transparent;
+  color: var(--text-2, #A0A0A0);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+  transition: color var(--dur-fast), background var(--dur-fast);
+}
+.dv-ghost:hover { color: var(--text-1, #fff); background: var(--bg-hover, #141414); }
+.dv-ghost--warn:hover { border-color: var(--text-1, #fff); }
+
+.dv-chev { transition: transform var(--dur) var(--ease); }
+.dv-chev.is-open { transform: rotate(90deg); }
+
+.dv-empty { padding: var(--s-6, 24px) 2px; font-size: 13px; color: var(--text-3, #6E6E6E); }
+
+/* ─── PERMISSIONS ────────────────────────────────────────────────── */
+
+.dv-perms {
+  padding: 0 2px var(--s-5, 20px) 30px;
+  animation: dv-open var(--dur) var(--ease) both;
+}
+@keyframes dv-open {
+  from { opacity: 0; transform: translateY(-4px) }
+  to   { opacity: 1; transform: none }
+}
+
+.dv-perms-head {
+  margin: 0 0 var(--s-3, 12px);
+  font-size: 10.5px;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--text-3, #6E6E6E);
+}
+
+.dv-perm {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s-4, 16px);
+  padding: 9px 0;
+  border-bottom: 1px solid var(--line, #1F1F1F);
+  font-size: 13px;
+  color: var(--text-2, #A0A0A0);
+}
+
+.dv-perm-label { display: inline-flex; align-items: center; gap: 7px; }
+.dv-perm-warn { color: var(--text-3, #6E6E6E); }
+
+.dv-switch {
+  flex: none;
+  position: relative;
+  width: 38px; height: 22px;
+  padding: 0;
+  border: 1px solid var(--line-2, #2E2E2E);
+  border-radius: 999px;
+  background: transparent;
+  cursor: pointer;
+  transition: background var(--dur), border-color var(--dur);
+}
+.dv-switch.is-on { background: var(--fill-1, #fff); border-color: var(--fill-1, #fff); }
+
+.dv-knob {
+  position: absolute;
+  top: 50%; left: 3px;
+  width: 14px; height: 14px;
+  border-radius: 50%;
+  background: var(--text-3, #6E6E6E);
+  transform: translateY(-50%);
+  transition: transform var(--dur) var(--ease), background var(--dur);
+}
+.dv-switch.is-on .dv-knob { background: var(--on-fill, #000); transform: translate(16px, -50%); }
+
+.dv-perms-note {
+  margin: var(--s-3, 12px) 0 0;
+  max-width: 52ch;
+  font-size: 11.5px;
+  line-height: 1.6;
+  color: var(--text-3, #6E6E6E);
+}
+
+/* ─── AUDIT ──────────────────────────────────────────────────────── */
+
+.dv-audit-title {
+  margin: 0 0 var(--s-3, 12px);
+  font-size: 11px;
+  font-weight: 400;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--text-3, #6E6E6E);
+}
+
+.dv-audit-list { margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--line, #1F1F1F); }
+
+.dv-audit-list li {
+  display: grid;
+  grid-template-columns: 58px 1fr auto;
+  gap: var(--s-3, 12px);
+  align-items: baseline;
+  padding: 10px 2px;
+  border-bottom: 1px solid var(--line, #1F1F1F);
+  font-size: 12.5px;
+}
+.dv-audit-time { color: var(--text-3, #6E6E6E); font-variant-numeric: tabular-nums; }
+.dv-audit-text { color: var(--text-1, #fff); }
+.dv-audit-src { color: var(--text-3, #6E6E6E); font-size: 11px; }
+
+/* ─── CONFIRM ────────────────────────────────────────────────────── */
+
+.dv-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 320;
+  display: grid;
+  place-items: center;
+  padding: var(--s-6, 24px);
+  background: color-mix(in srgb, var(--bg-base, #000) 82%, transparent);
+  backdrop-filter: blur(10px);
+}
+
+.dv-confirm {
+  width: min(380px, 100%);
+  padding: var(--s-6, 24px);
+  border: 1px solid var(--line, #1F1F1F);
+  border-radius: 12px;
+  background: var(--bg-base, #000);
+}
+
+.dv-confirm-title { margin: 0 0 8px; font-size: 15px; color: var(--text-1, #fff); }
+.dv-confirm-body { margin: 0 0 var(--s-5, 20px); font-size: 12.5px; line-height: 1.6; color: var(--text-2, #A0A0A0); }
+.dv-confirm-actions { display: flex; gap: var(--s-2, 8px); }
+
+.dv-btn {
+  flex: 1;
+  min-height: 40px;
+  border: 1px solid var(--line-2, #2E2E2E);
+  border-radius: var(--r-md, 8px);
+  background: transparent;
+  color: var(--text-1, #fff);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.dv-btn:hover { background: var(--bg-hover, #141414); }
+.dv-btn--danger { border-color: var(--fill-1, #fff); background: var(--fill-1, #fff); color: var(--on-fill, #000); }
+.dv-btn--danger:hover { opacity: 0.88; background: var(--fill-1, #fff); }
+
+@media (max-width: 680px) {
+  .dv-wrap { padding: var(--s-6, 24px) var(--s-4, 16px); }
+  .dv-head { flex-direction: column; }
+  .dv-row { flex-wrap: wrap; }
+  .dv-row-actions { width: 100%; padding-left: 30px; }
+  .dv-audit-list li { grid-template-columns: 52px 1fr; }
+  .dv-audit-src { grid-column: 2; }
+}
+
+/* Centred in the page. The wrap is also the scroller, so it spans the full
+   width (scrollbar at the page edge) and the 820px column is centred with
+   padding rather than hugging the left edge. */
+.dv-wrap {
+  max-width: none;
+  width: 100%;
+  box-sizing: border-box;
+  padding-left: max(var(--s-6, 24px), calc((100% - 820px) / 2));
+  padding-right: max(var(--s-6, 24px), calc((100% - 820px) / 2));
+}

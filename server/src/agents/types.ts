@@ -43,6 +43,8 @@ export interface AgentResult {
   error?: string;
   /** Tool rounds consumed, for the step budget. */
   rounds: number;
+  /** Set when the agent stopped to ask the user something (the ask_user tool). */
+  asked?: { question: string; choices: { id: string; label: string; detail?: string }[] };
 }
 
 /**

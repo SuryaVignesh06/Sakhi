@@ -1,5 +1,5 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
-import { CheckCircle2, ChevronDown, ChevronRight, Loader2, Square, XCircle } from 'lucide-react';
+import { ArrowRight, CheckCircle2, ChevronDown, ChevronRight, Loader2, Square, XCircle } from 'lucide-react';
 import type { SessionState, ToolCall } from '../events';
 import { ShimmeringText } from './ui/shimmering-text';
 
@@ -92,6 +92,11 @@ export function statusOf(s: SessionState): { key: StatusKey; detail?: string } {
     'Preparing Tools': 'processing',
     'Executing': 'processing',
     'Completed': 'reviewing',
+    'Planning research': 'thinking',
+    'Searching': 'searching',
+    'Reading sources': 'reading',
+    'Cross-checking': 'analyzing',
+    'Writing report': 'writing',
   };
   const rawDetail = last.description;
   const detail = rawDetail && /tools available/i.test(rawDetail) ? undefined : rawDetail;
@@ -182,7 +187,13 @@ const StatusWord = memo(function StatusWord({ word }: { word: string }) {
 
 /* ─── TRACE ROW ───────────────────────────────────────────────────── */
 
-const TraceRow = memo(function TraceRow({ t }: { t: ToolCall }) {
+const TraceRow = memo(function TraceRow({
+  t,
+  onOpenDetail,
+}: {
+  t: ToolCall;
+  onOpenDetail?: (t: ToolCall) => void;
+}) {
   return (
     <li className={`ps-trace-row ps-trace-row--${t.status}`}>
       <span className="ps-trace-icon">
@@ -193,9 +204,25 @@ const TraceRow = memo(function TraceRow({ t }: { t: ToolCall }) {
         {t.status === 'failed' && t.error && <span className="ps-trace-reason">{t.error}</span>}
         {t.status === 'running' && t.message && <span className="ps-trace-reason">{t.message}</span>}
       </span>
-      {t.status !== 'running' && t.duration != null && (
-        <span className="ps-trace-time">{(t.duration / 1000).toFixed(1)}s</span>
-      )}
+      <span className="ps-trace-meta-right">
+        {t.status !== 'running' && t.duration != null && (
+          <span className="ps-trace-time">{(t.duration / 1000).toFixed(1)}s</span>
+        )}
+        {onOpenDetail && (
+          <button
+            type="button"
+            className="ps-trace-detail-arrow"
+            onClick={(e) => {
+              e.stopPropagation();
+              onOpenDetail(t);
+            }}
+            title="Open Detailed Data & Research Dossier"
+            aria-label="Open detailed data"
+          >
+            <ArrowRight size={13} />
+          </button>
+        )}
+      </span>
     </li>
   );
 });
@@ -208,10 +235,13 @@ const TraceRow = memo(function TraceRow({ t }: { t: ToolCall }) {
  * the text out from under you.
  */
 export const TracePanel = memo(function TracePanel({
-  steps, open,
+  steps,
+  open,
+  onOpenDetail,
 }: {
   steps: ToolCall[];
   open: boolean;
+  onOpenDetail?: (t: ToolCall) => void;
 }) {
   const scrollRef = useRef<HTMLDivElement>(null);
   /* Follow the newest step only while the user is already at the bottom.
@@ -235,7 +265,13 @@ export const TracePanel = memo(function TracePanel({
       <div className="ps-trace-clip">
         <div className="ps-trace-scroll" ref={scrollRef} onScroll={onScroll}>
           <ol className="ps-trace-list">
-            {steps.map((t) => <TraceRow key={`${t.tool}-${t.startedAt}`} t={t} />)}
+            {steps.map((t) => (
+              <TraceRow
+                key={`${t.tool}-${t.startedAt}`}
+                t={t}
+                onOpenDetail={onOpenDetail}
+              />
+            ))}
           </ol>
         </div>
       </div>
@@ -246,7 +282,7 @@ export const TracePanel = memo(function TracePanel({
 /* ─── THE PILL ────────────────────────────────────────────────────── */
 
 export const ProcessingStatus = memo(function ProcessingStatus({
-  session, startedAt, onStop, logoSrc, defaultOpen = false,
+  session, startedAt, onStop, logoSrc, defaultOpen = false, onOpenDetail,
 }: {
   session: SessionState;
   startedAt: number;
@@ -255,6 +291,7 @@ export const ProcessingStatus = memo(function ProcessingStatus({
   logoSrc: string;
   /** Only ever true for a finished message's permanent record. */
   defaultOpen?: boolean;
+  onOpenDetail?: (t: ToolCall) => void;
 }) {
   /* The reasoning text lives behind a chevron on this row rather than in its
      own panel below the card — it belongs next to the word describing the
@@ -359,7 +396,7 @@ export const ProcessingStatus = memo(function ProcessingStatus({
         <div className="ps-slow">This is taking a little longer than usual</div>
       )}
 
-      {hasTrace && <TracePanel steps={steps} open={open} />}
+      {hasTrace && <TracePanel steps={steps} open={open} onOpenDetail={onOpenDetail} />}
     </div>
   );
 });
@@ -374,8 +411,10 @@ export const ProcessingStatus = memo(function ProcessingStatus({
  */
 export const TraceRecord = memo(function TraceRecord({
   steps,
+  onOpenDetail,
 }: {
   steps: { tool: string; title: string; status: ToolCall['status']; duration?: number }[];
+  onOpenDetail?: (step: any) => void;
 }) {
   const [open, setOpen] = useState(false);
   if (!steps.length) return null;
@@ -406,7 +445,7 @@ export const TraceRecord = memo(function TraceRecord({
         </span>
         <ChevronDown size={14} className={`ps-chev-inline ${open ? 'is-open' : ''}`} />
       </button>
-      <TracePanel steps={rows} open={open} />
+      <TracePanel steps={rows} open={open} onOpenDetail={onOpenDetail} />
     </div>
   );
 });

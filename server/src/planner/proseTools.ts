@@ -64,6 +64,20 @@ const SENTINEL = /<\|[a-z_]+\|>|<\/s>|\[\/INST\]/i;
  */
 const TRAILING_CALL = /\[\s*\{\s*"(?:name|tool|function|type)"\s*:|\{\s*"(?:name|tool|function)"\s*:\s*"/;
 
+/**
+ * An XML-shaped tool call printed as text.
+ *
+ * Qwen3-Coder and several Hermes-tuned local models were observed writing
+ *
+ *   <tool_call> <function=terminal> <parameter=command> curl -s https://… </parameter> </function> </tool_call>
+ *
+ * straight into the reply when the runtime's chat template did not parse it.
+ * Unlike TRAILING_CALL this is a genuine request — the model said "let me
+ * fetch that" and then asked — so the remainder is captured and parsed at the
+ * end of the round rather than thrown away.
+ */
+const XML_CALL = /<tool_call>|<function=[\w.-]+>|<function_call>|<invoke\s+name=/i;
+
 /** Longest partial marker to hold back at a chunk boundary. */
 const SENTINEL_TAIL = 24;
 
@@ -74,6 +88,8 @@ export class ProseToolGate {
   private stopped = false;
   /** Characters withheld in case they are the start of a sentinel. */
   private held = '';
+  /** An XML call that arrived after prose; parsed when the round ends. */
+  private xmlTail = '';
   private readonly allowed: string[];
   private readonly schemas: ToolSchema[];
 
@@ -87,9 +103,20 @@ export class ProseToolGate {
    * sentinel split across two chunks is still caught.
    */
   private guard(text: string): string {
-    if (this.stopped) return '';
+    if (this.stopped) {
+      if (this.xmlTail) this.xmlTail += text;
+      return '';
+    }
 
     const all = this.held + text;
+
+    const xml = all.match(XML_CALL);
+    if (xml && xml.index !== undefined) {
+      this.stopped = true;
+      this.held = '';
+      this.xmlTail = all.slice(xml.index);
+      return all.slice(0, xml.index);
+    }
 
     const hit = all.match(SENTINEL) ?? all.match(TRAILING_CALL);
     if (hit) {
@@ -112,7 +139,10 @@ export class ProseToolGate {
 
   /** Returns the text that is safe to show the user — possibly empty. */
   push(chunk: string): string {
-    if (this.stopped) return '';
+    if (this.stopped) {
+      if (this.xmlTail) this.xmlTail += chunk;
+      return '';
+    }
     if (this.phase === 'passthrough') return this.guard(chunk);
 
     this.buf += chunk;
@@ -120,6 +150,19 @@ export class ProseToolGate {
 
     const head = this.buf.trimStart();
     if (!head) return '';
+
+    /* A reply that opens with markup is a call only if it is one of the known
+       call tags; `<think>` or a bare HTML snippet must keep streaming. */
+    if (head.startsWith('<')) {
+      if (XML_CALL.test(head)) {
+        this.phase = 'candidate';
+        return '';
+      }
+      const lower = head.toLowerCase();
+      const couldBe = ['<tool_call>', '<function=', '<function_call>', '<invoke ']
+        .some((t) => t.startsWith(lower) || lower.startsWith(t));
+      if (couldBe && head.length < 20) return '';
+    }
 
     if (head.startsWith('```') || head.startsWith('{') || head.startsWith('[')) {
       this.phase = 'candidate';
@@ -151,6 +194,21 @@ export class ProseToolGate {
     // Whatever was withheld as a possible partial sentinel is safe now.
     const tail = this.stopped ? '' : this.held;
     this.held = '';
+
+    /* Prose, then an XML call. The prose has already been shown; the call
+       is what this round was actually for. */
+    if (this.xmlTail) {
+      const xml = this.xmlTail;
+      this.xmlTail = '';
+      const calls = parseXmlToolCalls(xml, this.schemas);
+      return { calls, text: '', retry: calls.length === 0 };
+    }
+
+    if (this.phase === 'candidate' && XML_CALL.test(raw)) {
+      const calls = parseXmlToolCalls(raw, this.schemas);
+      if (calls.length) return { calls, text: '', retry: false };
+      return { calls: [], text: '', retry: true };
+    }
 
     if (this.phase !== 'candidate' || !raw.trim()) {
       const text = this.stopped
@@ -277,9 +335,13 @@ function toCall(node: unknown, allowed: string[], fallbackName: string | null): 
   if (!node || typeof node !== 'object') return null;
   const o = node as Record<string, any>;
 
-  const name =
-    matchName(o.name ?? o.tool ?? o.tool_name ?? o.function?.name, allowed) ?? fallbackName;
-  if (!name) return null;
+  const rawName = o.name ?? o.tool ?? o.tool_name ?? o.function?.name;
+  const name = matchName(rawName, allowed) ?? fallbackName;
+  if (!name) {
+    let a = o.arguments ?? o.args ?? o.parameters ?? o.function?.arguments ?? {};
+    if (typeof a === 'string') { try { a = JSON.parse(a); } catch { a = {}; } }
+    return rawName ? aliasToolCall(String(rawName), a && typeof a === 'object' ? a : {}, allowed) : null;
+  }
 
   const argSource =
     o.arguments ?? o.args ?? o.parameters ??
@@ -502,6 +564,111 @@ function extractCallSyntax(body: string): { args: Record<string, unknown> } | nu
   }
 
   return Object.keys(args).length ? { args } : null;
+}
+
+/** A parameter value as written: JSON where it parses, otherwise the text. */
+function coerce(v: string): unknown {
+  const t = v.trim();
+  if (/^(?:-?\d+(?:\.\d+)?|true|false|null|\{[\s\S]*\}|\[[\s\S]*\])$/.test(t)) {
+    try { return JSON.parse(t); } catch { /* fall through */ }
+  }
+  return t;
+}
+
+/**
+ * Maps a tool the model invented onto one it actually has.
+ *
+ * Coding-tuned models reach for a shell by reflex: asked to read Reuters,
+ * Qwen wrote `terminal` + `curl -s https://www.reuters.com/technology/`. The
+ * research agent has no shell — and the terminal tool here is a read-only
+ * allow-list that would refuse curl anyway — but the intent is unambiguous:
+ * fetch that page. The same holds for `web_search`, `fetch_url`, `browse`…
+ * Only these unambiguous reads are translated; anything that could change the
+ * machine is never guessed at.
+ */
+export function aliasToolCall(
+  name: string,
+  args: Record<string, unknown>,
+  allowed: string[]
+): ToolCall | null {
+  const n = name.toLowerCase().replace(/^functions?\./, '');
+  const cmd = String(args.command ?? args.cmd ?? args.code ?? args.script ?? args.input ?? '');
+  const url =
+    String(args.url ?? args.link ?? args.href ?? args.uri ?? '').trim() ||
+    (cmd.match(/https?:\/\/[^\s'"<>|)\]]+/)?.[0] ?? '');
+  const query = String(args.query ?? args.q ?? args.search_query ?? args.search ?? args.term ?? args.topic ?? '').trim();
+
+  if (allowed.includes('research')) {
+    const shellish = /^(terminal|bash|shell|sh|cmd|powershell|pwsh|run|exec|execute|run_command|execute_command|run_shell|shell_command|code_interpreter|python)$/.test(n);
+    const fetchish = /^(curl|wget|fetch|web_fetch|fetch_url|fetch_page|read_url|read_page|open_url|browse|browse_page|visit|http_get|get_url|get_page|scrape|crawl|webpage)$/.test(n);
+    if (url && (fetchish || (shellish && /\b(curl|wget|invoke-webrequest|iwr|requests\.get|urllib|http)\b/i.test(cmd)))) {
+      return { id: crypto.randomUUID(), name: 'research', args: { action: 'read', url } };
+    }
+    if (query && /search|google|bing|duckduckgo|lookup|look_up|research|find/.test(n)) {
+      return { id: crypto.randomUUID(), name: 'research', args: { action: 'deep', query } };
+    }
+  }
+  if (allowed.includes('browser') && url && /^(open_url|open|navigate|goto|browse)$/.test(n)) {
+    return { id: crypto.randomUUID(), name: 'browser', args: { action: 'open', url } };
+  }
+  return null;
+}
+
+/**
+ * XML-shaped calls, in the three dialects seen from local models:
+ *
+ *   <function=NAME><parameter=KEY>VALUE</parameter></function>      Qwen3-Coder
+ *   <invoke name="NAME"><parameter name="KEY">VALUE</parameter></invoke>
+ *   <tool_call>{"name": "...", "arguments": {...}}</tool_call>       Hermes
+ */
+export function parseXmlToolCalls(raw: string, schemas: ToolSchema[]): ToolCall[] {
+  const allowed = schemas.map((s) => s.function.name);
+  const calls: ToolCall[] = [];
+
+  const resolve = (name: string, args: Record<string, unknown>) => {
+    const real = matchName(name, allowed);
+    if (real && Object.keys(args).length) {
+      calls.push({ id: crypto.randomUUID(), name: real, args });
+      return;
+    }
+    const aliased = aliasToolCall(name, args, allowed);
+    if (aliased) calls.push(aliased);
+  };
+
+  for (const m of raw.matchAll(/<function=([\w.-]+)>([\s\S]*?)(?:<\/function>|$)/gi)) {
+    const args: Record<string, unknown> = {};
+    for (const p of m[2].matchAll(/<parameter=([\w.-]+)>([\s\S]*?)(?:<\/parameter>|(?=<parameter=)|$)/gi)) {
+      args[p[1]] = coerce(p[2]);
+    }
+    resolve(m[1], args);
+  }
+
+  for (const m of raw.matchAll(/<invoke\s+name="([^"]+)"\s*>([\s\S]*?)(?:<\/invoke>|$)/gi)) {
+    const args: Record<string, unknown> = {};
+    for (const p of m[2].matchAll(/<parameter\s+name="([^"]+)"\s*>([\s\S]*?)<\/parameter>/gi)) {
+      args[p[1]] = coerce(p[2]);
+    }
+    resolve(m[1], args);
+  }
+
+  if (!calls.length) {
+    for (const m of raw.matchAll(/<(tool_call|function_call)>([\s\S]*?)(?:<\/\1>|$)/gi)) {
+      const json = firstJsonValue(m[2]);
+      if (!json) continue;
+      try {
+        const parsed = JSON.parse(json);
+        for (const node of Array.isArray(parsed) ? parsed : [parsed]) {
+          const o = node as Record<string, any>;
+          const name = String(o?.name ?? o?.function?.name ?? o?.tool ?? '');
+          let args = o?.arguments ?? o?.parameters ?? o?.args ?? o?.function?.arguments ?? {};
+          if (typeof args === 'string') { try { args = JSON.parse(args); } catch { args = {}; } }
+          if (name) resolve(name, args && typeof args === 'object' ? args : {});
+        }
+      } catch { /* unreadable — the caller nudges */ }
+    }
+  }
+
+  return calls;
 }
 
 export function parseProseToolCalls(raw: string, allowed: string[]): ToolCall[] {

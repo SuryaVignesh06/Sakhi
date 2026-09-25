@@ -88,8 +88,8 @@
   background: rgba(var(--ink), 0.035);
   overflow: hidden;
 }
-.as-tool--running { border-color: rgba(var(--ink), 0.28); }
-.as-tool--failed { border-color: rgba(248, 113, 113, 0.35); }
+.as-tool--running { border-color: var(--shine-lit); }
+.as-tool--failed { border-color: var(--status-danger); }
 
 .as-tool-head {
   display: flex;
@@ -112,7 +112,7 @@
   color: var(--text-secondary);
 }
 .as-tool--running .as-tool-icon { background: var(--accent-mint-pale); color: var(--accent-mint); }
-.as-tool--failed .as-tool-icon { background: rgba(248, 113, 113, 0.14); color: #F87171; }
+.as-tool--failed .as-tool-icon { background: var(--status-danger-tint); color: var(--status-danger); }
 
 .as-tool-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
 .as-tool-title {
@@ -131,8 +131,8 @@
 }
 .as-tool-right { display: flex; align-items: center; gap: 7px; flex-shrink: 0; }
 .as-ok { color: var(--accent-mint); }
-.as-bad { color: #F87171; }
-.as-tool-chev { color: var(--text-faint); transition: transform 160ms ease; }
+.as-bad { color: var(--status-danger); }
+.as-tool-chev { color: var(--text-faint); transition: transform 160ms var(--ease); }
 .as-tool-chev.is-open { transform: rotate(180deg); }
 
 .as-tool-bar { height: 2px; background: rgba(var(--ink), 0.07); }
@@ -140,7 +140,7 @@
   display: block;
   height: 100%;
   background: var(--accent-mint);
-  transition: width 260ms cubic-bezier(0.16, 1, 0.3, 1);
+  transition: width 260ms var(--ease);
 }
 
 .as-tool-log {
@@ -190,19 +190,19 @@
   border: 1px solid var(--border-subtle);
   background: rgba(var(--ink), 0.035);
 }
-.as-task--failed { border-color: rgba(248, 113, 113, 0.35); }
+.as-task--failed { border-color: var(--status-danger); }
 .as-task-top { display: flex; justify-content: space-between; gap: 10px; margin-bottom: 7px; }
 .as-task-title { font-size: 12.5px; color: var(--text-primary); }
 .as-task-pct { font-size: 11.5px; color: var(--text-faint); }
-.as-task-bar { height: 3px; border-radius: 99px; background: rgba(var(--ink), 0.07); overflow: hidden; }
+.as-task-bar { height: 3px; border-radius: 8px; background: rgba(var(--ink), 0.07); overflow: hidden; }
 .as-task-bar span {
   display: block;
   height: 100%;
   background: var(--accent-mint);
-  transition: width 260ms cubic-bezier(0.16, 1, 0.3, 1);
+  transition: width 260ms var(--ease);
 }
-.as-task--failed .as-task-bar span { background: #F87171; }
-.as-task-err { margin-top: 7px; font-size: 11.5px; color: #F87171; }
+.as-task--failed .as-task-bar span { background: var(--status-danger); }
+.as-task-err { margin-top: 7px; font-size: 11.5px; color: var(--status-danger); }
 
 /* ─── NOTICES + PERMISSIONS ──────────────────────────────────────── */
 .as-notices { display: flex; flex-direction: column; gap: 7px; }
@@ -221,9 +221,9 @@
 .as-notice span { flex: 1; }
 .as-notice button { color: var(--text-faint); }
 .as-notice button:hover { color: var(--text-primary); }
-.as-notice--success { border-color: rgba(var(--ink), 0.3); }
-.as-notice--warn { border-color: rgba(251, 191, 36, 0.3); }
-.as-notice--error { border-color: rgba(248, 113, 113, 0.35); color: #F87171; }
+.as-notice--success { border-color: var(--shine-lit); }
+.as-notice--warn { border-color: var(--status-warning); }
+.as-notice--error { border-color: var(--status-danger); color: var(--status-danger); }
 
 /* This block had lost its selector — it opened straight into `margin: 0 0
    10px;` at the top level, which is a parse error, not merely a dead rule.
@@ -234,7 +234,7 @@
   margin: 0 0 10px;
   padding: 9px 13px;
   border-left: 3px solid var(--accent);
-  background: rgba(226, 232, 240, 0.08);
+  background: rgba(231, 231, 231, 0.08);
   border-radius: 0 var(--r-sm) var(--r-sm) 0;
   color: var(--text-primary);
 }
@@ -245,14 +245,14 @@
   padding: 2px 6px;
   border-radius: 4px;
   background: #2A2A2A;
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  color: #E2E8F0;
+  border: 1px solid var(--hairline);
+  color: var(--text-1);
 }
 
 .as-code {
   margin: 0 0 12px;
   border-radius: 10px;
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  border: 1px solid var(--hairline);
   background: #171717;
   overflow: hidden;
 }
@@ -262,7 +262,7 @@
   justify-content: space-between;
   padding: 8px 14px;
   background: #1E1E1E;
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  border-bottom: 1px solid var(--hairline);
   font-size: 12px;
   font-weight: 500;
   color: var(--text-muted);
@@ -273,7 +273,7 @@
   gap: 5px;
   font-size: 11.5px;
   color: var(--text-muted);
-  transition: color 140ms ease;
+  transition: color 140ms var(--ease);
 }
 .as-code-head button:hover { color: var(--text-primary); }
 .as-code pre { margin: 0; padding: 14px; overflow-x: auto; background: #171717; }
@@ -304,11 +304,11 @@
   border: 1px solid var(--border-subtle);
   overflow: hidden;
   margin-bottom: 8px;
-  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+  transition: border-color 0.2s var(--ease), box-shadow 0.2s var(--ease);
 }
 
 .as-process-accordion:hover {
-  border-color: rgba(var(--ink), 0.18);
+  border-color: var(--shine-mid);
 }
 
 .as-process-head {
@@ -323,7 +323,7 @@
   color: var(--text-primary);
   font-size: 12.5px;
   font-weight: 500;
-  transition: background 0.15s ease;
+  transition: background 0.15s var(--ease);
 }
 
 .as-process-head:hover {
@@ -331,7 +331,7 @@
 }
 
 .as-process-head.is-active {
-  color: var(--accent-mint, #38BDF8);
+  color: var(--accent-mint, var(--status-info));
 }
 
 .as-process-head-left {
@@ -358,7 +358,7 @@
   display: flex;
   flex-direction: column;
   gap: 10px;
-  border-top: 1px solid rgba(var(--ink), 0.06);
+  border-top: 1px solid var(--hairline);
   background: rgba(var(--ink), 0.015);
 }
 
@@ -388,7 +388,7 @@
   font-size: 11.5px;
   color: var(--text-muted);
   cursor: pointer;
-  transition: color 0.15s ease, border-color 0.15s ease, background 0.15s ease;
+  transition: color 0.15s var(--ease), border-color 0.15s var(--ease), background 0.15s var(--ease);
 }
 .as-speak:hover {
   color: var(--text-primary);
@@ -411,3 +411,28 @@
   animation: asBlink 1s steps(2) infinite;
 }
 @keyframes asBlink { 50% { opacity: 0; } }
+
+/* An image placed in a reply on its own line. */
+.as-figure { margin: 12px 0; max-width: min(460px, 100%); }
+.as-figure img { display: block; width: 100%; height: auto; border-radius: 18px; border: 1px solid var(--pl-line, rgba(127,127,127,0.2)); }
+.as-figure figcaption { margin-top: 6px; font-size: 12px; color: var(--pl-text-3, #888); }
+
+/* A citation to a research source: a small numbered pill linking to it. */
+.as-cite {
+  display: inline-grid;
+  place-items: center;
+  min-width: 17px;
+  height: 17px;
+  margin: 0 1px;
+  padding: 0 4px;
+  border-radius: 999px;
+  font-size: 10.5px;
+  font-weight: 650;
+  line-height: 1;
+  vertical-align: 2px;
+  text-decoration: none !important;
+  color: var(--pl-text-2, #a1a1aa);
+  background: var(--pl-surface-3, rgba(127, 127, 127, 0.16));
+  transition: background 120ms ease, color 120ms ease;
+}
+.as-cite:hover { color: #fff; background: #6366f1; }

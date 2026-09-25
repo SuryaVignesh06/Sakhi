@@ -12,13 +12,13 @@ The design goal it is built around: **you say what you want, not how to do it.**
 
 ```bash
 npm run setup      # installs both halves, generates the Prisma client, creates the DB
-npm run dev:all    # UI on :5173, backend on :3007
+npm run dev        # UI on :5173, backend on :3007
 ```
 
 | Command | What it does |
 | --- | --- |
-| `npm run dev:all` | Both halves together (what you usually want) |
-| `npm run dev` | UI only |
+| `npm run dev` | Both halves together (what you usually want). Stops any stale Sakhi backend still holding `:3007` first, so a previous session can never leave the UI saying "backend not connected". |
+| `npm run dev:web` | UI only |
 | `npm run dev:server` | Backend only |
 | `npm start` | Electron desktop app, dev mode |
 | `npm run electron:start` | Build, then run as a packaged desktop app |

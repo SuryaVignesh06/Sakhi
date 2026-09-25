@@ -1,140 +1,170 @@
-/* The window itself is transparent; only these two blocks paint. */
-html, body, #root { background: transparent !important; overflow: hidden; }
+/* The floating widget. The window is transparent; only the card and the bar
+   paint. Backdrop blur cannot reach the desktop from inside a transparent
+   window, so the surfaces are near-opaque rather than glass that would show
+   the app behind it too sharply to read over. */
+
+html, body, #root { background: transparent !important; overflow: hidden; margin: 0; }
 
 .dw-root {
+  --dw-surface: rgba(18, 18, 22, 0.92);
+  --dw-edge: rgba(255, 255, 255, 0.12);
+  --dw-text: #f5f5f7;
+  --dw-text-2: #a1a1aa;
+  --dw-text-3: #71717a;
+  --dw-field: rgba(255, 255, 255, 0.06);
+  --dw-ease: cubic-bezier(0.23, 1, 0.32, 1);
+
   width: 100vw;
   height: 100vh;
+  box-sizing: border-box;
   display: flex;
   flex-direction: column;
-  align-items: center;
+  align-items: stretch;
   justify-content: flex-end;
-  gap: 8px;
-  padding: 8px;
-  font-family: 'Inter', -apple-system, 'Segoe UI', sans-serif;
-  /* The empty space around the orb is what you grab to move the widget. The
-     orb itself opts back out below, because a drag region swallows clicks
-     entirely in Electron -- which is why clicking the one thing on screen
-     appeared to do nothing at all. */
-  -webkit-app-region: drag;
+  gap: 10px;
+  padding: 12px;
+  font-family: ui-rounded, "SF Pro Rounded", "SF Pro Rounded Web", "Nunito", system-ui, sans-serif;
+  color: var(--dw-text);
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
 }
 
-/* Nothing paints behind the orb — no plate, no card, no backdrop. On the
-   desktop it has to read as the orb floating over whatever app is there, so
-   the canvas is the only thing drawn and everything under it is transparent. */
-.dw-orb {
-  width: 170px;
-  height: 170px;
-  flex-shrink: 0;
-  background: transparent !important;
-  border: none !important;
-  box-shadow: none !important;
-  /* Clickable, not draggable: this is the way back to the app. Drag the
-     space around it instead. */
-  -webkit-app-region: no-drag;
-  padding: 0;
-  cursor: pointer;
-  transition: transform 140ms ease;
-}
-.dw-orb:hover { transform: scale(1.04); }
-.dw-orb:active { transform: scale(0.98); }
-.dw-orb canvas { pointer-events: none; background: transparent !important; }
-/* The grain overlay needs a ground to blend against; over the desktop there
-   is none, so it would show as a grey square. */
-.dw-orb .voice-orb-grain { display: none; }
-
-.dw-strip {
-  width: 100%;
-  border-radius: 16px;
-  padding: 10px 14px;
-  display: flex;
-  flex-direction: column;
-  gap: 4px;
-  backdrop-filter: blur(24px) saturate(160%);
-  -webkit-backdrop-filter: blur(24px) saturate(160%);
-  -webkit-app-region: no-drag;
+.dw-light {
+  --dw-surface: rgba(255, 255, 255, 0.95);
+  --dw-edge: rgba(0, 0, 0, 0.1);
+  --dw-text: #0a0a0a;
+  --dw-text-2: #52525b;
+  --dw-text-3: #8a8a93;
+  --dw-field: rgba(0, 0, 0, 0.04);
 }
 
-/* Proper glass: translucent, blurred, with a lit top edge and a real drop
-   shadow so it reads as a pane sitting above the desktop. */
-.dw-dark .dw-strip {
-  background: rgba(18, 18, 22, 0.55);
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  color: #F5F5F5;
-  box-shadow:
-    0 4px 12px rgba(0, 0, 0, 0.1),
-    inset 0 1px 0 rgba(255, 255, 255, 0.22);
-}
-.dw-light .dw-strip {
-  background: rgba(255, 255, 255, 0.62);
-  border: 1px solid rgba(255, 255, 255, 0.7);
-  color: #101010;
-  box-shadow:
-    0 4px 12px rgba(100, 100, 120, 0.1),
-    inset 0 1px 0 rgba(255, 255, 255, 0.9);
-}
-
-.dw-state {
-  font-size: 10px;
-  font-weight: 600;
-  letter-spacing: 0.09em;
-  text-transform: uppercase;
-  opacity: 0.5;
-}
-.dw-state--listening { color: #E2E8F0; opacity: 1; }
-.dw-state--error { color: #F87171; opacity: 1; }
-
-.dw-line {
-  font-size: 12.5px;
-  line-height: 1.45;
-  white-space: pre-wrap;
-  max-height: 250px;
+/* ─── Live transcript card ─── */
+.dw-card {
+  max-height: 200px;
   overflow-y: auto;
+  scrollbar-width: none;
+  padding: 14px 18px;
+  border-radius: 22px;
+  background: var(--dw-surface);
+  border: 1px solid var(--dw-edge);
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.45);
+  opacity: 0;
+  transform: translateY(8px) scale(0.98);
+  pointer-events: none;
+  transition: opacity 240ms var(--dw-ease), transform 320ms var(--dw-ease);
+}
+.dw-card::-webkit-scrollbar { display: none; }
+.dw-card.is-shown { opacity: 1; transform: none; pointer-events: auto; }
+
+.dw-you,
+.dw-sakhi {
+  margin: 0;
+  font-size: 15px;
+  line-height: 1.5;
+  white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.dw-line b {
+.dw-you { font-weight: 600; color: var(--dw-text); }
+/* Words still arriving are shown, but visibly not settled. */
+.dw-you.is-live { color: var(--dw-text-2); }
+.dw-sakhi { margin-top: 8px; color: var(--dw-text-2); }
+.dw-you + .dw-sakhi { padding-top: 8px; border-top: 1px solid var(--dw-edge); }
+
+.dw-caret {
+  display: inline-block;
+  width: 2px;
+  height: 1.05em;
+  margin-left: 3px;
+  vertical-align: -0.15em;
+  border-radius: 1px;
+  background: currentColor;
+  animation: dw-blink 1s steps(2, start) infinite;
+}
+@keyframes dw-blink { to { visibility: hidden; } }
+
+/* ─── Bar: orb, chat box, close ─── */
+.dw-bar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  height: 64px;
+  padding: 0 10px 0 8px;
+  border-radius: 999px;
+  background: var(--dw-surface);
+  border: 1px solid var(--dw-edge);
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.45);
+  animation: dw-in 360ms var(--dw-ease) both;
+}
+@keyframes dw-in {
+  from { opacity: 0; transform: translateY(12px) scale(0.96); }
+  to { opacity: 1; transform: none; }
+}
+
+.dw-grip {
+  position: relative;
+  flex: none;
+  width: 48px;
+  height: 48px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  cursor: grab;
+  touch-action: none;
+}
+.dw-grip:active { cursor: grabbing; }
+.dw-orb-canvas { position: absolute; inset: 0; }
+.dw-orb-canvas canvas { border-radius: 50%; }
+
+.dw-form {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 1px;
+}
+.dw-status {
+  font-size: 11px;
   font-weight: 600;
-  opacity: 0.45;
-  margin-right: 6px;
-  font-size: 10.5px;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.02em;
+  color: var(--dw-text-3);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
-.dw-line--you { opacity: 0.75; }
-.dw-idle { opacity: 0.4; font-style: italic; }
+.dw-input {
+  width: 100%;
+  height: 26px;
+  padding: 0;
+  border: 0;
+  outline: none;
+  background: transparent;
+  color: var(--dw-text);
+  font: inherit;
+  font-size: 15px;
+  user-select: text;
+}
+.dw-input::placeholder { color: var(--dw-text-3); }
 
-/* ─── PRESENCE ────────────────────────────────────────────────────────
-   Idle the widget fades most of the way out so it does not compete with the
-   app underneath; the moment it is spoken to it comes back. Opacity rather
-   than display, so the transition is a fade and not a pop. */
-.dw-root {
-  transition: opacity 250ms cubic-bezier(0.16, 1, 0.3, 1);
+.dw-icon {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 36px;
+  height: 36px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--dw-field);
+  color: var(--dw-text-2);
+  cursor: pointer;
+  transition: background 140ms var(--dw-ease), color 140ms var(--dw-ease);
 }
-.dw-root.is-dim   { opacity: 0.28; }
-.dw-root.is-awake { opacity: 1; }
-
-/* Hovering brings it back even while idle, so it can always be read. */
-.dw-root.is-dim:hover { opacity: 0.92; }
-
-/* The strip is laid out at all times so the orb never shifts position when
-   it appears — only its own visibility animates. */
-.dw-strip {
-  opacity: 0;
-  transform: translateY(6px);
-  pointer-events: none;
-  transition: opacity 150ms ease-out, transform 150ms cubic-bezier(0.16, 1, 0.3, 1);
-}
-.dw-strip.is-shown {
-  opacity: 1;
-  transform: none;
-  pointer-events: auto;
-}
+.dw-icon:hover { color: var(--dw-text); }
+.dw-send { background: var(--dw-text); color: var(--dw-surface); }
+.dw-send:hover { color: var(--dw-surface); opacity: 0.9; }
 
 @media (prefers-reduced-motion: reduce) {
-  .dw-root, .dw-strip { transition-duration: 100ms; }
+  .dw-card, .dw-bar { transition: none; animation: none; }
+  .dw-caret { animation: none; }
 }
-
-/* Dynamic State Glows */
-.dw-root.is-awake:has(.dw-state--listening) .dw-strip { box-shadow: 0 4px 12px rgba(56, 189, 248, 0.2), 0 0 0 1px rgba(56, 189, 248, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.22); transition: box-shadow 0.3s ease; }
-.dw-root.is-awake:has(.dw-state--thinking) .dw-strip, .dw-root.is-awake:has(.dw-state--processing) .dw-strip, .dw-root.is-awake:has(.dw-state--planning) .dw-strip, .dw-root.is-awake:has(.dw-state--executing) .dw-strip { box-shadow: 0 4px 12px rgba(168, 85, 247, 0.2), 0 0 0 1px rgba(168, 85, 247, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.22); transition: box-shadow 0.3s ease; }
-.dw-root.is-awake:has(.dw-state--speaking) .dw-strip { box-shadow: 0 4px 12px rgba(52, 211, 153, 0.2), 0 0 0 1px rgba(52, 211, 153, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.22); transition: box-shadow 0.3s ease; }
-

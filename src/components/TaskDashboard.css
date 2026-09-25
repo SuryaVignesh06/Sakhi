@@ -5,9 +5,9 @@
    same three hues re-stepped for a dark surface, not an automatic flip. */
 
 .td-root {
-  --td-done:  #1baf7a;
-  --td-doing: #2a78d6;
-  --td-todo:  #eda100;
+  --td-done:  #8C8C8C;
+  --td-doing: #6E6E6E;
+  --td-todo:  #A6A6A6;
 
   display: grid;
   grid-template-columns: minmax(120px, 150px) 1fr;
@@ -19,15 +19,15 @@
    values are declared under both scopes. */
 @media (prefers-color-scheme: dark) {
   :root:where(:not([data-theme='light'])) .td-root {
-    --td-done:  #199e70;
-    --td-doing: #3987e5;
-    --td-todo:  #c98500;
+    --td-done:  #7E7E7E;
+    --td-doing: #7D7D7D;
+    --td-todo:  var(--status-warning);
   }
 }
 :root[data-theme='dark'] .td-root {
-  --td-done:  #199e70;
-  --td-doing: #3987e5;
-  --td-todo:  #c98500;
+  --td-done:  #7E7E7E;
+  --td-doing: #7D7D7D;
+  --td-todo:  var(--status-warning);
 }
 
 /* ─── HERO NUMBER ─────────────────────────────────────────────────── */

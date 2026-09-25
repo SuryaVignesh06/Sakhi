@@ -42,26 +42,35 @@ const AGENTS: AgentDefinition[] = [
     name: 'desktop',
     title: 'Desktop',
     purpose:
-      'The machine itself: launching installed applications — including desktop ' +
-      'versions of web apps such as Spotify, WhatsApp, Slack or Teams — opening ' +
-      'files and folders, the clipboard, and read-only system checks such as ' +
-      'battery, disk and running apps.',
-    tools: ['desktop', 'clipboard', 'terminal', 'apps', 'media'],
+      'The machine itself: launching and fully controlling installed applications — including ' +
+      'playing, pausing, searching, and selecting in Spotify, typing into Notepad or text editors, ' +
+      'calculating in Calculator, switching windows, typing text, keyboard shortcuts, mouse clicks, ' +
+      'opening files, clipboard, and inspecting whatever is currently on the screen.',
+    tools: ['desktop', 'media', 'clipboard', 'terminal', 'apps'],
     keywords: [
       'app', 'application', 'launch', 'install', 'installed', 'desktop', 'notepad',
       'calculator', 'explorer', 'finder', 'file', 'files', 'folder', 'directory',
       'document', 'downloads', 'clipboard', 'copy', 'paste', 'battery', 'disk',
       'volume', 'screen', 'window', 'taskbar', 'settings', 'task manager',
-      'web app', 'web application'
+      'web app', 'web application', 'spotify', 'play', 'pause', 'song', 'music',
+      'track', 'switch', 'focus', 'type', 'click', 'scroll', 'close', 'select',
+      'shortcut', 'keys', 'press', 'inspect', 'screen'
     ],
     brief:
-      'You act on the local machine. Call the `desktop` tool:\n' +
-      '- an installed application -> action "launch_app", the name as `app_name`\n' +
-      '- a file, document or folder -> action "open_file", the name or path as `file_path`\n' +
-      '- unsure what exists -> action "list_apps" first, rather than guessing\n' +
-      'When a service the user names is installed here as an application, open the ' +
-      'application — it is what they meant. Issue the tool call itself; printing it ' +
-      'as text runs nothing.',
+      'You control the local machine and its desktop applications with live control over EVERY app:\n' +
+      '- To play, pause, skip, search, or select songs in Spotify -> call `desktop` action "control_app" with app_name: "spotify" and command ("search_and_play", "play", "pause", "next", "previous", "search", "select"). For playing a specific song, pass command "search_and_play" with query as the song name. To select a track by number from search results, pass command "select" with `index` (e.g. 1, 2, 3).\n' +
+      '- To switch or bring any app to front -> call `desktop` action "focus_window" with `app_name`.\n' +
+      '- To see what is open or on screen -> call `desktop` action "list_windows" or "inspect_screen".\n' +
+      '- To type text into any app -> call `desktop` action "type_text" with `text` and `app_name`.\n' +
+      '- To press keys (Enter, Space, Tab, Esc, Up, Down) -> call `desktop` action "press_key" with `key` and `app_name`.\n' +
+      '- To use keyboard shortcuts (Ctrl+F, Ctrl+S, Ctrl+L, Ctrl+K, Ctrl+A, Alt+F4) -> call `desktop` action "shortcut" with `shortcut` and `app_name`.\n' +
+      '- To click or scroll -> call `desktop` action "click" or "scroll".\n' +
+      '- To close an app window -> call `desktop` action "close_window" with `app_name`.\n' +
+      '- To launch an app -> call `desktop` action "launch_app" with `app_name` (and `query` for search).\n' +
+      '- To use something INSIDE an app by its visible name — a page, tab, button or menu, e.g. "go to Projects in Claude" -> call `desktop` action "click_element" with `app_name` and `target`. If it is not found, call "list_elements" to see the names, then retry.\n' +
+      '- To type into an app\'s chat box, search box or editor, e.g. "type hello in Claude" -> call `desktop` action "type_into" with `app_name` and `text` (submit true to press Enter and send).\n' +
+      '- A request that changes a task already under way ("actually type it in Notepad instead", "also send it") is the current instruction: act on it.\n' +
+      'Always issue the tool call itself; printing it as text executes nothing.',
   },
   {
     name: 'coding',
@@ -69,7 +78,7 @@ const AGENTS: AgentDefinition[] = [
     purpose:
       'Reading and changing code, inspecting repositories, running read-only git ' +
       'commands, and opening projects in an editor.',
-    tools: ['filesystem', 'files', 'apps', 'terminal'],
+    tools: ['filesystem', 'files', 'apps', 'terminal', 'create_file'],
     keywords: [
       'code', 'codebase', 'repo', 'repository', 'git', 'commit', 'branch', 'merge',
       'pull request', 'refactor', 'compile', 'build', 'npm', 'typescript', 'python',
@@ -85,14 +94,16 @@ const AGENTS: AgentDefinition[] = [
     purpose:
       'Questions whose answer depends on current information, or on the contents ' +
       'of specific pages. Searches, reads and synthesises.',
-    tools: ['research', 'browser'],
+    tools: ['research', 'browser', 'create_file'],
     keywords: [
       'research', 'latest', 'news', 'current', 'today', 'compare', 'sources',
       'find out', 'look into', 'according to', 'price of', 'who won',
     ],
     brief:
-      'Use action "deep" to research a question end to end. Say what you found and ' +
-      'where it came from; do not present a guess as a finding.',
+      'Use the `research` tool with action "deep" to research a question end to end — it returns ranked, ' +
+      'cited evidence with [S#] source ids. Use action "read" for one specific URL. Never try to fetch pages ' +
+      'with a shell command. Cite every claim by its [S#] id, prefer primary sources, and say plainly what ' +
+      'the evidence does not establish instead of filling the gap from memory.',
   },
   {
     name: 'memory',
@@ -136,25 +147,56 @@ export const listAgents = (): AgentDefinition[] => Array.from(BY_NAME.values());
 
 export const getAgent = (name: string): AgentDefinition | undefined => BY_NAME.get(name);
 
+/** A custom agent's id: lowercase, hyphenated, never a built-in name. */
+export function customAgentId(name: string): string {
+  const slug = String(name ?? '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 40) || 'agent';
+  return `custom-${slug}`;
+}
+
+/** Custom agents in the order they were made, for routing by name. */
+let customRoster: { id: string; title: string }[] = [];
+export const listCustomAgents = () => customRoster;
+
+/**
+ * The user's own agents: a name and a description of how it should work.
+ *
+ * Each becomes a specialist with every tool (like the generalist), whose
+ * brief IS the user's description. The planner sees it in the roster with
+ * that description as its purpose, so it is chosen when a request fits; and
+ * "@Name …" or "ask Name to …" sends a request to it directly (router.ts).
+ *
+ * Keyed by `custom-<slug>`, never the raw name: an agent named "browser"
+ * used to silently replace the built-in Browser agent.
+ */
 export async function loadCustomAgents() {
   try {
     const { db } = await import('../db/client.js');
-    const customAgents = await db.raw.customAgent.findMany({ where: { status: 'active' } });
-    
-    // Clear out old custom agents before re-adding
-    const defaultAgentNames = new Set(AGENTS.map(a => a.name));
+    const customAgents = await db.raw.customAgent.findMany({
+      where: { status: 'active' },
+      orderBy: { createdAt: 'asc' },
+    });
+
+    const builtIn = new Set<string>(AGENTS.map((a) => a.name));
     for (const name of BY_NAME.keys()) {
-      if (!defaultAgentNames.has(name as any)) BY_NAME.delete(name);
+      if (!builtIn.has(name)) BY_NAME.delete(name);
     }
 
+    customRoster = [];
     for (const t of customAgents) {
-      BY_NAME.set(t.name, {
-        name: t.name as any,
+      const id = customAgentId(t.name);
+      if (builtIn.has(id) || BY_NAME.has(id)) continue;
+      customRoster.push({ id, title: t.name });
+      BY_NAME.set(id, {
+        name: id as any,
         title: t.name,
         purpose: t.purpose,
-        tools: [], // Give them access to all custom tools by default or let planner handle
+        tools: [],
         connectionTools: true,
-        brief: t.instructions,
+        brief:
+          `You are "${t.name}", an agent the user made for themselves. ` +
+          'They described how you should work — follow it closely, in what you do and in how you reply:\n\n' +
+          `${t.instructions}\n\n` +
+          'Where their description does not cover something, use good judgement in the same spirit.',
       });
     }
   } catch (e) {
@@ -181,7 +223,9 @@ export function toolsFor(agent: AgentDefinition): ToolSchema[] {
   // The generalist: everything, including connected apps.
   if (!agent.tools.length && agent.connectionTools) return all;
 
-  const allowed = new Set<string>(agent.tools as string[]);
+  /* Every specialist may ask the user a question back; none should have to
+     guess at something only the user knows. */
+  const allowed = new Set<string>([...(agent.tools as string[]), 'ask_user']);
   return all.filter((s) => {
     const name = s.function.name;
     if (fromConnections.has(name)) return agent.connectionTools === true;
