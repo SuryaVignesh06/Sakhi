@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { ArrowUp, AudioLines, ChevronDown, GripHorizontal, Mic, MicOff, Sparkles, X } from 'lucide-react';
+import { ArrowUp, AudioLines, ChevronDown, GripHorizontal, Mic, MicOff, X } from 'lucide-react';
 import { Markdown } from '../AssistantStream';
 import { PermissionCard } from '../PermissionCard';
 import { SearchTrace } from '../components/search-trace/SearchTrace';
@@ -234,7 +234,6 @@ export const ContextPanel: React.FC<{
     >
       <header className="ctx-head" onPointerDown={variant === 'float' ? startDrag : undefined}>
         <span className="ctx-head-title">
-          <span className="ctx-spark" aria-hidden><Sparkles size={12} /></span>
           <h2>Ask about this</h2>
           {variant === 'float' && <GripHorizontal size={14} className="ctx-grip" aria-hidden />}
         </span>

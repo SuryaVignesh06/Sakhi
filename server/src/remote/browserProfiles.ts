@@ -37,6 +37,8 @@ export interface BrowserProfile {
   accountName: string | null;
   /** True for the profile Chrome opened most recently. */
   lastUsed: boolean;
+  /** The account picture the browser itself shows for this profile, if it has one on disk. */
+  picture: string | null;
 }
 
 /** The pseudo-profile that keeps the old behaviour available as a choice. */
@@ -140,7 +142,12 @@ function readVendor(v: Vendor): BrowserProfile[] {
     const name = typeof raw?.name === 'string' && raw.name.trim() ? raw.name.trim() : directory;
     const email = typeof raw?.user_name === 'string' && raw.user_name ? raw.user_name : null;
     const gaia = typeof raw?.gaia_name === 'string' && raw.gaia_name ? raw.gaia_name : null;
+    /* The same picture the browser's own profile picker shows. */
+    const picture = ['Google Profile Picture.png', 'Edge Profile Picture.png']
+      .map((f) => path.join(dir, directory, f))
+      .find((f) => { try { return fs.existsSync(f); } catch { return false; } }) ?? null;
     out.push({
+      picture,
       id: `${v.browser}:${directory}`,
       browser: v.browser,
       browserName: v.browserName,

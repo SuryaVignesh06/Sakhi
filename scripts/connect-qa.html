@@ -1,0 +1,9 @@
+<!doctype html><html><head><meta name="viewport" content="width=device-width,initial-scale=1"/></head><body><div id="root"></div><script type="module">
+import React from 'react';
+import { createRoot } from 'react-dom/client';
+import { SakhiConnect } from '../src/connect/SakhiConnect';
+import MobileApp from '../src/mobile/MobileApp';
+import '../src/index.css';
+createRoot(document.getElementById('root')).render(React.createElement(React.StrictMode, null,
+  new URLSearchParams(location.search).get('mode') === 'qr' ? React.createElement(SakhiConnect, { onClose() {} }) : React.createElement(MobileApp)));
+</script></body></html>

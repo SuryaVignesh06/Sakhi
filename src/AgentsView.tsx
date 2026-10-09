@@ -7,6 +7,9 @@ import { PRESETS, colorOf, customAgentKey, pairFromHex, setAgentColor, useAgentC
 import {
   createCustomAgent, deleteCustomAgent, listCustomAgents, updateCustomAgent, type CustomAgent,
 } from './api';
+import { SecurityMap, type MapAgent } from './security/SecurityMap';
+import { SecurityCenter } from './security/SecurityCenter';
+import { useTrust } from './security/trustApi';
 import './components/chat-extras/extras.css';
 import './AgentsView.css';
 
@@ -21,6 +24,11 @@ import './AgentsView.css';
  * should work. That description is its whole brief. It gets every tool
  * Sakhi has, it is chosen automatically when a request fits what you
  * described, and you can call it by name: "@Email Writer reply to Sam".
+ *
+ * Above them all sits Security: the agent every request passes before it
+ * reaches any of these, drawn with a line to each one and a line from each
+ * one on to the gateway that checks every tool call. Opening it is where the
+ * PIN, Owner-only voice, Guest Voice Mode and the rules live.
  */
 
 const EXAMPLES: { name: string; description: string }[] = [
@@ -123,7 +131,7 @@ function AgentCard({
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
     const onDown = (e: MouseEvent) => {
       const t = e.target as HTMLElement;
-      if (ref.current?.contains(t) || t.closest?.('.ag-tile')) return;
+      if (ref.current?.contains(t) || t.closest?.('.ag-tile') || t.closest?.('.sec-node')) return;
       onClose();
     };
     window.addEventListener('keydown', onKey);
@@ -217,7 +225,9 @@ function AgentCard({
   );
 }
 
-export default function AgentsView({ onTry }: { onTry: (name: string, prompt?: string) => void }) {
+export default function AgentsView({ onTry, onOpenLogs }: { onTry: (name: string, prompt?: string) => void; onOpenLogs?: () => void }) {
+  const { status: trust } = useTrust();
+  const [securityOpen, setSecurityOpen] = useState(false);
   const [activeTab, setActiveTab] = useState<'all' | 'system' | 'custom'>('all');
   const [agents, setAgents] = useState<CustomAgent[]>([]);
   const [loading, setLoading] = useState(true);
@@ -278,26 +288,40 @@ export default function AgentsView({ onTry }: { onTry: (name: string, prompt?: s
 
   const canSave = Boolean(draft && draft.name.trim().length >= 2 && draft.description.trim().length >= 10 && !saving);
 
+  /* Every agent Security stands in front of: the built-in ones and yours. */
+  const mapAgents: MapAgent[] = [
+    ...ROSTER.map((sa) => ({
+      key: `system:${sa.name}`, title: sa.title, colors: colorOf(sa.name, overrides),
+      onPick: (rect: DOMRect) => setSelected((cur) => (cur?.kind === 'system' && cur.agent.name === sa.name ? null : { kind: 'system', agent: sa, rect })),
+    })),
+    ...agents.map((a) => ({
+      key: `custom:${a.id}`, title: a.name, colors: colorOf(customAgentKey(a.name), overrides, a.name), paused: a.status === 'paused',
+      onPick: (rect: DOMRect) => setSelected((cur) => (cur?.kind === 'custom' && cur.agent.id === a.id ? null : { kind: 'custom', agent: a, rect })),
+    })),
+  ];
+  const selectedKey = selected ? (selected.kind === 'system' ? `system:${selected.agent.name}` : `custom:${selected.agent.id}`) : null;
+
   const pick = (e: React.MouseEvent<HTMLButtonElement>, next: Selected | null) => {
     setSelected(next ? { ...next, rect: e.currentTarget.getBoundingClientRect() } as Selected : null);
   };
 
   return (
     <div className="ag-root" onScroll={closeCard}>
-      <header className="ag-head">
-        <div className="ag-head-text">
-          <h1 className="ag-title">Agents</h1>
-          <p className="ag-sub">
-            Sakhi picks the right agent for each request — the chat shows which one is working. Tap an agent to see
-            what it does, or make your own and call it with <code>@Name</code>.
-          </p>
-        </div>
-        {!draft && (
-          <button type="button" className="ag-new" onClick={() => setDraft({ name: '', description: '' })}>
-            <Plus size={16} strokeWidth={2.2} /> New agent
-          </button>
-        )}
-      </header>
+      <div className="ag-container">
+        <header className="ag-head">
+          <div className="ag-head-text">
+            <h1 className="ag-title">Agents</h1>
+            <p className="ag-sub">
+              Sakhi picks the right agent for each request — the chat shows which one is working. Tap an agent to see
+              what it does, or make your own and call it with <code>@Name</code>.
+            </p>
+          </div>
+          {!draft && (
+            <button type="button" className="ag-new" onClick={() => setDraft({ name: '', description: '' })}>
+              <Plus size={16} strokeWidth={2.2} /> New agent
+            </button>
+          )}
+        </header>
 
       {error && (
         <div className="ag-error" role="alert">
@@ -305,6 +329,19 @@ export default function AgentsView({ onTry }: { onTry: (name: string, prompt?: s
           <button type="button" onClick={() => setError(null)} aria-label="Dismiss"><X size={14} /></button>
         </div>
       )}
+
+      <div className="ag-section-head">
+        <h2 className="ag-section-title">Security</h2>
+        <span className="ag-section-badge">In front of every agent</span>
+        <button type="button" className="ag-ghost ag-sm ag-sec-open" onClick={() => setSecurityOpen(true)}>Open Security</button>
+      </div>
+      <SecurityMap
+        agents={mapAgents}
+        trust={trust}
+        selectedKey={selectedKey}
+        onOpen={() => setSecurityOpen(true)}
+        onOpenLogs={onOpenLogs}
+      />
 
       <div className="ag-tabs-nav" role="tablist">
         <button type="button" className={`ag-tab-btn ${activeTab === 'all' ? 'is-active' : ''}`} onClick={() => setActiveTab('all')}>
@@ -444,6 +481,14 @@ export default function AgentsView({ onTry }: { onTry: (name: string, prompt?: s
         </div>
       )}
 
+      {securityOpen && (
+        <SecurityCenter
+          onClose={() => setSecurityOpen(false)}
+          onOpenLogs={onOpenLogs ? () => { setSecurityOpen(false); onOpenLogs(); } : undefined}
+          initialTab={trust?.pending.length ? 'overview' : undefined}
+        />
+      )}
+
       {selected && (
         <AgentCard
           sel={selected}
@@ -455,6 +500,7 @@ export default function AgentsView({ onTry }: { onTry: (name: string, prompt?: s
           onRemove={(a) => void remove(a)}
         />
       )}
+      </div>
     </div>
   );
 }

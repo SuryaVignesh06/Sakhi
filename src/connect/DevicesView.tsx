@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { Monitor, Smartphone, Plus, ChevronRight, ShieldAlert } from 'lucide-react';
 import { connect, type Device } from './api';
+import { askPin } from '../security/PinPrompt';
+import { trustApi } from '../security/trustApi';
 import SakhiConnect from './SakhiConnect';
 import './DevicesView.css';
 
@@ -46,11 +48,24 @@ export function DevicesView() {
   }, [load]);
 
   const toggle = async (device: Device, scope: string, value: boolean) => {
+    /* Letting a phone manage security — lock, guest mode, approving rules —
+       is the owner's call. Once a PIN exists, switching it on takes the PIN. */
+    let proof: string | undefined;
+    if (scope === 'security' && value) {
+      const protectedByPin = await trustApi.status().then((s) => s.protection).catch(() => false);
+      if (protectedByPin) {
+        proof = (await askPin({
+          purpose: 'settings', title: 'Let this phone manage security', confirmLabel: 'Allow',
+          detail: `${device.name} will be able to lock Sakhi, and — with your PIN entered on the phone — start Guest Voice Mode and approve rules.`,
+        })) ?? undefined;
+        if (!proof) return;
+      }
+    }
     /* Optimistic: a switch that waits on a round trip before moving feels
        broken, and a failure puts it back and says why. */
     setDevices((ds) => ds.map((d) => (d.id === device.id ? { ...d, permissions: { ...d.permissions, [scope]: value } } : d)));
     try {
-      await connect.setPermissions(device.id, { [scope]: value });
+      await connect.setPermissions(device.id, { [scope]: value }, proof);
     } catch (e) {
       setError((e as Error).message);
       void load();

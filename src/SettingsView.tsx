@@ -2,16 +2,18 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Settings as SettingsIcon, Cpu, Volume2, Bot,
   Palette, Lock, Code, Info, ChevronRight, Check, X, Folder, Key, Trash2, Download,
-  RefreshCw, Search, Eye, EyeOff, Upload, RotateCcw, Play, AlertCircle,
+  RefreshCw, Search, Eye, EyeOff, Upload, RotateCcw, Play, AlertCircle, ExternalLink,
   User, Power, MessageSquare,
 } from 'lucide-react';
 import { SystemMetrics } from './types';
-import { fetchAgents, type AgentInfo } from './api';
+import { apiUrl, fetchAgents, type AgentInfo } from './api';
 import {
   ACCENT_COLORS, darken, exportSettings, importSettings, isCustomized, lighten, resetSettings,
-  rgbOf, useSettings,
-} from './settingsStore';
+  rgbOf, useSettings, OUTLINE_PRESETS, outlineColors } from './settingsStore';
 import ShineBorder from './registry/magicui/shine-border';
+import { fetchModels, setSelected, type ModelInfo, type ProviderId } from './modelStore';
+import SecureGatewaySettings from './SecureGatewaySettings';
+import { SecurityPanel } from './security/SecurityCenter';
 import './SettingsView.css';
 
 /* ═══════════════════════════════════════════════════════════════════════
@@ -205,6 +207,8 @@ const CATEGORY_ALIASES: Record<string, string> = {
   Memory: 'Privacy & Security',
   Automation: 'Privacy & Security',
   Agents: 'Privacy & Security',
+  Brain: 'Workspace',
+  Obsidian: 'Workspace',
 };
 
 /**
@@ -235,6 +239,56 @@ const CanonicalLink: React.FC<{
     </button>
   </Row>
 );
+
+
+/**
+ * Outline colours: a row of preset swatches (each a little sweep of its three
+ * colours), "None", and three colour pickers for your own set.
+ */
+const OutlinePicker: React.FC<{
+  label: string;
+  desc: string;
+  value: string;
+  custom: string[];
+  onPreset: (id: string) => void;
+  onCustom: (colors: string[]) => void;
+}> = ({ label, desc, value, custom, onPreset, onCustom }) => {
+  const mine = outlineColors('custom', custom) ?? ['#f9a8d4', '#ffffff', '#7dd3fc'];
+  return (
+    <Row label={label} desc={desc} side={false}>
+      <div className="ol-row">
+        {Object.entries(OUTLINE_PRESETS).map(([id, p]) => (
+          <button
+            key={id}
+            type="button"
+            className={`ol-swatch ${value === id ? 'is-on' : ''}`}
+            title={p.label}
+            aria-label={`${p.label} outline`}
+            style={{ background: `conic-gradient(from 200deg, ${p.colors[0]}, ${p.colors[1]}, ${p.colors[2]}, ${p.colors[0]})` }}
+            onClick={() => onPreset(id)}
+          >
+            {value === id ? <Check size={12} /> : null}
+          </button>
+        ))}
+        <button type="button" className={`ol-swatch ol-none ${value === 'none' ? 'is-on' : ''}`} title="No outline" aria-label="No outline" onClick={() => onPreset('none')}>
+          {value === 'none' ? <Check size={12} /> : null}
+        </button>
+        <span className={`ol-custom ${value === 'custom' ? 'is-on' : ''}`} title="Your own colours">
+          {mine.map((c, i) => (
+            <input
+              key={i}
+              type="color"
+              value={c}
+              aria-label={`Custom outline colour ${i + 1}`}
+              onChange={(e) => { const next = [...mine]; next[i] = e.target.value; onCustom(next); }}
+            />
+          ))}
+          <small>Custom</small>
+        </span>
+      </div>
+    </Row>
+  );
+};
 
 interface SettingsViewProps {
   onClose: () => void;
@@ -293,12 +347,19 @@ const SEARCH_INDEX: Record<string, string> = {
   General: 'assistant name wake word language launch startup minimize tray auto update default workspace folder',
   'AI Models': 'provider default model temperature max tokens api key gemini claude anthropic openai openrouter streaming send on enter',
   Voice: 'wake word speech to text stt text to speech tts kokoro voice profile microphone speaker sensitivity speed test synthesis preview',
-  'Privacy & Security': 'offline mode store locally anonymous analytics encrypted database permission requests memory remember conversations preferences project memory export delete data tool permissions agents connected accounts browser desktop terminal file window control',
+  'Privacy & Security': 'pin passcode lock owner only voice enroll guest voice mode rules learning autonomy scheduled offline mode store locally anonymous analytics encrypted database permission requests memory remember conversations preferences project memory export delete data tool permissions agents connected accounts browser desktop terminal file window control',
   Appearance: 'theme light dark system background colours accent color font size animations compact mode density',
   Developer: 'cpu memory ram gpu vram debug logs agent status langgraph execution timeline live captions diagnostics reset configuration',
-  Workspace: 'workspace path folder browse projects root calendar',
+  Workspace: 'workspace path folder browse projects root calendar obsidian vault connect markdown sync notes brain',
   About: 'version build licence github documentation updates model engine',
 };
+
+interface VaultsData {
+  installed: boolean;
+  vaults: { path: string; name: string; open: boolean }[];
+  current: string | null;
+  suggested: string;
+}
 
 export const SettingsView: React.FC<SettingsViewProps> = ({
   onClose,
@@ -312,7 +373,30 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
      useState that nothing read and nothing saved, so the whole screen was a
      demonstration: you set a value, closed the modal, and it went with it. */
   const [settings, set] = useSettings();
+  const [availableModels, setAvailableModels] = useState<ModelInfo[]>([]);
 
+  useEffect(() => {
+    let active = true;
+    const providerMap: Record<string, ProviderId> = {
+      Gemini: 'gemini',
+      OpenAI: 'openai',
+      Anthropic: 'claude',
+      OpenRouter: 'openrouter',
+      Ollama: 'local',
+      'LM Studio': 'local',
+    };
+    const targetProvider = providerMap[settings.provider] ?? 'local';
+    fetchModels(targetProvider)
+      .then((res) => {
+        if (active && res.models && res.models.length > 0) {
+          setAvailableModels(res.models);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [settings.provider]);
   const [query, setQuery] = useState('');
   const q = query.trim().toLowerCase();
 
@@ -638,6 +722,125 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     }
   };
 
+  /* ── Obsidian Vault ────────────────────────────────────────────────── */
+  const [vaultData, setVaultData] = useState<VaultsData | null>(null);
+  const [loadingVaults, setLoadingVaults] = useState(false);
+  const [syncingVault, setSyncingVault] = useState(false);
+  const [selectedVaultPath, setSelectedVaultPath] = useState('');
+  const [customVaultInput, setCustomVaultInput] = useState('');
+  const [showManualVault, setShowManualVault] = useState(false);
+
+  const fetchVaults = React.useCallback(async () => {
+    setLoadingVaults(true);
+    try {
+      const res = await fetch(apiUrl('/api/brain/vaults'));
+      if (res.ok) {
+        const data: VaultsData = await res.json();
+        setVaultData(data);
+        if (data.current) {
+          setSelectedVaultPath(data.current);
+        } else if (data.vaults && data.vaults.length > 0) {
+          setSelectedVaultPath(data.vaults[0].path);
+        }
+      }
+    } catch {
+      /* backend offline */
+    } finally {
+      setLoadingVaults(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (activeCategory === 'Workspace') {
+      void fetchVaults();
+    }
+  }, [activeCategory, fetchVaults]);
+
+  const handleConnectVault = async (targetPath: string) => {
+    const trimmed = targetPath.trim();
+    if (!trimmed) return;
+    setSyncingVault(true);
+    try {
+      const res = await fetch(apiUrl('/api/brain/vault'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path: trimmed }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        say(data.error || 'Failed to connect vault.');
+      } else {
+        say('Obsidian vault connected and synced.');
+        await fetchVaults();
+        setShowManualVault(false);
+      }
+    } catch {
+      say('Could not reach backend to connect vault.');
+    } finally {
+      setSyncingVault(false);
+    }
+  };
+
+  const handleDisconnectVault = async () => {
+    setSyncingVault(true);
+    try {
+      const res = await fetch(apiUrl('/api/brain/vault'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path: null }),
+      });
+      if (res.ok) {
+        say('Obsidian vault disconnected.');
+        await fetchVaults();
+      } else {
+        say('Failed to disconnect vault.');
+      }
+    } catch {
+      say('Could not reach backend.');
+    } finally {
+      setSyncingVault(false);
+    }
+  };
+
+  const handleSyncVault = async () => {
+    setSyncingVault(true);
+    try {
+      const res = await fetch(apiUrl('/api/brain/sync'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+      if (res.ok) {
+        say('Obsidian vault synced successfully.');
+        await fetchVaults();
+      } else {
+        say('Failed to sync vault.');
+      }
+    } catch {
+      say('Could not reach backend to sync vault.');
+    } finally {
+      setSyncingVault(false);
+    }
+  };
+
+  const handleOpenInObsidian = async () => {
+    try {
+      const res = await fetch(apiUrl('/api/brain/open'), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({}),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        say(data.error || 'Could not open Obsidian.');
+      } else {
+        say('Opening in Obsidian…');
+      }
+    } catch {
+      say('Could not reach backend to open Obsidian.');
+    }
+  };
+
   const active = ALL_CATEGORIES.find((c) => c.id === activeCategory) ?? ALL_CATEGORIES[0];
 
   return (
@@ -804,14 +1007,29 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     <Row label="Default Model">
                       <select
                         value={settings.defaultModel}
-                        onChange={(e) => set({ defaultModel: e.target.value })}
+                        onChange={(e) => {
+                          const chosen = e.target.value;
+                          set({ defaultModel: chosen });
+                          const found = availableModels.find((m) => m.name === chosen || m.id === chosen);
+                          if (found) setSelected(found);
+                        }}
                         className="setting-select"
                       >
-                        <option>Gemini 2.5 Pro</option>
-                        <option>Gemini 2.5 Flash Realtime</option>
-                        <option>Gemini 1.5 Flash</option>
-                        <option>Llama 3.2 3B Instruct</option>
-                        <option>Qwen 2.5 Coder 7B</option>
+                        {availableModels.length > 0 ? (
+                          availableModels.map((m) => (
+                            <option key={m.id} value={m.name}>
+                              {m.name} {m.description ? `(${m.description})` : ''}
+                            </option>
+                          ))
+                        ) : (
+                          <>
+                            <option>Gemini 2.5 Pro</option>
+                            <option>Gemini 2.5 Flash Realtime</option>
+                            <option>Gemini 1.5 Flash</option>
+                            <option>Llama 3.2 3B Instruct</option>
+                            <option>Qwen 2.5 Coder 7B</option>
+                          </>
+                        )}
                       </select>
                     </Row>
                   </Card>
@@ -1051,6 +1269,104 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       <Switch label="Animations" on={settings.animations} onChange={(v) => set({ animations: v })} />
                     </Row>
                   </Card>
+                  <Card title="Island" note="The floating island on your desktop. Changes show on it straight away.">
+                    <div className="isl-preview" aria-hidden="true">
+                      <div
+                        className="isl-pill"
+                        style={(() => {
+                          const c = outlineColors(settings.islandOutline ?? 'aurora', settings.islandOutlineColors);
+                          return c ? { background: `linear-gradient(#000,#000) padding-box, conic-gradient(from 200deg, ${c[0]}, ${c[1]}, ${c[2]}, ${c[0]}) border-box` } : undefined;
+                        })()}
+                      >
+                        <span className="isl-btn" />
+                        <span className="isl-mid">
+                          {(settings.islandCenter === 'image' || settings.islandCenter === 'imageText') && settings.islandImage
+                            ? <img src={settings.islandImage} alt="" />
+                            : settings.islandCenter !== 'text' ? <span className="isl-logo" /> : null}
+                          {['text', 'logoText', 'imageText'].includes(settings.islandCenter) ? <b>{settings.islandText || 'Sakhi'}</b> : null}
+                        </span>
+                        <span className="isl-btn" />
+                      </div>
+                    </div>
+
+                    <Row label="In the middle" desc="What sits between the voice and type buttons." side={false}>
+                      <div className="provider-grid">
+                        {([['logo', 'Logo'], ['text', 'Text'], ['logoText', 'Logo + text'], ['image', 'Picture'], ['imageText', 'Picture + text']] as const).map(([id, label]) => (
+                          <button key={id} className={`provider-pill ${settings.islandCenter === id ? 'active' : ''}`} onClick={() => set({ islandCenter: id })}>
+                            {settings.islandCenter === id && <Check size={12} />} {label}
+                          </button>
+                        ))}
+                      </div>
+                    </Row>
+                    {['text', 'logoText', 'imageText'].includes(settings.islandCenter) ? (
+                      <Row label="Text" desc="A name, a word, an emoji — up to 18 characters.">
+                        <input type="text" className="setting-input-text retro-input" maxLength={18} value={settings.islandText} onChange={(e) => set({ islandText: e.target.value })} placeholder="Sakhi" />
+                      </Row>
+                    ) : null}
+                    {settings.islandCenter === 'image' || settings.islandCenter === 'imageText' ? (
+                      <Row label="Picture" desc="Shown as a small circle. Any photo works — it is shrunk to fit." side>
+                        <div className="isl-image-row">
+                          {settings.islandImage ? <img className="isl-image-thumb" src={settings.islandImage} alt="" /> : null}
+                          <label className="btn-secondary isl-upload">
+                            {settings.islandImage ? 'Change' : 'Choose picture'}
+                            <input
+                              type="file"
+                              accept="image/*"
+                              hidden
+                              onChange={(e) => {
+                                const file = e.target.files?.[0];
+                                if (!file) return;
+                                const img = new Image();
+                                img.onload = () => {
+                                  /* A 96 px square, centred — small enough to keep in settings. */
+                                  const size = 96;
+                                  const c = document.createElement('canvas');
+                                  c.width = size; c.height = size;
+                                  const k = Math.max(size / img.width, size / img.height);
+                                  const w = img.width * k, h = img.height * k;
+                                  c.getContext('2d')?.drawImage(img, (size - w) / 2, (size - h) / 2, w, h);
+                                  set({ islandImage: c.toDataURL('image/png') });
+                                  URL.revokeObjectURL(img.src);
+                                };
+                                img.src = URL.createObjectURL(file);
+                                e.target.value = '';
+                              }}
+                            />
+                          </label>
+                          {settings.islandImage ? <button className="btn-secondary" onClick={() => set({ islandImage: '' })}>Remove</button> : null}
+                        </div>
+                      </Row>
+                    ) : null}
+                    <OutlinePicker
+                      label="Outline colour"
+                      desc="The light that runs round the island while Sakhi is listening, working or talking."
+                      value={settings.islandOutline}
+                      custom={settings.islandOutlineColors}
+                      onPreset={(v) => set({ islandOutline: v })}
+                      onCustom={(c) => set({ islandOutline: 'custom', islandOutlineColors: c })}
+                    />
+                    <Row label="Bounce" desc="How springy the island is when it grows, shrinks and opens." side={false}>
+                      <div className="provider-grid">
+                        {([[0, 'Calm'], [1, 'Lively'], [2, 'Extra bouncy']] as const).map(([v, label]) => (
+                          <button key={v} className={`provider-pill ${(settings.islandBounce ?? 1) === v ? 'active' : ''}`} onClick={() => set({ islandBounce: v })}>
+                            {(settings.islandBounce ?? 1) === v && <Check size={12} />} {label}
+                          </button>
+                        ))}
+                      </div>
+                    </Row>
+                  </Card>
+
+                  <Card title="Outlines" note="The moving outline round the chat box and the coloured focus rings across the app.">
+                    <OutlinePicker
+                      label="App outline"
+                      desc="Pick a set, choose your own three colours, or turn the outline off."
+                      value={settings.appOutline}
+                      custom={settings.appOutlineColors}
+                      onPreset={(v) => set({ appOutline: v })}
+                      onCustom={(c) => set({ appOutline: 'custom', appOutlineColors: c })}
+                    />
+                  </Card>
+
                 </div>
               )}
 
@@ -1102,24 +1418,23 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     </div></Only>
                   </Card>
 
-                  <Card
-                    title="Permissions"
-                    note={`Every tool that writes to your machine asks before it runs${
-                      agentRoster.length > 0 ? `, across all ${agentRoster.length} agents` : ''
-                    }. Read-only tools don't — prompts that fire on harmless things train you to click Allow without looking.`}
-                  >
-                    <Row label="Permission Requests" desc="How often Sakhi stops to ask before acting.">
-                      <select
-                        className="setting-select"
-                        value={settings.permissionMode}
-                        onChange={(e) => set({ permissionMode: e.target.value })}
-                      >
-                        <option>Always Ask</option>
-                        <option>Auto-Approve Safe</option>
-                        <option>Strict Prompting</option>
-                      </select>
-                    </Row>
+                  {/* Who Sakhi listens to and what it may do alone: the PIN,
+                      Owner-only voice (off until switched on here), Guest
+                      Voice Mode, learned rules and unattended tasks. The same
+                      panel the Security agent opens on the Agents page. */}
+                  <SecurityPanel inline onOpenLogs={() => goTo('Logs')} />
 
+                  {/* The gateway's real controls. These replaced a permission
+                      selector and six switches that were laid out here but
+                      connected to nothing. */}
+                  <SecureGatewaySettings ui={{ Card, Row, Switch }} onOpenLogs={() => goTo('Logs')} />
+
+                  <Card
+                    title="Related"
+                    note={`Where the things the gateway governs are managed${
+                      agentRoster.length > 0 ? ` — ${agentRoster.length} agents today` : ''
+                    }.`}
+                  >
                     <CanonicalLink
                       label="Tool permissions"
                       note="Which tools exist, who can use them, and which ones stop to ask."
@@ -1135,17 +1450,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       note="External services connected to Sakhi, and what each may do."
                       onOpen={() => goTo('Integrations')}
                     />
-
-                    <NotWired note="These per-capability switches aren't connected to the permission gate yet, so they report what the gate does rather than changing it.">
-                      {([
-                        ['Browser control', true], ['Desktop control', true], ['Terminal commands', false],
-                        ['Require confirmation', true], ['File access', true], ['Window control', true],
-                      ] as [string, boolean][]).map(([label, val]) => (
-                        <Row key={label} label={label} side>
-                          <Switch label={label} on={val} onChange={() => {}} disabled />
-                        </Row>
-                      ))}
-                    </NotWired>
+                    <CanonicalLink
+                      label="Paired devices"
+                      note="Which phones may control this computer, and what each is allowed to do."
+                      onOpen={() => goTo('Devices')}
+                    />
                   </Card>
 
                   <Card title="Your data" note="Everything Sakhi has stored on this device. API keys are held back from both buttons.">
@@ -1253,6 +1562,200 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                         Open <ChevronRight size={13} />
                       </button>
                     </Row>
+                  </Card>
+
+                  <Card
+                    title="Obsidian"
+                    note="Connect your local Obsidian markdown vault to sync notes, research and knowledge with Sakhi."
+                  >
+                    {loadingVaults && !vaultData ? (
+                      <Row label="Checking Obsidian" desc="Detecting installed Obsidian vaults on your device…" side>
+                        <RefreshCw size={14} className="retro-spin" style={{ color: 'var(--set-text-2)' }} />
+                      </Row>
+                    ) : vaultData && !vaultData.installed && vaultData.vaults.length === 0 ? (
+                      <div className="obsidian-status-card">
+                        <div className="obsidian-status-header">
+                          <div className="obsidian-badge-pill is-missing">
+                            <AlertCircle size={12} />
+                            <span>NOT INSTALLED</span>
+                          </div>
+                          <div className="obsidian-status-desc">
+                            Obsidian was not detected on this machine. Download and install Obsidian to connect your personal notes, project knowledge, and memories in a local markdown vault.
+                          </div>
+                        </div>
+                        <div className="setting-row-btns" style={{ marginTop: 14 }}>
+                          <button
+                            type="button"
+                            className="btn-primary"
+                            onClick={() => window.open('https://obsidian.md/download', '_blank', 'noopener')}
+                          >
+                            <Download size={13} /> Download Obsidian
+                          </button>
+                          <button
+                            type="button"
+                            className="btn-secondary"
+                            onClick={() => setShowManualVault(!showManualVault)}
+                          >
+                            {showManualVault ? 'Cancel' : 'Connect Folder Manually'}
+                          </button>
+                        </div>
+
+                        {showManualVault && (
+                          <div style={{ marginTop: 14, paddingTop: 14, borderTop: '1px solid var(--set-line)' }}>
+                            <p className="setting-desc" style={{ marginBottom: 8 }}>
+                              Enter the path to any local markdown folder you want to use as an Obsidian vault:
+                            </p>
+                            <div className="folder-select-group">
+                              <input
+                                type="text"
+                                value={customVaultInput}
+                                onChange={(e) => setCustomVaultInput(e.target.value)}
+                                className="setting-input-text"
+                                placeholder="C:\Users\you\Documents\ObsidianVault"
+                              />
+                              <button
+                                type="button"
+                                className="btn-primary"
+                                onClick={() => handleConnectVault(customVaultInput)}
+                                disabled={!customVaultInput.trim() || syncingVault}
+                              >
+                                Connect
+                              </button>
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    ) : vaultData?.current ? (
+                      <>
+                        <Row label="Vault Status" desc="Your workspace is linked with this Obsidian vault." side>
+                          <div className="obsidian-badge-pill is-connected">
+                            <Check size={11} strokeWidth={2.5} />
+                            <span>CONNECTED</span>
+                          </div>
+                        </Row>
+
+                        <Row label="Vault Location" desc="The active Obsidian directory syncing with Sakhi." side={false}>
+                          <div style={{ marginTop: 6 }}>
+                            <span className="obsidian-path-badge" title={vaultData.current}>
+                              {vaultData.current}
+                            </span>
+                          </div>
+                        </Row>
+
+                        <Row label="Actions" desc="Sync markdown files now or launch the vault in Obsidian." side>
+                          <div className="setting-row-btns">
+                            <button
+                              type="button"
+                              className="btn-primary"
+                              onClick={handleSyncVault}
+                              disabled={syncingVault}
+                            >
+                              <RefreshCw size={13} className={syncingVault ? 'retro-spin' : ''} />
+                              {syncingVault ? 'Syncing…' : 'Sync Now'}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn-secondary"
+                              onClick={handleOpenInObsidian}
+                            >
+                              <ExternalLink size={13} /> Open in Obsidian
+                            </button>
+                            <button
+                              type="button"
+                              className="btn-danger"
+                              onClick={handleDisconnectVault}
+                              disabled={syncingVault}
+                            >
+                              Disconnect
+                            </button>
+                          </div>
+                        </Row>
+
+                        {vaultData.vaults.length > 1 && (
+                          <Row label="Switch Vault" desc="Select another Obsidian vault detected on this computer." side={false}>
+                            <div className="folder-select-group" style={{ marginTop: 6 }}>
+                              <select
+                                className="setting-select"
+                                value={vaultData.current}
+                                onChange={(e) => handleConnectVault(e.target.value)}
+                                disabled={syncingVault}
+                              >
+                                {vaultData.vaults.map((v) => (
+                                  <option key={v.path} value={v.path}>
+                                    {v.name} ({v.path})
+                                  </option>
+                                ))}
+                              </select>
+                            </div>
+                          </Row>
+                        )}
+                      </>
+                    ) : (
+                      <>
+                        <Row label="Vault Status" desc="Obsidian is detected on this computer." side>
+                          <div className="obsidian-badge-pill is-detected">
+                            <span>DISCONNECTED</span>
+                          </div>
+                        </Row>
+
+                        {vaultData && vaultData.vaults.length > 0 ? (
+                          <Row label="Select Detected Vault" desc="Choose from the Obsidian vaults found on this system:" side={false}>
+                            <div className="folder-select-group" style={{ marginTop: 6 }}>
+                              <select
+                                className="setting-select"
+                                value={selectedVaultPath}
+                                onChange={(e) => setSelectedVaultPath(e.target.value)}
+                              >
+                                {vaultData.vaults.map((v) => (
+                                  <option key={v.path} value={v.path}>
+                                    {v.name} ({v.path})
+                                  </option>
+                                ))}
+                              </select>
+                              <button
+                                type="button"
+                                className="btn-primary"
+                                onClick={() => handleConnectVault(selectedVaultPath)}
+                                disabled={!selectedVaultPath || syncingVault}
+                              >
+                                Connect Vault
+                              </button>
+                            </div>
+                          </Row>
+                        ) : (
+                          <Row label="Create New Vault" desc={`Create and connect a new vault at ${vaultData?.suggested ?? 'Sakhi Brain'}.`} side>
+                            <button
+                              type="button"
+                              className="btn-primary"
+                              onClick={() => handleConnectVault(vaultData?.suggested ?? '')}
+                              disabled={syncingVault}
+                            >
+                              Create & Connect
+                            </button>
+                          </Row>
+                        )}
+
+                        <Row label="Custom Vault Path" desc="Or connect any custom local folder as an Obsidian vault." side={false}>
+                          <div className="folder-select-group" style={{ marginTop: 6 }}>
+                            <input
+                              type="text"
+                              value={customVaultInput}
+                              onChange={(e) => setCustomVaultInput(e.target.value)}
+                              className="setting-input-text"
+                              placeholder="C:\Users\you\Documents\MyObsidianVault"
+                            />
+                            <button
+                              type="button"
+                              className="btn-secondary"
+                              onClick={() => handleConnectVault(customVaultInput)}
+                              disabled={!customVaultInput.trim() || syncingVault}
+                            >
+                              Connect
+                            </button>
+                          </div>
+                        </Row>
+                      </>
+                    )}
                   </Card>
                 </div>
               )}

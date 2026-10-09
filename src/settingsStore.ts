@@ -63,6 +63,23 @@ export interface AppSettings {
   rememberPreferences: boolean;
   projectMemory: boolean;
 
+  /* The island and the outlines */
+  /** A preset name from OUTLINE_PRESETS, 'custom', or 'none'. */
+  islandOutline: string;
+  /** The three colours of a custom island outline. */
+  islandOutlineColors: string[];
+  /** What sits in the middle of the resting island. */
+  islandCenter: 'logo' | 'text' | 'logoText' | 'image' | 'imageText';
+  /** The text shown there, when there is text. */
+  islandText: string;
+  /** A picture for the middle, as a small data URL. */
+  islandImage: string;
+  /** How much the island bounces: 0 calm … 2 lively. */
+  islandBounce: number;
+  /** The app's own outlines — the chat box and the focus rings. */
+  appOutline: string;
+  appOutlineColors: string[];
+
   /* Developer */
   debugLogs: boolean;
   showAgentStatus: boolean;
@@ -113,6 +130,15 @@ export const DEFAULT_SETTINGS: AppSettings = {
   rememberPreferences: true,
   projectMemory: true,
 
+  islandOutline: 'aurora',
+  islandOutlineColors: ['#f9a8d4', '#ffffff', '#7dd3fc'],
+  islandCenter: 'logoText',
+  islandText: 'Sakhi',
+  islandImage: '',
+  islandBounce: 1,
+  appOutline: 'aurora',
+  appOutlineColors: ['#f9a8d4', '#ffffff', '#7dd3fc'],
+
   debugLogs: true,
   showAgentStatus: true,
   showLangGraph: false,
@@ -121,6 +147,27 @@ export const DEFAULT_SETTINGS: AppSettings = {
 };
 
 const STORE_KEY = 'sakhi.settings.v1';
+
+/** Outline colours to pick from — three stops each, swept round the edge. */
+export const OUTLINE_PRESETS: Record<string, { label: string; colors: [string, string, string] }> = {
+  aurora: { label: 'Aurora', colors: ['#f9a8d4', '#ffffff', '#7dd3fc'] },
+  ocean: { label: 'Ocean', colors: ['#22d3ee', '#3b82f6', '#a5f3fc'] },
+  sunset: { label: 'Sunset', colors: ['#fb923c', '#f472b6', '#fde68a'] },
+  violet: { label: 'Violet', colors: ['#a78bfa', '#f0abfc', '#818cf8'] },
+  mint: { label: 'Mint', colors: ['#34d399', '#a7f3d0', '#22d3ee'] },
+  ember: { label: 'Ember', colors: ['#ef4444', '#f97316', '#facc15'] },
+  mono: { label: 'Silver', colors: ['#ffffff', '#9ca3af', '#e5e7eb'] },
+};
+
+/** The three colours an outline setting stands for, or null for none. */
+export function outlineColors(preset: string, custom: string[] = []): [string, string, string] | null {
+  if (preset === 'none') return null;
+  if (preset === 'custom') {
+    const c = [custom[0] ?? '#f9a8d4', custom[1] ?? '#ffffff', custom[2] ?? '#7dd3fc'];
+    return [c[0], c[1], c[2]];
+  }
+  return (OUTLINE_PRESETS[preset] ?? OUTLINE_PRESETS.aurora).colors;
+}
 
 /**
  * Accent names to the hue the stylesheet paints.
@@ -267,6 +314,24 @@ export function applySettings(s: AppSettings = current) {
   root.style.setProperty('--font-scale', FONT_SCALE[s.fontSize] ?? '1');
   root.style.setProperty('--density', s.compactMode ? '0.78' : '1');
   paintAccent(root, null);
+  /* The app's outlines: the chat box's sweep and the focus rings read these. */
+  const app = outlineColors(s.appOutline ?? 'aurora', s.appOutlineColors);
+  /* The default leaves the stylesheet's own accents in place (they have a
+     light-theme variant); any other choice paints over them. */
+  if (app && (s.appOutline ?? 'aurora') === 'aurora') {
+    ['--outline-1', '--outline-2', '--outline-3', '--wg-accent', '--wg-accent-2'].forEach((t) => root.style.removeProperty(t));
+    root.dataset.outline = 'on';
+  } else if (app) {
+    root.style.setProperty('--outline-1', app[0]);
+    root.style.setProperty('--outline-2', app[1]);
+    root.style.setProperty('--outline-3', app[2]);
+    root.style.setProperty('--wg-accent', app[2]);
+    root.style.setProperty('--wg-accent-2', app[0]);
+    root.dataset.outline = 'on';
+  } else {
+    ['--outline-1', '--outline-2', '--outline-3', '--wg-accent', '--wg-accent-2'].forEach((t) => root.style.removeProperty(t));
+    root.dataset.outline = 'off';
+  }
   root.dataset.animations = s.animations ? 'on' : 'off';
   root.dataset.density = s.compactMode ? 'compact' : 'comfortable';
 }
@@ -338,6 +403,18 @@ export function importSettings(json: string): boolean {
  * React consumer of the settings hook, so without a subscription the shard
  * stream kept the previous hue until the next reload.
  */
+/* Another window (the island) changed a setting: take it up here too. */
+if (typeof window !== 'undefined') {
+  window.addEventListener('storage', (e) => {
+    if (e.key !== STORE_KEY) return;
+    try {
+      current = { ...DEFAULT_SETTINGS, ...(e.newValue ? JSON.parse(e.newValue) : {}) };
+    } catch { return; }
+    applySettings(current);
+    listeners.forEach((l) => l(current));
+  });
+}
+
 export function subscribeSettings(fn: () => void): () => void {
   const wrapped = () => fn();
   listeners.add(wrapped);
@@ -359,4 +436,10 @@ export function useSettings(): [AppSettings, (patch: Partial<AppSettings>) => vo
   }, []);
   const set = useCallback((patch: Partial<AppSettings>) => updateSettings(patch), []);
   return [state, set];
+}
+
+/** The app's outline colours from settings, live — null when outlines are off. */
+export function useOutline(): [string, string, string] | null {
+  const [s] = useSettings();
+  return outlineColors(s.appOutline ?? 'aurora', s.appOutlineColors);
 }

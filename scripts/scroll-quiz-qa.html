@@ -1,0 +1,13 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Scrolling quiz QA</title>
+<style>body{font:16px system-ui;margin:30px;max-width:700px}fieldset{height:290px;margin:20px 0;padding:18px}label{display:block;margin:24px 8px}#panel{height:260px;overflow:auto;border:2px solid #555;padding:12px}header{height:100px}</style></head><body>
+<header><h1>Scrolling quiz</h1><p>Answer every question. The last questions load as you scroll.</p></header>
+<form id="quiz"><div id="questions"></div><section id="panel" aria-label="Extra quiz questions"></section><button type="submit">Submit answers</button></form>
+<script>
+window.qaSubmitted=0;document.querySelector('form').onsubmit=e=>{e.preventDefault();window.qaSubmitted++};
+function question(n){const field=document.createElement('fieldset');field.dataset.question=n;field.innerHTML=`<legend>Question ${n}: What is ${n} + ${n}?</legend><label><input type="radio" name="q${n}" value="${n*2}">${n*2}</label><label><input type="radio" name="q${n}" value="${n*2+1}">${n*2+1}</label>`;return field;}
+const rows=document.getElementById('questions'),panel=document.getElementById('panel');
+for(let n=1;n<=3;n++)rows.append(question(n));panel.append(question(101));
+let next=4,extra=102,loading=false,loadingPanel=false;
+window.addEventListener('scroll',()=>{if(!loading&&next<=8&&scrollY+innerHeight>document.documentElement.scrollHeight-500){loading=true;rows.setAttribute('aria-busy','true');setTimeout(()=>{rows.append(question(next++));loading=false;rows.removeAttribute('aria-busy');},300);}});
+panel.addEventListener('scroll',()=>{if(!loadingPanel&&extra<=104&&panel.scrollTop+panel.clientHeight>panel.scrollHeight-100){loadingPanel=true;panel.setAttribute('aria-busy','true');setTimeout(()=>{panel.append(question(extra++));loadingPanel=false;panel.removeAttribute('aria-busy');},300);}});
+</script></body></html>

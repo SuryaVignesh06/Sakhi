@@ -169,10 +169,10 @@ export async function unlock(secret: string, method: UnlockMethod = 'password'):
     throw new UnlockUnsupported('Remote unlock is available on Windows only for now.');
   }
   if (!secret) throw new UnlockRejected(method === 'pin' ? 'No PIN was provided.' : 'No password was provided.');
-  if (method === 'pin' && !/^\d{4,}$/.test(secret)) {
-    /* Windows Hello PINs are numeric unless the user opted into letters, and a
-       stray character would be typed into the tile and rejected anyway. */
-    throw new UnlockRejected('A Windows Hello PIN is at least four digits.');
+  if (method === 'pin' && (secret.length < 4 || /[\r\n\t]/.test(secret))) {
+    /* Windows Hello PINs may carry letters and symbols when "Include letters
+       and symbols" is on, so only length and control characters are checked. */
+    throw new UnlockRejected('A Windows Hello PIN is at least four characters.');
   }
 
   if (!(await helperPresent())) {

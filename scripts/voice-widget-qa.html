@@ -1,0 +1,51 @@
+<!doctype html><html><head><meta charset="UTF-8"></head><body><div id="root"></div>
+<script type="module">
+import React, { useState, StrictMode, Profiler } from 'react';
+import { createRoot } from 'react-dom/client';
+import DesktopWidget from '/src/DesktopWidget.tsx';
+import { useWakeWord } from '/src/useWakeWord.ts';
+import { useVoiceCall } from '/src/useVoiceCall.ts';
+import { takeHandedMic, PcmRecorder, speak, stopSpeaking } from '/src/speech.ts';
+window.qa = { commits: 0, wakes: [], tracks: [], micRequests: 0, stopCount: 0, pending: [] };
+window.sakhi = {
+  onWidgetState(fn) { window.qa.state = fn; return () => {}; },
+  widgetStop() { window.qa.stopCount++; },
+  onWidgetSide(fn) { window.qa.side = fn; return () => {}; },
+  setWidgetInteractive() {}, widgetTyping() {}, dismissWidget() {},
+};
+window.qa.speak = speak;
+window.qa.stopSpeaking = stopSpeaking;
+window.qa.PcmRecorder = PcmRecorder;
+navigator.mediaDevices.getUserMedia = async () => {
+  window.qa.micRequests++;
+  const ctx = new AudioContext();
+  await ctx.resume();
+  const oscillator = ctx.createOscillator(), dest = ctx.createMediaStreamDestination();
+  oscillator.connect(dest); oscillator.start();
+  window.qa.tracks.push(...dest.stream.getTracks());
+  if (window.qa.deferMic) await new Promise(resolve => window.qa.pending.push(resolve));
+  return dest.stream;
+};
+function Wake() {
+  const [enabled, setEnabled] = useState(true);
+  window.qa.enable = setEnabled;
+  const wake = useWakeWord(enabled, text => {
+    window.qa.wakes.push(text);
+    takeHandedMic()?.rec.stop();
+    setEnabled(false);
+  });
+  window.qa.wake = wake;
+  return React.createElement('p', null, wake.error || (wake.listening ? 'listening' : 'off'));
+}
+function Call() {
+  const [active, setActive] = useState(true);
+  const call = useVoiceCall({ active, busy: false, onUtterance: async text => window.qa.wakes.push(text) });
+  window.qa.call = call;
+  window.qa.endCall = () => { call.end(); setActive(false); };
+  return React.createElement('p', null, call.state);
+}
+createRoot(document.getElementById('root')).render(React.createElement(StrictMode, null,
+  location.search.includes('widget')
+    ? React.createElement(Profiler, { id: 'widget', onRender: () => window.qa.commits++ }, React.createElement(DesktopWidget))
+    : React.createElement(location.search.includes('call') ? Call : Wake)));
+</script></body></html>

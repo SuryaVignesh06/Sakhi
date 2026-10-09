@@ -20,6 +20,15 @@ const VERSION = chrome.runtime.getManifest().version;
 let ws = null;
 let retryTimer = null;
 let backoff = 1000;
+const cancelled = new Set();
+const actionTabs = new Map();
+function checkCancelled(id) { if (id && cancelled.has(id)) throw new Error('Cancelled'); }
+async function cancelAction(id) {
+  cancelled.add(id); if (cancelled.size > 200) cancelled.delete(cancelled.values().next().value);
+  const tabId = actionTabs.get(id);
+  if (tabId) await chrome.scripting.executeScript({ target: { tabId, allFrames: true },
+    func: requestId => globalThis.__sakhiPage?.cancel?.(requestId), args: [id] }).catch(() => {});
+}
 
 function brand() {
   const brands = (navigator.userAgentData && navigator.userAgentData.brands) || [];
@@ -34,11 +43,13 @@ function send(msg) {
   if (ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(msg));
 }
 
-function connect() {
+async function connect() {
   if (ws && (ws.readyState === WebSocket.CONNECTING || ws.readyState === WebSocket.OPEN)) return;
   clearTimeout(retryTimer);
   try {
-    ws = new WebSocket(SERVER);
+    const { bridgeToken } = await chrome.storage.local.get('bridgeToken');
+    if (typeof bridgeToken !== 'string' || bridgeToken.length < 32) { scheduleRetry(); return; }
+    ws = new WebSocket(SERVER, [`sakhi.${bridgeToken}`]);
   } catch {
     scheduleRetry();
     return;
@@ -52,6 +63,7 @@ function connect() {
     let msg;
     try { msg = JSON.parse(e.data); } catch { return; }
     if (msg && msg.type === 'call') void handle(msg);
+    else if (msg?.type === 'cancel') void cancelAction(msg.id);
   };
   ws.onclose = () => { ws = null; scheduleRetry(); };
   ws.onerror = () => { /* onclose follows */ };
@@ -143,6 +155,41 @@ function scriptable(url) {
 }
 
 async function runInPage(tabId, op, args) {
+  checkCancelled(args?._requestId);
+  if (op === 'form_snapshot') {
+    await chrome.scripting.executeScript({ target: { tabId, allFrames: true }, files: ['page.js'] });
+    const frames = await chrome.scripting.executeScript({ target: { tabId, allFrames: true },
+      func: a => globalThis.__sakhiPage.run('form_snapshot', a), args: [args || {}] });
+    const top = frames.find(frame => frame.frameId === 0)?.result || {};
+    const project = (frame, control) => {
+      const offset = frame.frameId === 0 ? { x: 0, y: 0 } : frame.result?.frameOffset;
+      const bounds = control.bounds && offset ? { ...control.bounds, x: control.bounds.x + offset.x, y: control.bounds.y + offset.y } : undefined;
+      // Cross-origin frames retain semantic IDs without pretending local
+      // coordinates belong to the top viewport.
+      const visible = control.visible !== false && (!bounds || !top.viewport || bounds.x + bounds.w > 0 && bounds.y + bounds.h > 0 && bounds.x < top.viewport.w && bounds.y < top.viewport.h);
+      return { ...control, id: `frame-${frame.frameId}:${control.id}`, bounds, visible };
+    };
+    const items = key => frames.flatMap(frame => (frame.result?.[key] || []).map(control => project(frame, control))).filter(c => key !== 'controls' || c.visible);
+    return { ...top, controls: items('controls'), allControls: items('allControls'), scrollTargets: items('scrollTargets'),
+      text: frames.map(frame => frame.result?.text || '').join('\n').slice(0, 22000),
+      documentId: frames.sort((a, b) => a.frameId - b.frameId).map(frame => `${frame.frameId}:${frame.result?.documentId || ''}`).join('|'),
+      focusedControl: frames.flatMap(frame => frame.result?.focusedControl ? [project(frame, frame.result.focusedControl)] : [])[0],
+      validationErrors: frames.flatMap(frame => (frame.result?.validationErrors || []).map(error => ({ ...error, id: `frame-${frame.frameId}:${error.id}` }))),
+      pending: frames.some(frame => frame.result?.pending === true) };
+  }
+  if (op === 'form_act' || op === 'form_scroll') {
+    const id = String(args?.id || '').match(/^frame-(\d+):(.+)$/);
+    if (!id) return { ok: false, error: 'stale_frame' };
+    checkCancelled(args?._requestId);
+    const [res] = await chrome.scripting.executeScript({ target: { tabId, frameIds: [Number(id[1])] },
+      func: (o, a) => globalThis.__sakhiPage.run(o, a), args: [op, { ...args, id: id[2] }] });
+    const result = res?.result || { ok: false, error: 'stale_frame' };
+    if (op === 'form_act') {
+      const prefix = c => c?.id ? { ...c, id: `frame-${id[1]}:${c.id}` } : c;
+      return { ...result, before: prefix(result.before), after: prefix(result.after) };
+    }
+    return result;
+  }
   await chrome.scripting.executeScript({ target: { tabId }, files: ['page.js'] });
   const [res] = await chrome.scripting.executeScript({
     target: { tabId },
@@ -156,10 +203,27 @@ async function runInPage(tabId, op, args) {
  * Runs a page op, retrying "not found" for a while: a feed that is still
  * loading has no first video yet, and that is not the same as having none.
  */
-async function pageOp(op, args) {
+async function pageOp(op, args, requestId) {
+  args = { ...args, _requestId: requestId };
+  checkCancelled(requestId);
   let tab = await activeTab();
   if (!tab) throw new Error('No browser tab is open.');
+  actionTabs.set(requestId, tab.id);
   if (tab.status === 'loading') tab = (await settle(tab.id, 10_000)) || tab;
+  checkCancelled(requestId);
+  if (op === 'form_capture') {
+    const state = await runInPage(tab.id, 'form_snapshot', {});
+    if (state.url !== args.url || state.documentId !== args.documentId) return { ok: false, error: 'The page changed before capture.' };
+    const dataUrl = await chrome.tabs.captureVisibleTab(tab.windowId, { format: 'jpeg', quality: 75 });
+    const after = await activeTab();
+    const fresh = after?.id === tab.id ? await runInPage(tab.id, 'form_snapshot', {}) : null;
+    if (!fresh || fresh.url !== state.url || fresh.documentId !== state.documentId) return { ok: false, error: 'The page changed during capture.' };
+    const bytes = Uint8Array.from(atob(dataUrl.split(',')[1]), c => c.charCodeAt(0));
+    const bitmap = await createImageBitmap(new Blob([bytes], { type: 'image/jpeg' }));
+    const width = bitmap.width, height = bitmap.height; bitmap.close();
+    return { ok: true, image: { mimeType: 'image/jpeg', data: dataUrl.split(',')[1], width, height,
+      bounds: state.viewport, coordinateSpace: 'viewport-css' } };
+  }
   if (!scriptable(tab.url)) {
     /* A new-tab or settings page has nothing to click, but a search from it
        is still a search: run it on the web. */
@@ -175,6 +239,7 @@ async function pageOp(op, args) {
   const end = Date.now() + retryFor;
   let result;
   for (;;) {
+    checkCancelled(requestId);
     result = await runInPage(tab.id, op, args);
     const missing = result && result.ok === false && /^(not_found|no_field)$/.test(result.error || '');
     /* A page still drawing says so (`pending`); ask again shortly. */
@@ -190,11 +255,42 @@ async function pageOp(op, args) {
   return result;
 }
 
+/** Read the playing track's artwork without activating its tab. */
+async function mediaSnapshot(expectedTitle) {
+  const title = String(expectedTitle || '').trim().toLowerCase();
+  if (!title) return null;
+  const tabs = (await chrome.tabs.query({})).filter(tab => scriptable(tab.url) &&
+    (tab.audible || String(tab.title || '').toLowerCase().includes(title)))
+    .sort((a, b) => Number(!!b.audible) - Number(!!a.audible)).slice(0, 6);
+  for (const tab of tabs) {
+    try {
+      const [result] = await chrome.scripting.executeScript({
+        target: { tabId: tab.id }, world: 'MAIN',
+        func: (expected) => {
+          const metadata = navigator.mediaSession?.metadata;
+          if (!metadata || metadata.title.trim().toLowerCase() !== expected) return null;
+          const candidates = Array.from(metadata.artwork || []).sort((a, b) =>
+            (parseInt(b.sizes, 10) || 0) - (parseInt(a.sizes, 10) || 0));
+          const source = candidates.find(image => image.src)?.src;
+          if (!source) return null;
+          const artwork = new URL(source, location.href).href;
+          if (!/^https?:\/\//i.test(artwork) && !/^data:image\//i.test(artwork)) return null;
+          return { title: metadata.title, artwork };
+        }, args: [title],
+      });
+      if (result?.result) return result.result;
+    } catch { /* A closed or restricted tab is not a media source. */ }
+  }
+  return null;
+}
+
 async function handle(msg) {
   const { id, op, args } = msg;
   try {
     let result;
-    if (op === 'tab') {
+    if (op === 'mediaSnapshot') {
+      result = await mediaSnapshot(args?.title);
+    } else if (op === 'tab') {
       const tab = await activeTab();
       result = tab ? { url: tab.url, title: tab.title, loading: tab.status === 'loading', focused: await windowFocused(tab.windowId) } : null;
     } else if (op === 'navigate') {
@@ -227,12 +323,12 @@ async function handle(msg) {
       if (tab) await chrome.windows.update(tab.windowId, { focused: true });
       result = { ok: !!tab };
     } else if (op === 'page') {
-      result = await pageOp(args.op, args.args);
+      result = await pageOp(args.op, args.args, id);
     } else {
       throw new Error(`Unknown request ${op}`);
     }
     send({ type: 'result', id, ok: true, result });
   } catch (e) {
     send({ type: 'result', id, ok: false, error: String((e && e.message) || e) });
-  }
+  } finally { actionTabs.delete(id); }
 }

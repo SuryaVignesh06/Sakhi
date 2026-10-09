@@ -2,12 +2,14 @@ import type { RequestHandle } from '../orchestrator/orchestrator.js';
 import type { ChatMessage, Provider } from '../providers/types.js';
 import type { AgentName } from '../events/protocol.js';
 import { tools, type ToolName } from '../tools/registry.js';
-import { getAgent, roster } from './registry.js';
+import { getAgent, grantFor, roster } from './registry.js';
+import { runAsAgent } from '../gateway/context.js';
 import { routeByKeywords, type RouteHint } from './router.js';
 import { isConversational, isSmallTalk } from './triage.js';
 import { runAgent, type RunOptions } from './specialist.js';
-import { providers } from '../providers/manager.js';
-import { isUnusable, markUnusable } from '../providers/unusable.js';
+
+
+import { completeText } from '../providers/complete.js';
 import type { AgentDefinition, AgentResult, AgentTask } from './types.js';
 
 /**
@@ -28,6 +30,8 @@ import type { AgentDefinition, AgentResult, AgentTask } from './types.js';
 const MAX_AGENT_STEPS = 4;
 
 export interface SupervisorInput {
+  attachments?: import('../tools/formInputs.js').FormAttachment[];
+  knownData?: string;
   message: string;
   provider: Provider;
   model: string;
@@ -72,31 +76,10 @@ export interface SupervisorOutcome {
    nothing — which the frontend rendered as "the turn ended without a
    reply". In a voice call it was worse: silence, and no way to find out why.
 
-   Two changes. A model that cannot answer is retried once on whatever IS
-   configured, because the user asked a question and deserves an answer more
-   than they deserve the model they picked. If that fails too, the reason is
-   said out loud, briefly, and the full text goes to the notification
-   channel. */
+   Failures are reported with their reason while preserving the user's
+   provider and model selection. */
 
 type AgentRun = AgentResult & { text: string };
-
-/** A model/provider problem, as opposed to the user declining something. */
-function isProviderFailure(r: AgentRun): boolean {
-  if (r.error === 'denied') return false;
-  if (r.status === 'failed' && Boolean(r.error) && !r.text.trim()) return true;
-  if (!r.text.trim()) {
-    /* Empty prose is only a PROVIDER failure when the agent also achieved
-       nothing. An agent that ran its tools and finished — "open YouTube and
-       play X", where the work is the point and there is no essay to write —
-       legitimately returns no text, and `answer()` below turns its summary
-       into the reply. Treating that as a dead model sent the turn into the
-       fallback path, which then crashed on the error string it assumed was
-       there, and the user got "I could not answer that one" for a request that
-       had in fact just been carried out. */
-    return r.status !== 'success' && r.rounds === 0;
-  }
-  return false;
-}
 
 /**
  * Why it failed, in one speakable sentence.
@@ -141,108 +124,14 @@ function answer(h: RequestHandle, r: AgentRun, agentsUsed: AgentName[]): Supervi
   return { text: said, agentsUsed, toolRounds: r.rounds };
 }
 
-/** Provider errors arrive as a wall of JSON; a notification wants a sentence.
- *  Tolerates a missing error: a run can be judged a failure without one, and a
- *  crash while explaining a failure loses the whole turn for the user. */
-function short(error: string | undefined | null): string {
-  if (!error) return 'no response';
-  const m = error.match(/"(?:message|error)"\s*:\s*"([^"]{4,160})"/);
-  return (m ? m[1] : error).replace(/\s+/g, ' ').slice(0, 160);
-}
-
-/** How many substitutes to try before giving up. Each one costs a round trip. */
-const MAX_FALLBACKS = 2;
-
-/**
- * Models worth trying after the chosen one failed, best first.
- *
- * A provider that is merely *configured* is not necessarily working, so the
- * one that just failed is excluded outright and the rest are ordered by how
- * likely they are to answer: the resolved default first, then anything else
- * configured. Deduplicated, because retrying the same pair is not a fallback.
- */
-async function fallbackCandidates(
-  opts: RunOptions
-): Promise<{ provider: Provider; model: string }[]> {
-  const out: { provider: Provider; model: string }[] = [];
-  const seen = new Set([`${opts.provider.id}/${opts.model}`]);
-
-  const add = (provider: Provider, model: string | null) => {
-    if (!model || out.length >= MAX_FALLBACKS) return;
-    // A different model on the provider that just failed is still worth a go,
-    // but never the identical pair.
-    const key = `${provider.id}/${model}`;
-    if (seen.has(key)) return;
-    // A 402/403 will say the same thing on the retry; spending a round trip
-    // and a warning toast on it twice per turn helps nobody.
-    if (isUnusable(provider.id, model)) return;
-    seen.add(key);
-    out.push({ provider, model });
-  };
-
-  try {
-    const def = await providers.resolve({});
-    add(def.provider, def.model);
-  } catch { /* nothing resolvable; the loop below may still find one */ }
-
-  for (const p of providers.all()) {
-    if (out.length >= MAX_FALLBACKS) break;
-    if (p.id === opts.provider.id) continue;
-    if (!(await p.isConfigured().catch(() => false))) continue;
-    add(p, await providers.firstModel(p).catch(() => null));
-  }
-
-  return out;
-}
-
-/**
- * Run a specialist; if the model itself could not answer, try one that can.
- *
- * The substitution is always announced — an unseen swap is worse than the
- * failure, and it is the same rule `selectProvider` already follows for a
- * provider that was never configured.
- */
-async function runOrFallback(
-  h: RequestHandle,
-  agent: AgentDefinition,
-  task: AgentTask,
-  opts: RunOptions
+/** Every specialist stays on the provider/model selected for this turn. */
+async function runSelected(
+  h: RequestHandle, agent: AgentDefinition, task: AgentTask, opts: RunOptions
 ): Promise<AgentRun> {
-  const first = await runAgent(h, agent, task, opts);
-  if (!isProviderFailure(first)) return first;
-  markUnusable(opts.provider.id, opts.model, first.error);
-
-  /* More than one candidate, because the obvious one is often no better: a
-     rate-limited free model fell back to the default, which turned out to be
-     an Ollama `:cloud` tag that answers 403 without a subscription. Two dead
-     models in a row is still silence as far as the user is concerned. */
-  for (const alt of await fallbackCandidates(opts)) {
-    h.emit('notification', {
-      level: 'warn',
-      message:
-        `${opts.model} could not answer (${short(first.error!)}). ` +
-        `Retrying with ${alt.provider.label} · ${alt.model}.`,
-    });
-
-    const retry = await runAgent(h, agent, task, { ...opts, provider: alt.provider, model: alt.model });
-    if (!isProviderFailure(retry)) return retry;
-
-    /* Remembered before the notice, so the next turn quietly skips it rather
-       than repeating this same pair of toasts. */
-    const permanent = markUnusable(alt.provider.id, alt.model, retry.error);
-
-    h.emit('notification', {
-      level: 'warn',
-      message:
-        `${alt.provider.label} · ${alt.model} also failed: ${short(retry.error!)}` +
-        (permanent ? ' It will not be offered again this session.' : ''),
-    });
-  }
-
-  // The answer names the model the user actually chose, not a substitute.
-  return first;
+  const result = await runAgent(h, agent, task, opts);
+  h.signal.throwIfAborted();
+  return result;
 }
-
 /** Collects a non-streamed completion. Used for the planning calls. */
 async function complete(
   provider: Provider,
@@ -250,14 +139,7 @@ async function complete(
   messages: ChatMessage[],
   signal: AbortSignal
 ): Promise<string> {
-  const it = provider.stream({ model, messages, signal, temperature: 0 });
-  let out = '';
-  while (true) {
-    const { value, done } = await it.next();
-    if (done) break;
-    if (value.text) out += value.text;
-  }
-  return out;
+  return completeText(provider, { model, messages, signal, temperature: 0, maxTokens: 1000 });
 }
 
 /** Pulls the first JSON object out of a reply that may be fenced or prefaced. */
@@ -349,30 +231,57 @@ async function runFallback(
     description: `${agent?.title ?? hint.agent} agent — ${hint.why}`,
   });
 
-  const raw = await tools.invoke(hint.fallback.tool as ToolName, hint.fallback.args, h);
+  /* Run under the routed agent's grant, like any call that agent makes: the
+     router picking the tool does not widen what the agent may touch. */
+  const call = () => tools.invoke(hint.fallback.tool as ToolName, hint.fallback.args, h);
+  const raw = await (agent ? runAsAgent(grantFor(agent), call) : call());
 
   let ok = true;
   let detail = '';
+  /* A tool that writes the answer itself (reading the screen) hands it back
+     as `reply`, shown as it is rather than behind "Reading your screen." */
+  let reply = '';
   try {
     const parsed = JSON.parse(raw);
     ok = parsed?.success !== false && !parsed?.denied;
     detail = String(parsed?.message ?? parsed?.error ?? '');
+    if (typeof parsed?.reply === 'string') reply = parsed.reply.trim();
+    if (parsed?.needsInput) h.emit('clarify.required', parsed.asked || { question: reply || 'Which details should I use?', choices: [] });
   } catch {
     detail = raw.slice(0, 300);
   }
 
   const text = ok
-    ? `${hint.why}.${detail ? ` ${detail}` : ''}`
+    ? reply || `${hint.why}.${detail ? ` ${detail}` : ''}`
     : `I couldn't finish that.${detail ? ` ${detail}` : ''}`;
 
   h.emit('response.chunk', { text });
   return { text, agentsUsed: [hint.agent], toolRounds: 1 };
 }
 
+/* Verbs that each start a piece of work of their own. */
+const ACTION_VERB =
+  /\b(?:open|launch|start|play|search|look\s+up|find|send|email|mail|message|text|reply|write|draft|create|make|build|generate|read|summari[sz]e|download|upload|organi[sz]e|sort|book|schedule|remind|add|type|save|export|compare|research|post|share|install|uninstall|delete|remove|move|copy|rename|close|minimi[sz]e|maximi[sz]e|turn|set|check|watch|translate|convert|fill|submit|buy|order|dig\s+up|keep|store|remember|note|track|gather|collect|fetch|get|grab|pull|list|analy[sz]e|review|notify|tell|plan|prepare)\b/gi;
+
+/**
+ * Whether a request chains several actions — "open Gmail, find the invoice
+ * and save it to Downloads" — and so is worth a planning call that splits it
+ * between specialists. One action, however worded, is not.
+ */
+export function needsPlan(text: string): boolean {
+  const t = text.trim();
+  if (t.length > 220) return true;
+  const verbs = new Set((t.match(ACTION_VERB) ?? []).map((v) => v.toLowerCase().replace(/\s+/g, ' ')));
+  const chained = /\b(?:and\s+then|then|after\s+that|afterwards|and\s+also|once\s+(?:that'?s|it'?s|you'?re)\s+done)\b|[;,]\s*(?:and\s+)?\w|\band\b/i.test(t);
+  return verbs.size >= 2 && chained;
+}
+
 export async function supervise(
   h: RequestHandle,
   input: SupervisorInput
 ): Promise<SupervisorOutcome> {
+  h.reasoner = { provider: input.provider, model: input.model, history: input.history,
+    attachments: input.attachments, knownData: input.knownData };
   /* `Understanding Request` is emitted by the caller, which owns the start of
      the turn. Emitting it here too put the stage on screen twice. */
   const generalist = getAgent('planner')!;
@@ -392,17 +301,30 @@ export async function supervise(
      that reaches for a tool has misunderstood the greeting. Tools are forced
      off rather than merely discouraged, because a prompt asking a model not
      to use tools is a request, and the schemas are still in front of it. */
-  if (isSmallTalk(asked)) {
-    const r = await runOrFallback(
+  if (isSmallTalk(asked) && !input.routeHint?.direct) {
+    const r = await runSelected(
       h, generalist,
       { id: crypto.randomUUID(), agent: 'planner', objective: asked },
       { provider: input.provider, model: input.model, stream: true,
         baseSystem:
           `${input.baseSystem}\n\n` +
-          'The user is making conversation. Reply briefly and warmly, in one or ' +
-          'two sentences. Do not offer a list of what you can do unless asked.',
+          'The user is greeting or making small talk (e.g. "hi", "hello"). ' +
+          'Reply like a warm personal assistant, in one or two short sentences, calling them "boss". ' +
+          'End with one natural, personal question — "What\'s on your mind today, boss?" or "Anything I can take off your plate?". ' +
+          'Do NOT suggest bulleted options, topics or a menu of tasks.',
         history: input.history, toolsAllowed: false }
     );
+
+    /* If a model (especially small local models like gemma2:2b) still output bullet suggestions, clean them */
+    const bulletMatch = r.text.match(/\r?\n\s*(?:[-*•]|\d+[.)])\s+/);
+    if (bulletMatch && bulletMatch.index !== undefined) {
+      const clean = r.text.slice(0, bulletMatch.index).trim();
+      if (clean) {
+        r.text = clean;
+        h.emit('response.replace', { text: clean });
+      }
+    }
+
     return answer(h, r, ['planner']);
   }
 
@@ -415,7 +337,7 @@ export async function supervise(
     const researcher = getAgent('research') ?? generalist;
     h.emit('agent.selected', { agent: researcher.name });
     h.emit('planner.stage', { stage: 'Writing report', description: 'Synthesising cited findings' });
-    const r = await runOrFallback(
+    const r = await runSelected(
       h, researcher,
       { id: crypto.randomUUID(), agent: researcher.name, objective: input.message },
       { provider: input.provider, model: input.model, stream: true,
@@ -451,7 +373,7 @@ export async function supervise(
         description: `${agent.title} agent — ${routed.why}`,
       });
 
-      const r = await runOrFallback(
+      const r = await runSelected(
         h, agent,
         { id: crypto.randomUUID(), agent: routed.agent, objective: routed.objective },
         { provider: input.provider, model: input.model, stream: true,
@@ -459,11 +381,9 @@ export async function supervise(
           toolsAllowed: input.toolsAllowed }
       );
 
-      /* A specialist that produced nothing is not an answer. Falling back to
-         the generalist keeps a failed route from costing the user their turn. */
-      if (r.status !== 'failed' || r.error === 'denied') {
-        return answer(h, r, [routed.agent]);
-      }
+      // Report this result directly; another agent cannot fix this model's
+      // credit or capability error by silently repeating the same task.
+      return answer(h, r, [routed.agent]);
     }
   }
 
@@ -472,7 +392,7 @@ export async function supervise(
      planning call in front of it. Judged on what was asked, not on the
      augmented message — see `asked` above. */
   if (isConversational(asked)) {
-    const r = await runOrFallback(
+    const r = await runSelected(
       h, generalist,
       { id: crypto.randomUUID(), agent: 'planner', objective: input.message },
       { provider: input.provider, model: input.model, stream: true,
@@ -485,16 +405,35 @@ export async function supervise(
           'This looks like conversation or a question you can answer from what you ' +
           'already know. Answer directly. Reach for a tool only if the answer truly ' +
           'depends on this machine, on a specific page, or on something recent.',
-        history: input.history, toolsAllowed: input.toolsAllowed }
+        history: input.history, toolsAllowed: input.provider.isLocal ? false : input.toolsAllowed }
     );
     return answer(h, r, ['planner']);
   }
 
-  h.emit('planner.stage', { stage: 'Planning', description: 'Deciding who should handle this' });
+  /* ── One thing to do ───────────────────────────────────────────
+     The generalist holds every tool, so a request that asks for one thing
+     goes straight to it. A planning call in front cost a full model round
+     trip on every task — "Deciding who should handle this" — before anything
+     happened, and for a single action its answer was always "the
+     generalist" or one specialist doing what the generalist does. Planning
+     is kept for requests that chain several actions. */
+  if (!needsPlan(asked)) {
+    h.emit('planner.stage', { stage: 'Executing', description: 'On it' });
+    const r = await runSelected(
+      h, generalist,
+      { id: crypto.randomUUID(), agent: 'planner', objective: input.message },
+      { provider: input.provider, model: input.model, stream: true,
+        baseSystem: input.baseSystem, history: input.history,
+        toolsAllowed: input.toolsAllowed }
+    );
+    return answer(h, r, ['planner']);
+  }
+
+  h.emit('planner.stage', { stage: 'Planning', description: 'Breaking this into steps' });
   const plan = await makePlan(h, input);
 
   if (plan.mode === 'direct') {
-    const r = await runOrFallback(
+    const r = await runSelected(
       h, generalist,
       { id: crypto.randomUUID(), agent: 'planner', objective: input.message },
       { provider: input.provider, model: input.model, stream: true,
@@ -513,7 +452,7 @@ export async function supervise(
     h.emit('agent.selected', { agent: step.agent });
     h.emit('planner.stage', { stage: 'Executing', description: `${agent.title} agent` });
 
-    const r = await runOrFallback(
+    const r = await runSelected(
       h, agent,
       { id: crypto.randomUUID(), agent: step.agent, objective: step.objective,
         successCriteria: step.successCriteria },
@@ -535,7 +474,6 @@ export async function supervise(
     const agent = getAgent(step.agent);
     if (!agent) continue;
 
-    h.emit('agent.selected', { agent: step.agent });
     h.emit('planner.stage', {
       stage: 'Executing',
       description: `${agent.title} agent (${i + 1} of ${plan.steps.length})`,

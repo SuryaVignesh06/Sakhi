@@ -27,9 +27,12 @@
     "express": "^4.21.2",
     "jsdom": "^24.1.0",
     "kokoro-js": "^1.2.1",
+    "mammoth": "^1.13.0",
+    "pdf-parse": "^2.4.5",
     "playwright": "^1.62.1",
     "pptxgenjs": "^4.0.1",
     "sherpa-onnx-node": "^1.13.8",
+    "sharp": "^0.34.5",
     "ws": "^8.18.0"
   },
   "devDependencies": {

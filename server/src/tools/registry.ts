@@ -12,7 +12,9 @@ import { APPS_SCHEMA, runApps, type AppsArgs } from './apps.js';
 import { MEDIA_SCHEMA, runMedia, type MediaArgs } from './media.js';
 import { ASK_USER_SCHEMA, runAskUser, type AskUserArgs } from './askUser.js';
 import { CREATE_FILE_SCHEMA, IMAGE_SCHEMA, runCreateFile, runImage, type CreateFileArgs, type ImageArgs } from './create.js';
-import { needsApproval, requestPermission, riskOf } from './permissions.js';
+import { guard, refusalFor, setToolMetaProvider } from '../gateway/gateway.js';
+import { currentAgent, runInTurn } from '../gateway/context.js';
+import type { ToolMeta } from '../gateway/catalog.js';
 import {
   verifyLaunch, verifyClipboard, verifyFiles, verifyFilesystem, verifyBrowser,
   LAUNCH_RECOVERY, BROWSER_RECOVERY, WRITE_RECOVERY, CLIPBOARD_RECOVERY,
@@ -24,7 +26,10 @@ import {
  *
  * Every tool reports through `ctx`, so tool.started / progress / completed /
  * failed are emitted consistently rather than by each tool remembering to.
- * All six execute.
+ *
+ * `invoke` is the only caller of a tool's `run`, and it calls the Secure Tool
+ * Gateway first (gateway/gateway.ts). The registry decides nothing about
+ * whether a call may happen; it asks, and runs only on an ALLOW.
  */
 
 export type BuiltinToolName =
@@ -42,9 +47,13 @@ export type ToolName = BuiltinToolName | (string & {});
 /** Where a tool came from — used to withdraw an app's tools when it leaves. */
 export type ToolSource =
   | { kind: 'builtin' }
-  | { kind: 'connection'; connectionId: string };
+  | { kind: 'connection'; connectionId: string }
+  /** A tool the user defined in Agents → Tools: a saved command or web request. */
+  | { kind: 'custom'; executionType: string };
 
 export interface ToolContext {
+  conversationId?: string;
+  reasoner?: RequestHandle['reasoner'];
   /** Emits tool.progress for this tool. */
   progress(percent: number, message?: string): void;
   /** Aborts when the user cancels the request. */
@@ -72,6 +81,14 @@ export interface Verification {
 export interface Recovery<A = unknown> {
   /** Named in the transcript, so a recovery is never silent. */
   label: string;
+  /**
+   * The call this recovery really makes, when it is not the original one.
+   *
+   * A retry that changes the operation is a new request, and the gateway
+   * judges it as one — a fallback must not be a way to run something the
+   * original call was not cleared for.
+   */
+  as?(args: A): unknown;
   run(args: A, ctx: ToolContext): Promise<unknown>;
 }
 
@@ -85,6 +102,11 @@ export interface ToolDefinition<A = unknown, R = unknown> {
   schema: Record<string, unknown>;
   /** Defaults to builtin when a tool does not say. */
   source?: ToolSource;
+  /**
+   * What a connected app says about its own tool. Recorded, never trusted:
+   * the gateway weighs it against the tool's name (see gateway/catalog.ts).
+   */
+  hints?: { readOnly?: boolean; destructive?: boolean };
   run(args: A, ctx: ToolContext): Promise<R>;
   /**
    * Observes the world to confirm the action actually happened.
@@ -304,6 +326,45 @@ const BUILTIN: ToolDefinition[] = [
   },
 ];
 
+/**
+ * Action names small models call as tools, and the call each one stands for.
+ *
+ * Seen in practice: a local model asked for the files in a folder called
+ * `find` with filesystem arguments, three turns running, and each time was
+ * told only that no such tool exists. Only names that are unambiguous are
+ * listed — `read` or `list` alone could mean several tools, so they are not.
+ */
+const CALL_ALIASES: Record<string, [tool: string, action: string]> = {
+  find: ['filesystem', 'find'], find_file: ['filesystem', 'find'], find_files: ['filesystem', 'find'],
+  search_files: ['filesystem', 'find'], search_file: ['filesystem', 'find'], file_search: ['filesystem', 'find'],
+  locate: ['filesystem', 'find'], locate_file: ['filesystem', 'find'], glob: ['filesystem', 'find'],
+  list_files: ['filesystem', 'list'], list_dir: ['filesystem', 'list'], list_directory: ['filesystem', 'list'],
+  list_folder: ['filesystem', 'list'], ls: ['filesystem', 'list'], read_dir: ['filesystem', 'list'],
+  read_file: ['filesystem', 'read'], cat: ['filesystem', 'read'], view_file: ['filesystem', 'read'],
+  file_info: ['filesystem', 'info'], stat: ['filesystem', 'info'],
+  write_file: ['filesystem', 'write'], save_file: ['filesystem', 'write'],
+  web_search: ['research', 'search'], search_web: ['research', 'search'],
+};
+
+/** Other spellings of `path` the same models use. */
+const PATH_KEYS = ['directory', 'dir', 'folder', 'file', 'file_path', 'filepath', 'filename'];
+
+export function repairCall(
+  name: string, args: unknown, exists: (name: string) => boolean
+): { name: string; args: unknown } {
+  if (exists(name)) return { name, args };
+  const alias = CALL_ALIASES[String(name).toLowerCase()];
+  if (!alias || !exists(alias[0])) return { name, args };
+  const given = (args && typeof args === 'object' && !Array.isArray(args) ? args : {}) as Record<string, unknown>;
+  const fixed: Record<string, unknown> = { ...given, action: alias[1] };
+  if (alias[0] === 'filesystem' && fixed.path === undefined) {
+    /* `filename` on a search is what to look for, not where to look. */
+    const key = PATH_KEYS.find((k) => typeof given[k] === 'string' && !(alias[1] === 'find' && (k === 'filename' || k === 'file')));
+    if (key) fixed.path = given[key];
+  }
+  return { name: alias[0], args: fixed };
+}
+
 class ToolRegistry {
   private tools = new Map<ToolName, ToolDefinition>();
 
@@ -316,13 +377,33 @@ class ToolRegistry {
     this.tools.set(tool.name, tool);
   }
 
-  /** Loads custom tools from the database and registers them dynamically. */
+  /**
+   * Loads the user's own tools from the database.
+   *
+   * A custom tool is a saved shell command or web request with `{{name}}`
+   * placeholders. Two things keep that from being a way to run anything:
+   * the gateway refuses argument values containing shell metacharacters
+   * before this code is reached, and a saved command always needs approval.
+   * The substitution below also quotes each value, so the two checks do not
+   * depend on each other.
+   */
   async loadCustomTools() {
     try {
       const { db } = await import('../db/client.js');
       const customTools = await db.raw.customTool.findMany({ where: { status: 'active' } });
-      
+
+      /* Dropped first, so a tool deleted in the UI stops existing now rather
+         than at the next restart. */
+      for (const [name, t] of this.tools) if (t.source?.kind === 'custom') this.tools.delete(name);
+
+      const builtin = new Set<string>(BUILTIN.map((t) => t.name));
       for (const t of customTools) {
+        /* A custom tool called "filesystem" would otherwise replace the real
+           one for every agent that holds it. */
+        if (builtin.has(t.name) || this.tools.has(t.name) || !/^[\w-]{1,64}$/.test(t.name)) {
+          console.warn(`Custom tool "${t.name}" was skipped: the name is taken or not usable.`);
+          continue;
+        }
         let schemaParams = {};
         try {
           schemaParams = JSON.parse(t.schema);
@@ -334,31 +415,32 @@ class ToolRegistry {
           name: t.name,
           title: t.name,
           description: t.description,
-          requiresPermission: t.executionType === 'terminal',
+          requiresPermission: true,
           schema: schemaParams as Record<string, unknown>,
+          source: { kind: 'custom', executionType: t.executionType },
           run: async (args: Record<string, any>, ctx: ToolContext) => {
             ctx.progress(10, `Running custom tool ${t.name}...`);
             if (t.executionType === 'terminal') {
               let cmd = t.executionConfig;
-              for (const [k, v] of Object.entries(args)) {
-                cmd = cmd.replace(new RegExp(`{{${k}}}`, 'g'), String(v));
+              for (const [k, v] of Object.entries(args ?? {})) {
+                cmd = cmd.split(`{{${k}}}`).join(`"${String(v).replace(/"/g, '')}"`);
               }
               const { exec } = await import('node:child_process');
               const { promisify } = await import('node:util');
               const execAsync = promisify(exec);
               try {
-                const { stdout, stderr } = await execAsync(cmd);
+                const { stdout, stderr } = await execAsync(cmd, { timeout: 60_000, windowsHide: true });
                 return { success: true, output: stdout || stderr };
               } catch (e: any) {
                 return { success: false, error: e.message, output: e.stdout || e.stderr };
               }
             } else if (t.executionType === 'http') {
               let url = t.executionConfig;
-              for (const [k, v] of Object.entries(args)) {
-                url = url.replace(new RegExp(`{{${k}}}`, 'g'), encodeURIComponent(String(v)));
+              for (const [k, v] of Object.entries(args ?? {})) {
+                url = url.split(`{{${k}}}`).join(encodeURIComponent(String(v)));
               }
               try {
-                const res = await fetch(url);
+                const res = await fetch(url, { signal: ctx.signal });
                 const text = await res.text();
                 return { success: res.ok, status: res.status, body: text };
               } catch (e: any) {
@@ -394,6 +476,21 @@ class ToolRegistry {
 
   get(name: ToolName): ToolDefinition | undefined {
     return this.tools.get(name);
+  }
+
+  /** What the gateway needs to know about a tool in order to classify a call to it. */
+  meta(name: string): ToolMeta | undefined {
+    const t = this.tools.get(name);
+    if (!t) return undefined;
+    const source = t.source ?? { kind: 'builtin' as const };
+    return {
+      source: source.kind,
+      connectionId: source.kind === 'connection' ? source.connectionId : undefined,
+      customType: source.kind === 'custom' ? source.executionType : undefined,
+      readOnlyHint: t.hints?.readOnly,
+      destructiveHint: t.hints?.destructive,
+      schema: t.schema,
+    };
   }
 
   /** A tool is implemented when its `run` is not one of the placeholders. */
@@ -436,85 +533,106 @@ class ToolRegistry {
   }
 
   /**
-   * Runs a tool with full event reporting and permission gating. This is the
-   * only path a tool is ever invoked through, so the frontend timeline can
-   * never have a gap and a gated tool can never slip past the prompt.
+   * Runs a tool with full event reporting, behind the security gateway. This
+   * is the only path a tool is ever invoked through, so the frontend timeline
+   * can never have a gap and no call reaches `run` without a decision.
    */
   async invoke(name: ToolName, args: unknown, h: RequestHandle): Promise<string> {
+    /* A model that names an action as if it were a tool — `find`, `read_file`
+       — meant a real tool and got its name wrong. The call is rewritten to
+       the one it meant BEFORE the gateway sees it, so what is judged, logged
+       and run is the real tool and operation; nothing is gained by the slip. */
+    ({ name, args } = repairCall(name, args, (n) => this.tools.has(n)));
     const tool = this.get(name);
+    const started = Date.now();
+    if (tool) h.emit('tool.started', { tool: name, title: tool.title });
+
+    /* The gateway is asked even when the tool does not exist: a model that
+       invented a tool name is something the security log should show, and
+       "unknown" must be a decision made in code rather than a branch that
+       happens to return early. */
+    const ticket = await guard({
+      tool: name,
+      args,
+      /* Inside an agent's loop the model chose this call. Outside one, server
+         code did — the router or a task shortcut acting on the user's words. */
+      origin: currentAgent() ? 'agent' : 'router',
+      channel: h.channel,
+      conversationId: h.conversationId,
+      signal: h.signal,
+      title: tool?.title,
+      correlationId: h.id,
+      /* Who the turn is for, as the Security Supervisor established it. */
+      context: h.security,
+      emit: (type, payload) => {
+        h.emit(type, payload);
+        if (type === 'security.decision' && payload?.state === 'AWAITING_APPROVAL') {
+          h.emit('tool.progress', { tool: name, progress: 0, message: 'Waiting for your go-ahead…' });
+        }
+      },
+    });
+
     if (!tool) {
       // Handed back rather than thrown: a model that invented a tool name
       // should get a correctable answer, not a dead turn.
       return JSON.stringify({
         success: false,
+        denied: true,
+        final: false,
+        reasonCode: ticket.decision.reasonCode,
         error: `Unknown tool "${name}".`,
         available: this.schemas().map((s) => s.function.name),
       });
     }
 
-    const started = Date.now();
-    h.emit('tool.started', { tool: name, title: tool.title });
+    if (!ticket.allowed) {
+      h.emit('tool.failed', { tool: name, error: ticket.decision.message });
 
-    /* The gate is on RISK now, not merely on "this tool can change things".
-       Opening a document and deleting a folder are both `desktop`/`filesystem`
-       calls and used to raise the identical prompt; the first now runs
-       straight through at the default autonomy level, and the second still
-       stops dead no matter what that level is. */
-    const risk = riskOf(name, args);
-    if (tool.requiresPermission && needsApproval(risk)) {
-      /* Phrased as a question, because it is one, and the answer can now be
-         spoken or typed as well as clicked. `action=launch_app app_name=chrome`
-         was accurate and unreadable — a consent prompt nobody parses is a
-         consent prompt nobody is really giving. */
-      const summary =
-        typeof args === 'object' && args
-          ? Object.entries(args as Record<string, unknown>)
-              .filter(([, v]) => v !== undefined && v !== null && String(v) !== '')
-              .map(([k, v]) => `${k.replace(/_/g, ' ')} ${String(v)}`)
-              .join(', ')
-          : '';
-      const ask = summary
-        ? `${tool.title} — ${summary}. Shall I go ahead?`
-        : `${tool.title}. Shall I go ahead?`;
+      /* Stated by the backend, not left to the model.
+         A denied model has been observed replying "copied successfully"
+         anyway. The receipt already shows the tool as failed; this makes the
+         contradiction explicit in words the model cannot overwrite. */
+      h.emit('notification', {
+        level: 'warn',
+        message: `${tool.title} was not run, so nothing was changed on your computer. ${ticket.decision.message}`,
+      });
 
-      h.emit('tool.progress', { tool: name, progress: 0, message: 'Waiting for your go-ahead…' });
-
-      const decision = await requestPermission(name, ask, h.signal, h.channel);
-      if (!decision.granted) {
-        const why = decision.reason === 'cancelled' ? 'Request was cancelled.' : 'User denied permission.';
-        h.emit('tool.failed', { tool: name, error: why });
-
-        /* Stated by the backend, not left to the model.
-           A denied model has been observed replying "copied successfully"
-           anyway. The receipt already shows the tool as failed; this makes the
-           contradiction explicit in words the model cannot overwrite. */
-        h.emit('notification', {
-          level: 'warn',
-          message: `${tool.title} was not allowed to run, so nothing was changed on your computer.`,
-        });
-
-        // Returned, not thrown: the model should see the refusal and respond
-        // to the user about it rather than the turn dying.
-        return JSON.stringify({
-          success: false,
-          denied: true,
-          error: why,
-          instruction:
-            'This action did NOT happen. Tell the user plainly that it was declined ' +
-            'and that nothing was changed. Do not claim it succeeded.',
-        });
-      }
+      // Returned, not thrown: the model should see the refusal and respond
+      // to the user about it rather than the turn dying.
+      return refusalFor(ticket.decision);
     }
 
     const ctx: ToolContext = {
+      reasoner: h.reasoner,
+      conversationId: h.conversationId,
       progress: (percent, message) =>
         h.emit('tool.progress', { tool: name, progress: Math.round(percent), message }),
       signal: h.signal,
       channel: h.channel,
     };
 
+    /* What the outcome line of the security log says about this call. A file
+       read reports what extraction achieved — pages, characters, or why
+       nothing came out — as a record separate from the permission decision
+       that precedes it. Counts and status only; never content. */
+    const outcomeOf = (reported: unknown) => {
+      const r = (reported && typeof reported === 'object' ? reported : {}) as {
+        success?: unknown; error?: unknown; errorCategory?: unknown; extraction?: { summary?: unknown };
+      };
+      const detail = typeof r.extraction?.summary === 'string' ? r.extraction.summary : undefined;
+      return r.success === false
+        ? { ok: false, error: String(r.errorCategory ?? 'tool-reported-failure'), note: detail ?? String(r.error ?? 'The tool reported a failure.') }
+        : { ok: true, note: detail };
+    };
+
     try {
-      let result = await tool.run(args, ctx);
+      /* The turn is made ambient for the tool's body, so a file a tool reads
+         on the way — an attachment, say — is put to the gateway on behalf of
+         the same principal as the call that led to it. */
+      let result = await runInTurn(
+        { channel: h.channel, conversationId: h.conversationId, emit: h.emit, correlationId: h.id, security: h.security },
+        () => tool.run(args, ctx)
+      );
 
       /* ── Observe → Verify → Recover ──────────────────────────────
          Without this, "the launcher exited 0" and "the app is running" are
@@ -540,6 +658,19 @@ class ToolRegistry {
             message: `${tool.title} did not take effect, retrying: ${recovery.label}.`,
           });
 
+          /* A recovery that makes a different call is judged as that call.
+             One that needs approval or is refused is skipped — a retry is
+             not a reason to raise a second card or to run something else. */
+          if (recovery.as) {
+            const retry = await guard({
+              tool: name, args: recovery.as(args), origin: 'recovery', channel: h.channel,
+              conversationId: h.conversationId, signal: h.signal, title: tool.title,
+              correlationId: h.id, noPrompt: true, context: h.security,
+            });
+            if (!retry.allowed) continue;
+            retry.finish({ ok: true, note: `Recovery: ${recovery.label}` });
+          }
+
           try {
             result = (await recovery.run(args, ctx)) as typeof result;
           } catch (e) {
@@ -557,6 +688,7 @@ class ToolRegistry {
              whole feature: the tool's own report is not the last word, and
              the model must not be able to describe this as done. */
           h.emit('tool.failed', { tool: name, error: check.reason ?? 'Could not be verified.' });
+          ticket.finish({ ok: false, error: 'unverified', note: check.reason ?? 'The action could not be verified.' });
           return JSON.stringify({
             success: false,
             verified: false,
@@ -568,11 +700,21 @@ class ToolRegistry {
           });
         }
 
+        const payload = typeof result === 'string' ? safeParse(result) : result;
+        /* Nothing to verify is not the same as having worked. A tool that
+           said itself that it failed — a PDF it could not open — is reported
+           and logged as failed, and is not stamped "verified". */
+        const said = outcomeOf(payload);
+        if (!said.ok) {
+          h.emit('tool.failed', { tool: name, error: String((payload as { error?: unknown })?.error ?? 'It did not work.') });
+          ticket.finish(said);
+          return JSON.stringify(payload);
+        }
         h.emit('tool.completed', {
           tool: name, duration: Date.now() - started, status: 'success',
           foreground: opensSomething(name, args),
         });
-        const payload = typeof result === 'string' ? safeParse(result) : result;
+        ticket.finish({ ok: true, note: said.note ?? 'Completed and verified.' });
         return JSON.stringify({
           ...(typeof payload === 'object' && payload ? payload : { result: payload }),
           verified: true,
@@ -585,6 +727,10 @@ class ToolRegistry {
         foreground: opensSomething(name, args),
       });
       const text = typeof result === 'string' ? result : JSON.stringify(result);
+      /* The tool's own report decides how the log describes the outcome: a
+         tool that returned `success: false` ran and failed, and is recorded
+         as failed, whatever the turn goes on to say about it. */
+      ticket.finish(outcomeOf(typeof result === 'string' ? safeParse(result) : result));
       /* A made thing is shown as a card by the UI, independent of whether the
          model's reply mentions it. */
       if (text.includes('"artifact"')) {
@@ -597,6 +743,7 @@ class ToolRegistry {
     } catch (e) {
       const msg = (e as Error).message;
       h.emit('tool.failed', { tool: name, error: msg });
+      ticket.finish({ ok: false, cancelled: h.signal.aborted, error: (e as Error).name || 'Error', note: msg });
       // Same reasoning as a denial — hand the failure back to the model.
       return JSON.stringify({ success: false, error: msg });
     }
@@ -644,3 +791,7 @@ function opensSomething(tool: string, args: unknown): boolean {
 }
 
 export const tools = new ToolRegistry();
+
+/* The gateway classifies a call from what the registry knows about the tool.
+   Wired here rather than imported there, so the dependency runs one way. */
+setToolMetaProvider((name) => tools.meta(name));

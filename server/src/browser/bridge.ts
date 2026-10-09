@@ -1,6 +1,6 @@
 import type { IncomingMessage } from 'node:http';
 import type { Duplex } from 'node:stream';
-import { randomUUID } from 'node:crypto';
+import { randomUUID, timingSafeEqual } from 'node:crypto';
 import { WebSocketServer, type WebSocket } from 'ws';
 
 /**
@@ -70,7 +70,11 @@ class BrowserBridge {
     const remote = req.socket.remoteAddress ?? '';
     const loopback = remote === '::1' || remote === '127.0.0.1' || remote === '::ffff:127.0.0.1';
     const origin = String(req.headers.origin ?? '');
-    if (!loopback || !/^(chrome|moz)-extension:\/\//.test(origin)) {
+      const expected = process.env.SAKHI_BROWSER_BRIDGE_TOKEN ?? '';
+      const supplied = String(req.headers['sec-websocket-protocol'] ?? '').split(',').map(x => x.trim()).find(x => x.startsWith('sakhi.'))?.slice(6) ?? '';
+      const a = Buffer.from(expected), b = Buffer.from(supplied);
+      const authenticated = a.length >= 32 && a.length === b.length && timingSafeEqual(a, b);
+      if (!authenticated || !loopback || !/^(chrome|moz)-extension:\/\//.test(origin)) {
       socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
       socket.destroy();
       return;
@@ -151,20 +155,24 @@ class BrowserBridge {
   }
 
   call<T = any>(op: string, args: Record<string, unknown> = {}, timeoutMs = 20_000, signal?: AbortSignal): Promise<T> {
+    signal?.throwIfAborted();
     const c = this.active();
     if (!c) return Promise.reject(new BridgeUnavailable());
     const id = randomUUID();
     return new Promise<T>((resolve, reject) => {
+      const cancel = () => { if (c.ws.readyState === 1) c.ws.send(JSON.stringify({ type: 'cancel', id })); };
+      const clean = () => { clearTimeout(timer); signal?.removeEventListener('abort', onAbort); };
+      const onAbort = () => {
+        if (!this.pending.delete(id)) return;
+        clean(); cancel(); reject(Object.assign(new Error('Cancelled'), { name: 'AbortError' }));
+      };
       const timer = setTimeout(() => {
         this.pending.delete(id);
+        clean(); cancel();
         reject(new Error('The browser did not answer in time.'));
       }, timeoutMs);
-      this.pending.set(id, { conn: c.id, resolve, reject, timer });
-      signal?.addEventListener('abort', () => {
-        if (!this.pending.delete(id)) return;
-        clearTimeout(timer);
-        reject(Object.assign(new Error('Cancelled'), { name: 'AbortError' }));
-      }, { once: true });
+      this.pending.set(id, { conn: c.id, resolve: value => { clean(); resolve(value); }, reject: error => { clean(); reject(error); }, timer });
+      signal?.addEventListener('abort', onAbort, { once: true });
       c.ws.send(JSON.stringify({ type: 'call', id, op, args }));
     });
   }

@@ -29,7 +29,7 @@ export const db = {
       return await prisma.conversation.create({ data: { title, projectId } });
     } catch (e) {
       degrade('newConversation', e);
-      return { id: crypto.randomUUID(), title: title ?? null } as { id: string; title: string | null };
+      throw new Error('Conversation could not be saved. Check local storage and retry.');
     }
   },
 
@@ -40,17 +40,19 @@ export const db = {
     meta?: { provider?: string; model?: string; tokens?: number }
   ) {
     try {
-      await prisma.conversation.upsert({
+      return await prisma.$transaction(async (tx) => {
+      await tx.conversation.upsert({
         where: { id: conversationId },
         update: {},
         create: { id: conversationId },
       });
-      return await prisma.message.create({
+      return await tx.message.create({
         data: { conversationId, role, content, ...meta },
+      });
       });
     } catch (e) {
       degrade('addMessage', e);
-      return null;
+      throw new Error('Message could not be saved. Check local storage and retry.');
     }
   },
 
@@ -59,7 +61,7 @@ export const db = {
     try {
       const rows = await prisma.message.findMany({
         where: { conversationId },
-        orderBy: { createdAt: 'desc' },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         take,
       });
       return rows.reverse();
@@ -140,7 +142,7 @@ export const db = {
       });
     } catch (e) {
       degrade('setSetting', e);
-      return null;
+      throw new Error('Setting could not be saved. Check local storage and retry.');
     }
   },
 

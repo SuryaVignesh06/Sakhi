@@ -1,7 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import QRCode from 'qrcode';
-import { X, Check, Smartphone, Monitor, RefreshCw, MonitorPlay, HardDrive } from 'lucide-react';
+import { X, Check, Smartphone, Monitor, RefreshCw, MonitorPlay, HardDrive, Copy, Camera, ScanLine, MousePointerClick } from 'lucide-react';
 import { connect, type PairingSession } from './api';
+import ParticleOrb from '../components/originkit/ParticleOrb';
 import './SakhiConnect.css';
 
 /**
@@ -34,40 +35,53 @@ export function SakhiConnect({ onClose }: { onClose: () => void }) {
   const [allowScreen, setAllowScreen] = useState(true);
   const [allowFiles, setAllowFiles] = useState(false);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const opening = useRef<Promise<{ session: PairingSession }> | null>(null);
 
   const start = useCallback(async () => {
     setError(null);
     setStage('waiting');
     setConnectedName(null);
     try {
-      const { session: s } = await connect.openPairing();
+      opening.current ??= connect.openPairing();
+      const { session: s } = await opening.current;
       setSession(s);
     } catch (e) {
       setError((e as Error).message);
       setStage('error');
+      opening.current = null;
     }
   }, []);
 
   useEffect(() => { void start(); }, [start]);
 
   /* The QR is rendered from the URL the server built, which carries this
-     machine's LAN address. Rendering it here rather than on the server keeps
-     the image crisp at any size and avoids shipping a PNG over HTTP. */
+     machine's LAN address. As SVG, not a PNG: the old 480px bitmap was drawn
+     into a ~190px box with nearest-neighbour scaling, which made modules of
+     uneven width — the "glitching" code that phones struggled to read. Vector
+     modules stay square at any size and DPI. */
   useEffect(() => {
     if (!session?.url) { setQr(null); return; }
     let cancelled = false;
-    QRCode.toDataURL(session.url, {
+    QRCode.toString(session.url, {
+      type: 'svg',
+      /* M, not Q: fewer, larger modules, which a phone camera locks onto
+         faster from across a desk; and the standard four-module quiet zone. */
       errorCorrectionLevel: 'M',
-      margin: 1,
-      width: 480,
+      margin: 4,
       color: { dark: '#000000', light: '#FFFFFF' },
     })
-      .then((url) => { if (!cancelled) setQr(url); })
+      .then((svg) => { if (!cancelled) setQr(svg); })
       .catch(() => { if (!cancelled) setQr(null); });
     return () => { cancelled = true; };
   }, [session?.url]);
 
-  /* Polling, not a stream: this window is open for at most a minute and the
+  const [copied, setCopied] = useState(false);
+  const copyLink = async () => {
+    if (!session?.url) return;
+    try { await navigator.clipboard.writeText(session.url); setCopied(true); setTimeout(() => setCopied(false), 1600); } catch { /* clipboard blocked */ }
+  };
+
+  /* Polling, not a stream: this window is open for a few minutes at most and the
      phone has no token yet, so there is nothing to push it down. One small
      request a second for sixty seconds is the cheaper mechanism here. */
   useEffect(() => {
@@ -76,18 +90,34 @@ export function SakhiConnect({ onClose }: { onClose: () => void }) {
     let failures = 0;
     const tick = async () => {
       try {
-        const { session: s } = await connect.readPairing(session.id);
-        setSession(s);
+        let { session: s } = await connect.readPairing(session.id);
+        setSession((prev) => {
+          // Keep the encoded address stable even if network interface order changes.
+          if (prev?.id === s.id) s = { ...s, url: prev.url };
+          if (!prev) return s;
+          if (
+            prev.id === s.id &&
+            prev.code === s.code &&
+            prev.url === s.url &&
+            prev.state === s.state &&
+            prev.secondsRemaining === s.secondsRemaining &&
+            prev.hostConfirmed === s.hostConfirmed &&
+            prev.clientConfirmed === s.clientConfirmed &&
+            Boolean(prev.claim) === Boolean(s.claim)
+          ) {
+            return prev;
+          }
+          return s;
+        });
         setUnreachable(false);
 
-        if (s.state === 'expired' || s.secondsRemaining === 0) {
+        if (s.state !== 'completed' && (s.state === 'expired' || s.secondsRemaining === 0)) {
           /* A code that has run out is replaced, not mourned. The dialog is
              still open, so the person is still trying — give them a fresh QR
              the moment the old one dies instead of a button to press. A
              session the phone has already claimed is left alone: that one
              is waiting on people, not on the clock. */
-          if (s.state !== 'completed' && !s.claim) void start();
-          else if (s.state !== 'completed') setStage('expired');
+          setStage('expired');
           return;
         }
         if (s.state === 'completed') {
@@ -142,27 +172,30 @@ export function SakhiConnect({ onClose }: { onClose: () => void }) {
   };
 
   const seconds = session?.secondsRemaining ?? 0;
-  const clock = `00:${String(Math.max(0, seconds)).padStart(2, '0')}`;
+  const clock = `${Math.floor(Math.max(0, seconds) / 60)}:${String(Math.max(0, seconds) % 60).padStart(2, '0')}`;
+  const orbState = stage === 'connected' ? 'done' : stage === 'found' || stage === 'confirming' ? 'active' : 'idle';
 
   return (
     <div className="sc-backdrop" role="dialog" aria-modal="true" aria-label="Connect your phone">
-      <div className="sc-panel">
+      <div className={`sc-panel ${stage === 'waiting' ? 'sc-panel--wide' : ''}`}>
         <button type="button" className="sc-close" onClick={onClose} aria-label="Close">
           <X size={18} strokeWidth={1.5} />
         </button>
 
-        <div className="sc-brand">
-          <span>SAKHI</span>
-          <span>CONNECT</span>
-        </div>
+        {stage !== 'waiting' ? (
+          <div className="sc-hero">
+            <ParticleOrb size={120} state={orbState} />
+            <div className="sc-brand"><span>SAKHI</span><span>CONNECT</span></div>
+          </div>
+        ) : null}
 
         {stage === 'connected' ? (
           <ConnectedPanel name={connectedName ?? 'Your phone'} />
         ) : stage === 'expired' ? (
           <div className="sc-body sc-centred">
             <p className="sc-lead">That code expired.</p>
-            <p className="sc-sub">Codes last a minute, on purpose.</p>
-            <button type="button" className="sc-btn sc-btn--primary" onClick={start}>
+            <p className="sc-sub">Codes last five minutes. Generate a new one when you are ready.</p>
+            <button type="button" className="sc-btn sc-btn--primary" onClick={() => { opening.current = null; void start(); }}>
               <RefreshCw size={15} strokeWidth={1.5} /> New code
             </button>
           </div>
@@ -219,46 +252,58 @@ export function SakhiConnect({ onClose }: { onClose: () => void }) {
             </p>
           </div>
         ) : (
-          <div className="sc-body">
-            <p className="sc-lead">Scan to pair your device</p>
-
-            <div className="sc-qr-frame">
-              {qr ? (
-                <>
-                  <img className="sc-qr" src={qr} alt="Pairing QR code" />
-                  <span className="sc-scanline" aria-hidden="true" />
-                </>
-              ) : (
-                <div className="sc-qr-empty">
-                  <p>No network address</p>
-                  <span>Connect this computer to wifi, then use the code below.</span>
-                </div>
-              )}
+          <div className="sc-wide">
+            <div className="sc-side">
+              <ParticleOrb size={168} state={orbState} />
+              <div className="sc-brand"><span>SAKHI</span><span>CONNECT</span></div>
+              <ol className="sc-steps">
+                <li><Camera size={15} strokeWidth={1.5} /><span>Open your phone’s camera</span></li>
+                <li><ScanLine size={15} strokeWidth={1.5} /><span>Point it at the code and tap the link</span></li>
+                <li><MousePointerClick size={15} strokeWidth={1.5} /><span>Press <b>Connect</b> on both screens</span></li>
+              </ol>
+              <p className="sc-hint">Both devices must be on the same wifi.</p>
             </div>
 
-            <p className="sc-or">Or enter this code on your phone</p>
-            <div className="sc-code" aria-label={`Pairing code ${session?.code ?? ''}`}>
-              {(session?.code ?? '······').slice(0, 3)}
-              <span className="sc-code-gap" />
-              {(session?.code ?? '······').slice(3)}
-            </div>
+            <div className="sc-body">
+              <p className="sc-lead">Scan to pair your phone</p>
 
-            <div className="sc-meta">
-              <span className={seconds <= 10 ? 'sc-clock sc-clock--low' : 'sc-clock'}>
-                Expires in {clock}
-              </span>
-              <span className={unreachable ? 'sc-waiting sc-waiting--down' : 'sc-waiting'}>
-                <span className="sc-dot" aria-hidden="true" />
-                {unreachable ? 'Backend unreachable' : 'Waiting for phone…'}
-              </span>
-            </div>
+              <div className="sc-qr-frame">
+                {qr ? (
+                  <div className="sc-qr" role="img" aria-label="Pairing QR code" dangerouslySetInnerHTML={{ __html: qr }} />
+                ) : (
+                  <div className="sc-qr-empty">
+                    <p>No network address</p>
+                    <span>Connect this computer to wifi, then use the code below.</span>
+                  </div>
+                )}
+                <span className="sc-qr-corners" aria-hidden="true" />
+              </div>
 
-            {session?.addresses?.length ? (
-              <p className="sc-hint">
-                Or open <code>http://{session.addresses[0]}:5173/?m=1</code> on your phone.
-                Both devices must be on the same wifi.
-              </p>
-            ) : null}
+              <p className="sc-or">Or enter this code in the Sakhi app</p>
+              <div className="sc-code" aria-label={`Pairing code ${session?.code ?? ''}`}>
+                {(session?.code ?? '······').slice(0, 3)}
+                <span className="sc-code-gap" />
+                {(session?.code ?? '······').slice(3)}
+              </div>
+
+              <div className="sc-meta">
+                <span className={seconds <= 15 ? 'sc-clock sc-clock--low' : 'sc-clock'}>
+                  Code expires in {clock}
+                </span>
+                <span className={unreachable ? 'sc-waiting sc-waiting--down' : 'sc-waiting'}>
+                  <span className="sc-dot" aria-hidden="true" />
+                  {unreachable ? 'Backend unreachable' : 'Waiting for phone…'}
+                </span>
+              </div>
+
+              {session?.url ? (
+                <button type="button" className="sc-copy" onClick={() => void copyLink()}>
+                  {copied ? <Check size={13} strokeWidth={2} /> : <Copy size={13} strokeWidth={1.5} />}
+                  <code>{session.addresses?.[0]}:{session.port ?? 3008} · {session.fingerprint ?? ''}</code>
+                  <span>{copied ? 'Copied' : 'Copy link'}</span>
+                </button>
+              ) : null}
+            </div>
           </div>
         )}
       </div>

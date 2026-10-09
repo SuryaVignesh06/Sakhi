@@ -5,7 +5,7 @@
   "description": "Sakhi Mobile — the phone client, packaged as an installable Android app.",
   "scripts": {
     "build:web": "npm --prefix ../.. run build:web",
-    "sync": "npm run build:web && cap sync android",
+    "sync": "npm run build:web && node scripts/prepare-native.mjs && cap sync android",
     "open": "cap open android",
     "apk": "npm run sync && node scripts/build-apk.mjs",
     "apk:release": "npm run sync && node scripts/build-apk.mjs --release"

@@ -13,6 +13,8 @@ import {
   Smartphone,
   Search as SearchIcon,
   Bot,
+  User,
+  ScrollText,
 } from 'lucide-react';
 import { NewChatIcon } from './components/ui/NewChatIcon';
 import {
@@ -20,6 +22,7 @@ import {
   CalendarIcon,
 } from './components/ui/NavIcons';
 import logoImg from './logo.png';
+import type { UserProfile } from './components/ProfileModal';
 import './Sidebar.css';
 
 export interface NavTab {
@@ -65,6 +68,8 @@ export function SideNav({
   onOpenSettings,
   collapsed: controlledCollapsed,
   onToggleCollapse,
+  profile,
+  onOpenProfile,
 }: {
   tabs: NavTab[];
   activeTab: string;
@@ -75,6 +80,8 @@ export function SideNav({
   onOpenSettings?: (category?: string) => void;
   collapsed?: boolean;
   onToggleCollapse?: (collapsed: boolean) => void;
+  profile?: UserProfile;
+  onOpenProfile?: () => void;
 }) {
   const [internalCollapsed, setInternalCollapsed] = useState(() => {
     try {
@@ -88,6 +95,19 @@ export function SideNav({
   const collapsed = isControlled ? controlledCollapsed : internalCollapsed;
 
   const [menuOpen, setMenuOpen] = useState(false);
+  /* The account menu opens when the pointer rests on the profile panel and
+     stays while it is over the panel or the menu. A click pins it, so it also
+     works without a pointer and does not vanish under a wandering mouse. */
+  const [menuPinned, setMenuPinned] = useState(false);
+  const hoverTimer = useRef<number | undefined>(undefined);
+  const hoverOpen = () => { window.clearTimeout(hoverTimer.current); setMenuOpen(true); };
+  const hoverClose = () => {
+    window.clearTimeout(hoverTimer.current);
+    hoverTimer.current = window.setTimeout(() => { if (!menuPinnedRef.current) setMenuOpen(false); }, 260);
+  };
+  const menuPinnedRef = useRef(false);
+  menuPinnedRef.current = menuPinned;
+  useEffect(() => () => window.clearTimeout(hoverTimer.current), []);
   const footRef = useRef<HTMLDivElement | null>(null);
   const [account] = useState(readAccountLabel);
 
@@ -109,10 +129,11 @@ export function SideNav({
     const onDown = (e: MouseEvent) => {
       if (footRef.current && !footRef.current.contains(e.target as Node)) {
         setMenuOpen(false);
+        setMenuPinned(false);
       }
     };
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setMenuOpen(false);
+      if (e.key === 'Escape') { setMenuOpen(false); setMenuPinned(false); }
     };
     document.addEventListener('mousedown', onDown);
     document.addEventListener('keydown', onKey);
@@ -139,11 +160,27 @@ export function SideNav({
     run: () => void;
   }[] = [
     {
+      id: 'profile',
+      label: 'Your Profile',
+      sub: profile?.nickname ? `Call you: “${profile.nickname}”` : 'Set photo & nickname',
+      icon: User,
+      trailing: 'chevron',
+      run: () => onOpenProfile?.(),
+    },
+    {
       id: 'settings',
       label: 'Settings',
       icon: SettingsIcon,
       hint: 'Ctrl ⇧ ,',
       run: () => onOpenSettings?.(),
+    },
+    {
+      id: 'logs',
+      label: 'Logs',
+      sub: 'Everything the agents tried, kept on this device',
+      icon: ScrollText,
+      trailing: 'chevron',
+      run: () => onTab('Logs'),
     },
     {
       id: 'language',
@@ -271,7 +308,7 @@ export function SideNav({
 
       {/* The foot is one control now: the account. Everything that used to sit
           here as a separate icon is an entry inside its menu. */}
-      <div className="sknav-foot" ref={footRef}>
+      <div className="sknav-foot" ref={footRef} onMouseEnter={hoverOpen} onMouseLeave={hoverClose}>
         {menuOpen && (
           <div className="sknav-menu" role="menu">
             <div className="sknav-menu-account" title={account}>
@@ -287,6 +324,7 @@ export function SideNav({
                   className="sknav-menu-item jelly-item"
                   onClick={() => {
                     setMenuOpen(false);
+                    setMenuPinned(false);
                     item.run();
                   }}
                 >
@@ -310,16 +348,31 @@ export function SideNav({
           className={`sknav-profile ${
             menuOpen ? 'is-open' : ''
           }`}
-          onClick={() => setMenuOpen((v) => !v)}
+          onClick={() => {
+            /* Hover already opened it: the click pins it rather than closing
+               what the pointer just revealed. A second click closes. */
+            if (menuOpen && !menuPinned) { setMenuPinned(true); return; }
+            setMenuPinned(!menuOpen);
+            setMenuOpen(!menuOpen);
+          }}
           aria-haspopup="menu"
           aria-expanded={menuOpen}
-          data-tooltip="Account"
-          title={collapsed ? 'Account' : undefined}
+          data-tooltip="Account & Profile"
+          title={collapsed ? (profile?.nickname || profile?.name || 'Account') : undefined}
         >
-          <span className="sknav-avatar" aria-hidden="true">
-            {account.charAt(0).toUpperCase()}
+          {profile?.photo ? (
+            <img src={profile.photo} alt={profile.nickname || profile.name} className="sknav-avatar sknav-avatar--img" />
+          ) : (
+            <span className="sknav-avatar" aria-hidden="true">
+              {(profile?.nickname || profile?.name || account).charAt(0).toUpperCase()}
+            </span>
+          )}
+          <span className="sknav-profile-text" style={{ display: 'flex', flexDirection: 'column', alignItems: 'flex-start', lineHeight: 1.2 }}>
+            <span style={{ fontWeight: 600, color: 'var(--text-1)' }}>{profile?.nickname || profile?.name || account}</span>
+            {profile?.nickname && profile?.name && (
+              <span style={{ fontSize: '11px', color: 'var(--text-3)', opacity: 0.8 }}>{profile.name}</span>
+            )}
           </span>
-          <span className="sknav-profile-text">{account}</span>
           <ChevronUp size={15} strokeWidth={1.8} className="sknav-profile-chev" aria-hidden="true" />
         </button>
       </div>

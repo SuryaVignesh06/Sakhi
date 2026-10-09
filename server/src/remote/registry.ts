@@ -3,6 +3,7 @@ import { runDesktop, type DesktopArgs } from '../tools/desktop.js';
 import { runBrowser, type BrowserArgs } from '../tools/browser.js';
 import { runClipboard, type ClipboardArgs } from '../tools/clipboard.js';
 import type { ToolContext } from '../tools/registry.js';
+import { verifyLaunch } from '../tools/verify.js';
 import {
   clickAt, closeApplication, foregroundWindow, pressKey,
   runningApps, screenshot, scrollBy, typeText, listWindows, closeWindow,
@@ -10,6 +11,7 @@ import {
 import { performPower, sendMagicPacket, type PowerRequest } from './power/index.js';
 import { pressCombo, vkFor, clickMouse } from './agent.js';
 import { systemInfo } from './sysinfo.js';
+import { afterYouTubeOpened } from '../media/adWatch.js';
 import {
   findBrowserProfile, listBrowserProfiles, openInProfile, resolveYouTube, resolveYouTubeList,
   SAKHI_BROWSER_ID, type BrowserProfile,
@@ -35,6 +37,9 @@ import { control as mediaControl } from './media.js';
 export type Risk = 'low' | 'medium' | 'high';
 
 export interface ActionContext {
+  conversationId?: string;
+  channel?: string;
+  reasoner?: ToolContext['reasoner'];
   /** Reports a step, which streams to the phone's execution card. */
   step(text: string): void;
   signal: AbortSignal;
@@ -100,6 +105,8 @@ export interface ActionDefinition {
    forwarded and the number is dropped. */
 function toolCtx(ctx: ActionContext): ToolContext {
   return {
+    reasoner: ctx.reasoner,
+    channel: ctx.channel, conversationId: ctx.conversationId,
     progress: (_pct: number, message?: string) => { if (message) ctx.step(message); },
     signal: ctx.signal,
   };
@@ -199,15 +206,12 @@ async function onPage(op: PageOp, args: Record<string, unknown>, ctx: ActionCont
 
 /** Finds something on the screen with the vision model, reporting the step. */
 async function lookFor(target: string, ctx: ActionContext) {
-  if (!visionAvailable()) return null;
   ctx.step('Looking at the screen');
-  return await locateOnScreen(target, ctx.signal).catch(() => null);
+  return await locateOnScreen(target, ctx.signal, ctx.reasoner);
 }
 
 function cannotReach(what: string): string {
-  return `I could not reach ${what}. To let Sakhi work inside pages in your own browser, load the Sakhi browser helper ` +
-    '(the extensions/sakhi-youtube folder) from chrome://extensions → Load unpacked' +
-    (visionAvailable() ? '.' : ', or add a Gemini API key so Sakhi can look at the screen.');
+  return `I could not reach ${what}. Bring the target window into view and select or configure a model that can read screenshots. No browser helper is needed.`;
 }
 
 function siteName(url: unknown): string {
@@ -236,6 +240,50 @@ function siteSearchUrl(site: string | null, q: string): string {
 const DEFINITIONS: ActionDefinition[] = [
   /* ── system ─────────────────────────────────────────────────── */
   {
+    name: 'app.write',
+    title: 'Writing in an app',
+    description:
+      'Open an application and type text into it, optionally saving it — "open notepad and type hello", ' +
+      '"open notepad, write a poem about rain and save it as rain". The text may ask for something to be written.',
+    permission: 'keyboard',
+    risk: 'high',
+    params: {
+      application: { type: 'string', required: true, description: 'The app, e.g. notepad.' },
+      text: { type: 'string', required: true, description: 'What to type (may end with "and save it as NAME").' },
+    },
+    async run(p, ctx) {
+      const app = str(p.application).trim();
+      const text = str(p.text).trim();
+      if (!app || !text) throw new Error('Say which app to open and what to type.');
+      const { appWorkflow } = await import('../intents/tasks.js');
+      const { JOB_CHANNEL_PREFIX } = await import('../scheduler/channel.js');
+      const { providers } = await import('../providers/manager.js');
+      /* The desktop workflow expects a chat turn; this is the same work asked
+         from the phone, which has already confirmed it. Its steps stream to the
+         phone's execution card. */
+      const h = {
+        id: `remote-${Date.now()}`, state: 'running', startedAt: Date.now(),
+        channel: `${JOB_CHANNEL_PREFIX}phone`, signal: ctx.signal,
+        emit: (type: string, payload: any) => {
+          if (type === 'tool.started' && payload?.title) ctx.step(payload.title);
+          else if (type === 'planner.stage' && payload?.description) ctx.step(payload.description);
+        },
+        cancel() {},
+      } as any;
+      const turn = await appWorkflow(h, `open ${app} and type ${text}`, {
+        generate: async (prompt: string) => {
+          const { provider, model } = ctx.reasoner || await providers.resolve({});
+          const it = provider.stream({ model, messages: [{ role: 'user', content: prompt }], signal: ctx.signal, temperature: 0.7 });
+          let out = '';
+          for (;;) { const { value, done } = await it.next(); if (done) break; if (value?.text) out += value.text; }
+          return out;
+        },
+      } as any);
+      if (!turn) throw new Error(`I couldn't work out what to type into ${app}.`);
+      return { summary: turn.text.replace(/\*\*/g, '') };
+    },
+  },
+  {
     name: 'system.openApplication',
     title: 'Opening an application',
     description: 'Launch an application on the desktop by name (e.g. Spotify, Chrome, VS Code). If the app is not installed, automatically opens the web version in the browser.',
@@ -246,8 +294,13 @@ const DEFINITIONS: ActionDefinition[] = [
       query: { type: 'string', description: 'Optional playlist, track, search query, or document to open inside the app.' },
     },
     async run(p, ctx) {
-      const app = str(p.application).trim();
-      const query = str(p.query).trim();
+      let app = str(p.application).trim();
+      let query = str(p.query).trim();
+      const inMatch = app.match(/^(.+?)\s+(?:folder\s+|project\s+|directory\s+|file\s+)?in\s+([a-z0-9 .+#-]{2,30})$/i);
+      if (inMatch) {
+        query = query || inMatch[1].trim();
+        app = inMatch[2].trim();
+      }
       /* "the first videos" reached here once and was looked up as an
          installed program. Something pointed at is on the screen, not an app. */
       if (/^(the|a|an|this|that|these|those)\s/i.test(app)) {
@@ -290,6 +343,9 @@ const DEFINITIONS: ActionDefinition[] = [
         throw new Error(str(data.error, `Could not open ${app}.`));
       }
 
+      const verified = await verifyLaunch({ action: 'launch_app', app_name: app }, raw, toolCtx(ctx));
+      if (!verified.verified) throw new Error(verified.reason || `Could not confirm ${app} opened.`);
+      ctx.step(verified.evidence);
       ctx.step(`${app} launched`);
       return { summary: `Opened ${app} on your desktop.`, data };
     },
@@ -361,9 +417,9 @@ const DEFINITIONS: ActionDefinition[] = [
       /* With a vision model the screen is described, not just photographed —
          the phone gets "YouTube is open; the first video is …" in words. */
       let description: string | null = null;
-      if (visionAvailable()) {
+      if (await visionAvailable(ctx.reasoner, ctx.signal)) {
         ctx.step('Reading what is on it');
-        description = await describeScreen(undefined, ctx.signal).catch(() => null);
+        description = await describeScreen(undefined, ctx.signal, ctx.reasoner).catch(() => null);
       }
       return {
         summary: description ?? (window ? `Read the screen — ${window} is in front.` : 'Read the screen.'),
@@ -688,6 +744,7 @@ const DEFINITIONS: ActionDefinition[] = [
           : `https://www.youtube.com/results?search_query=${encodeURIComponent(query)}`;
         ctx.step(hit ? `Opening “${hit.title}” in ${where.browserName} as ${where.name}` : `Opening YouTube results in ${where.browserName}`);
         await openInProfile(where, url);
+        afterYouTubeOpened({ resolved: Boolean(hit), log: (l) => console.log('[youtube]', l) });
         return {
           summary: hit
             ? `Playing “${hit.title}” in ${where.browserName} (${where.name}).`
@@ -778,21 +835,23 @@ const DEFINITIONS: ActionDefinition[] = [
       text: { type: 'string', required: true, description: 'What to type.' },
       submit: { type: 'boolean', description: 'Press Enter afterwards.', default: false },
       field: { type: 'string', description: 'The label or placeholder of the field, if not the obvious one.' },
+      append: { type: 'boolean', description: 'Append to existing text instead of replacing it.', default: false },
     },
     async run(p, ctx) {
       const text = str(p.text);
       const submit = p.submit === true;
       ctx.step(`Typing “${text.slice(0, 60)}”`);
-      const r = await onPage('type', { text, submit, field: str(p.field) || undefined }, ctx);
+      const r = await onPage('type', { text, submit, field: str(p.field) || undefined, append: p.append === true }, ctx);
       if (r && r.ok !== false) {
         return { summary: submit ? `Typed “${text}” and pressed Enter.` : `Typed “${text}”.`, data: { url: r.url, title: r.title, via: r.via } };
       }
-      if (r) throw new Error('I could not find a field to type into on this page.');
+      if (r) throw new Error(r.error === 'ambiguous_field' ? 'More than one field matches. Please name the field more precisely.' : 'I could not find that editable field on this page.');
       const field = str(p.field);
       if (field) {
         const spot = await lookFor(`the text field labelled "${field}"`, ctx);
         if (!spot) throw new Error(`I could not find the “${field}” field.`);
         await clickMouse(spot.nx, spot.ny, 'left', 1);
+        if (p.append !== true) await pressCombo([0x41], [0x11]);
       }
       await typeText(text);
       if (submit) await pressCombo([0x0D], []);
@@ -847,7 +906,7 @@ const DEFINITIONS: ActionDefinition[] = [
         };
       }
       ctx.step('Looking at the screen');
-      const description = await describeScreen(undefined, ctx.signal).catch(() => null);
+      const description = await describeScreen(undefined, ctx.signal, ctx.reasoner).catch(() => null);
       if (!description) throw new Error(cannotReach('the page'));
       return { summary: description, data: { description, via: 'screen' } };
     },
@@ -861,12 +920,15 @@ const DEFINITIONS: ActionDefinition[] = [
     params: {
       direction: { type: 'string', description: 'Which way.', enum: ['down', 'up', 'top', 'bottom'], default: 'down' },
       amount: { type: 'number', description: 'Screens to scroll. Defaults to 1.', default: 1 },
+      target: { type: 'string', description: 'Optional name of the scrollable panel.' },
     },
     async run(p, ctx) {
       const direction = str(p.direction, 'down');
       ctx.step(`Scrolling ${direction}`);
-      const r = await onPage('scroll', { direction, amount: num(p.amount, 1) }, ctx);
-      if (!r) await scrollBy((direction === 'up' || direction === 'top' ? -1 : 1) * 5 * Math.max(1, num(p.amount, 1)));
+      const r = await onPage('scroll', { direction, amount: num(p.amount, 1), target: str(p.target) || undefined }, ctx);
+      if (r?.ok === false) throw new Error('I could not find that scrollable panel.');
+      if (!r && (direction === 'top' || direction === 'bottom')) await pressCombo([direction === 'top' ? 0x24 : 0x23], [0x11]);
+      else if (!r) await scrollBy((direction === 'up' ? -1 : 1) * 5 * Math.max(1, num(p.amount, 1)));
       return { summary: `Scrolled ${direction}.` };
     },
   },
@@ -882,6 +944,34 @@ const DEFINITIONS: ActionDefinition[] = [
       const r = await onPage('back', {}, ctx);
       if (!r) await pressCombo([0x25], [0x12]); // Alt+Left
       return { summary: r?.title ? `Back on “${r.title}”.` : 'Went back.', data: r ? { url: r.url, title: r.title } : undefined };
+    },
+  },
+  {
+    name: 'page.navigate',
+    title: 'Navigating',
+    description: 'Navigate the open browser page to a new URL.',
+    permission: 'browser',
+    risk: 'low',
+    params: {
+      url: { type: 'string', required: true, description: 'The URL to navigate to.' },
+    },
+    async run(p, ctx) {
+      const url = str(p.url).trim();
+      ctx.step(`Navigating to ${url}`);
+      const r = await onPage('navigate', { url }, ctx).catch(() => null);
+      if (r && r.ok !== false) {
+        return { summary: `Navigated to ${url}.`, data: { url: r.url, title: r.title, via: r.via } };
+      }
+      const profileId = rememberedProfile();
+      const profile = profileId ? findBrowserProfile(profileId) : null;
+      if (profile) {
+        await openInProfile(profile, url);
+        return { summary: `Opened ${url} in ${profile.browserName}.`, data: { url, profile: profile.id } };
+      }
+      const raw = await runBrowser({ action: 'open', url } as BrowserArgs, toolCtx(ctx));
+      const data = parseJson(raw);
+      if (data.success === false) throw new Error(str(data.error, `Could not navigate to ${url}.`));
+      return { summary: `Navigated to ${url}.`, data };
     },
   },
   {
@@ -909,6 +999,46 @@ const DEFINITIONS: ActionDefinition[] = [
     },
   },
   {
+    name: 'media.session',
+    title: 'Controlling what is playing',
+    description: 'Play/continue, pause, next, previous or seek in whatever is playing on the laptop — a YouTube video in the browser, Spotify, a video player — chosen by what was asked about.',
+    permission: 'browser',
+    risk: 'low',
+    params: {
+      op: { type: 'string', required: true, description: 'What to do.', enum: ['play', 'pause', 'toggle', 'next', 'previous', 'stop', 'seek'] },
+      hint: { type: 'string', description: 'video or music, when the request named one.' },
+      seconds: { type: 'number', description: 'For seek: how far, negative to go back.' },
+    },
+    async run(p, ctx) {
+      const { transport } = await import('./mediaSession.js');
+      const op = str(p.op, 'toggle') as any;
+      ctx.step(MEDIA_WORD[op] ?? op);
+      const hint = p.hint === 'video' || p.hint === 'music' ? p.hint : null;
+      const r = await transport({ op, hint, seconds: Number(p.seconds) || 0 });
+      if (!r.ok) throw new Error(r.message);
+      return { summary: r.message };
+    },
+  },
+  {
+    name: 'youtube.skipAd',
+    title: 'Skipping the ad',
+    description: 'Skip the advert playing on YouTube (presses Skip as soon as YouTube offers it).',
+    permission: 'mouse',
+    risk: 'low',
+    params: {},
+    async run(_p, ctx) {
+      ctx.step('Looking for the Skip button');
+      const { skipAdNow } = await import('../media/adWatch.js');
+      const r = await skipAdNow(ctx.signal);
+      return {
+        summary: r === 'skipped' ? 'Skipped the ad.'
+          : r === 'helper' ? 'The Sakhi browser helper skips YouTube ads by itself.'
+          : r === 'unavailable' ? 'I could not look at the screen. Select or configure a model that can read screenshots in Settings.'
+          : 'No ad is playing right now.',
+      };
+    },
+  },
+  {
     name: 'screen.click',
     title: 'Clicking on screen',
     description:
@@ -921,13 +1051,55 @@ const DEFINITIONS: ActionDefinition[] = [
     },
     async run(p, ctx) {
       const target = str(p.target).trim();
-      const spot = await lookFor(target, ctx);
-      if (!spot) {
-        throw new Error(visionAvailable() ? `I could not see “${target}” on the screen.` : 'Looking at the screen needs a Gemini API key (Settings → Models).');
-      }
-      ctx.step(`Clicking ${spot.label}`);
-      await clickMouse(spot.nx, spot.ny, 'left', 1);
-      return { summary: `Clicked ${spot.label}.`, data: { label: spot.label } };
+      const { ComputerUseEngine } = await import('../computerUse/engine.js');
+      const result = await new ComputerUseEngine().execute(`Click the observed target: ${target}. Verify its effect or focus.`, toolCtx(ctx), { mode: 'desktop', maxSteps: 8 });
+      if (!result.success) throw new Error(result.error || 'The click could not be verified.');
+      return { summary: result.reply || 'The click needs your input.', data: result as unknown as Record<string, unknown> };
+    },
+  },
+  {
+    name: 'screen.type',
+    title: 'Typing on screen',
+    description:
+      'Type text into a box that is visible on the desktop screen, found by description ("the search box in Settings", ' +
+      '"the message box in WhatsApp"). Clicks the box first, then types; optionally presses Enter.',
+    permission: 'keyboard',
+    /* Where the text lands is decided by looking, so it always confirms. */
+    risk: 'high',
+    params: {
+      target: { type: 'string', required: false, description: 'The box to type into, as a person would describe it. Omit to type where the cursor is.' },
+      text: { type: 'string', required: true, description: 'The text to type.' },
+      submit: { type: 'boolean', required: false, description: 'Press Enter afterwards.' },
+    },
+    async run(p, ctx) {
+      const text = str(p.text);
+      if (!text) throw new Error('There was nothing to type.');
+      const target = str(p.target).trim();
+      const { ComputerUseEngine } = await import('../computerUse/engine.js');
+      const result = await new ComputerUseEngine().execute(`Type the literal value ${JSON.stringify(text)} into ${target || 'the observed currently focused editable field'}. Verify the value.${p.submit === true ? ' Then request confirmation before pressing Enter.' : ''}`, toolCtx(ctx), { mode: 'desktop', maxSteps: 8 });
+      if (!result.success) throw new Error(result.error || 'The text could not be verified.');
+      return { summary: result.reply || 'The input needs your clarification.', data: result as unknown as Record<string, unknown> };
+    },
+  },
+  {
+    name: 'screen.do',
+    title: 'Working on screen',
+    description:
+      'Carry out a short task on the desktop by looking at the screen and clicking, typing, pressing keys and scrolling, ' +
+      'one step at a time, until it is done — for anything no other action covers ("turn on dark mode in this app", ' +
+      '"reply ok to the last WhatsApp message", "fill the name field with Surya"). At most 12 steps.',
+    permission: 'mouse',
+    risk: 'high',
+    params: {
+      goal: { type: 'string', required: true, description: 'What should be true on the screen when finished, in plain words.' },
+    },
+    async run(p, ctx) {
+      const goal = str(p.goal).trim();
+      if (!goal) throw new Error('What should I do on the screen?');
+      const { ComputerUseEngine } = await import('../computerUse/engine.js');
+      const result = await new ComputerUseEngine().execute(goal, toolCtx(ctx));
+      if (!result.success) throw new Error(result.error || 'The screen task is incomplete.');
+      return { summary: result.reply || 'The screen task needs your input.', data: result as unknown as Record<string, unknown> };
     },
   },
 

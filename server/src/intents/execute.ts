@@ -141,7 +141,7 @@ export async function executePlan(
     outcomes,
     changed,
     question,
-    reply: question ?? plan.speak ?? summarise(outcomes),
+    reply: question ?? (outcomes.some(o => !o.ok) ? summarise(outcomes) : plan.speak ?? summarise(outcomes)),
     lastEntity: ctx.lastEntity ?? undefined,
     conversational: false,
   };
@@ -455,7 +455,7 @@ async function runStep(step: PlannedStep, ctx: RunContext): Promise<StepOutcome>
           params,
           originDeviceId: ctx.actor.deviceId ?? null,
           originDeviceName: ctx.actor.deviceName ?? null,
-          after: ctx.lastActionId ?? null,
+          after: name === 'system.openApplication' ? null : ctx.lastActionId ?? null,
         });
         ctx.lastActionId = action.id;
         return {

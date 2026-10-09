@@ -1,8 +1,12 @@
+import { providerFetch } from './transport.js';
+import { privateBody } from '../security/secrets.js';
 import {
   errorText, ProviderUnavailable,
   type ChatMessage, type ModelInfo, type Provider,
   type StreamDelta, type StreamOptions, type StreamResult, type ToolCall,
 } from './types.js';
+import { withSystemLayer } from './systemLayer.js';
+import { assertSelection } from './selection.js';
 
 /**
  * Ollama over its NATIVE /api/chat endpoint rather than the OpenAI-compatible
@@ -33,7 +37,7 @@ async function* ndjson(res: Response, signal?: AbortSignal): AsyncGenerator<any,
 
   try {
     while (true) {
-      if (signal?.aborted) return;
+      signal?.throwIfAborted();
       const { done, value } = await reader.read();
       if (done) break;
       buf += decoder.decode(value, { stream: true });
@@ -65,22 +69,14 @@ export class OllamaProvider implements Provider {
   /**
    * How long Ollama keeps a model resident after a request finishes.
    *
-   * This is the single biggest lever on how fast a local model feels, and the
-   * default works against us: Ollama evicts after 5 minutes, so a model that
-   * took 20s to read off disk has to be read again on the next question. The
-   * runtime is llama.cpp either way — the same engine LM Studio uses — so the
-   * gap the user notices is not the engine, it is that LM Studio keeps the
-   * weights loaded and Ollama throws them away.
-   *
-   * `-1` pins the model in memory until it is explicitly unloaded or the
-   * server stops. Override with OLLAMA_KEEP_ALIVE (e.g. "30m") on a machine
-   * where holding the VRAM is not wanted.
+   * Keep recently used weights warm, but let inactive models expire instead
+   * of pinning every model the user has tried indefinitely.
    */
   private readonly keepAlive: string | number;
 
   constructor(private readonly root = 'http://localhost:11434') {
     const raw = process.env.OLLAMA_KEEP_ALIVE;
-    this.keepAlive = raw ? (/^-?\d+$/.test(raw) ? Number(raw) : raw) : -1;
+    this.keepAlive = raw ? (/^-?\d+$/.test(raw) ? Number(raw) : raw) : '5m';
   }
 
   /**
@@ -91,20 +87,52 @@ export class OllamaProvider implements Provider {
    * picked, so the disk read overlaps with the user typing rather than with
    * them waiting on an answer.
    */
-  async preload(model: string): Promise<boolean> {
+  private warming = new Map<string, Promise<boolean>>();
+  private warmRequests = new Map<string, AbortController>();
+  private lastWarmModel?: string;
+  private active = new Map<string, number>();
+  private pendingRelease = new Set<string>();
+
+  private async release(model: string): Promise<void> {
+    if (this.active.get(model)) { this.pendingRelease.add(model); return; }
     try {
+      await fetch(`${this.root}/api/generate`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: privateBody({ model, prompt: '', stream: false, keep_alive: 0 }), signal: AbortSignal.timeout(3000) });
+    } catch { /* Inactive models also expire via keep_alive. */ }
+  }
+
+  preload(model: string): Promise<boolean> {
+    const existing = this.warming.get(model);
+    if (existing && !this.warmRequests.get(model)?.signal.aborted) return existing;
+    const previous = this.lastWarmModel;
+    this.lastWarmModel = model;
+    if (previous && previous !== model) {
+      this.warmRequests.get(previous)?.abort();
+      // Only release a model this instance explicitly warmed, never sweep
+      // other apps' loaded models. Ongoing generations finish first.
+      void this.release(previous);
+    }
+    this.pendingRelease.delete(model);
+    const controller = new AbortController();
+    this.warmRequests.set(model, controller);
+    const job = (async () => { try {
       const r = await fetch(`${this.root}/api/generate`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model, prompt: '', stream: false, keep_alive: this.keepAlive }),
-        // A cold load of a large model genuinely can take minutes on spinning
-        // disks; cutting it off early would leave it half-warm for nothing.
-        signal: AbortSignal.timeout(10 * 60_000),
+        body: privateBody({ model, prompt: '', stream: false, keep_alive: this.keepAlive }),
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(60_000)]),
       });
       return r.ok;
     } catch {
       return false;
-    }
+    } finally {
+      if (this.warmRequests.get(model) === controller) {
+        this.warmRequests.delete(model);
+        this.warming.delete(model);
+      }
+    } })();
+    this.warming.set(model, job);
+    return job;
   }
 
   async isConfigured(): Promise<boolean> {
@@ -124,15 +152,17 @@ export class OllamaProvider implements Provider {
 
     return (j.models ?? []).map((m: any): ModelInfo => {
       const caps: string[] = m.capabilities ?? [];
+      const nameLower = String(m.name ?? '').toLowerCase();
+      const hasTools = caps.length > 0 ? caps.includes('tools') : !/embed/i.test(nameLower);
+      const hasThinking = caps.length > 0 ? caps.includes('thinking') : /think|reason|deepseek-r1|qwq/i.test(nameLower);
+      const hasVision = caps.length > 0 ? caps.includes('vision') : /vision|llava|bakllava/i.test(nameLower);
       return {
         id: m.name,
         name: m.name,
         contextWindow: m.details?.context_length,
-        // Reported by the runtime, not assumed. A model without "tools" here
-        // will be filtered out of automation duty rather than failing mid-turn.
-        supportsTools: caps.includes('tools'),
-        supportsThinking: caps.includes('thinking'),
-        supportsVision: caps.includes('vision') || undefined,
+        supportsTools: hasTools,
+        supportsThinking: hasThinking,
+        supportsVision: hasVision || undefined,
       };
     });
   }
@@ -144,9 +174,48 @@ export class OllamaProvider implements Provider {
    * while the app runs unless a model is pulled — so one lookup is enough.
    */
   private toolCaps: Map<string, boolean> | null = null;
+  private visionCaps = new Map<string, boolean>();
+  async modelSupportsVision(model: string): Promise<boolean | undefined> {
+    if (this.visionCaps.has(model)) return this.visionCaps.get(model);
+    const nameLower = String(model || '').toLowerCase();
+    const fallbackVision = /vision|llava|bakllava|vl/i.test(nameLower);
+    try {
+      const res = await fetch(`${this.root}/api/show`, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: privateBody({ model }), signal: AbortSignal.timeout(3000) });
+      if (!res.ok) {
+        this.visionCaps.set(model, fallbackVision);
+        return fallbackVision;
+      }
+      const info = await res.json() as { capabilities?: string[] };
+      if (!info.capabilities || !Array.isArray(info.capabilities)) {
+        this.visionCaps.set(model, fallbackVision);
+        return fallbackVision;
+      }
+      const enabled = info.capabilities.includes('vision');
+      this.visionCaps.set(model, enabled);
+      return enabled;
+    } catch {
+      this.visionCaps.set(model, fallbackVision);
+      return fallbackVision;
+    }
+  }
 
   async modelSupportsTools(model: string): Promise<boolean | undefined> {
     try {
+      if (this.toolCaps?.has(model)) return this.toolCaps.get(model);
+      const response = await fetch(`${this.root}/api/show`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: privateBody({ model }), signal: AbortSignal.timeout(3000),
+      });
+      if (response.ok) {
+        const info = await response.json() as { capabilities?: string[] };
+        if (Array.isArray(info.capabilities)) {
+          const enabled = info.capabilities.includes('tools');
+          this.toolCaps ||= new Map();
+          this.toolCaps.set(model, enabled);
+          this.visionCaps.set(model, info.capabilities.includes('vision'));
+          return enabled;
+        }
+      }
       if (!this.toolCaps) {
         const list = await this.listModels();
         this.toolCaps = new Map(list.map((m) => [m.id, Boolean(m.supportsTools)]));
@@ -174,24 +243,30 @@ export class OllamaProvider implements Provider {
           })),
         };
       }
-      return { role: m.role, content: m.content };
+      return { role: m.role, content: m.content, ...(m.role === 'user' && m.images?.length ? { images: m.images.map(i => i.data) } : {}) };
     });
   }
 
   async *stream(opts: StreamOptions): AsyncGenerator<StreamDelta, StreamResult, void> {
-    const res = await fetch(`${this.root}/api/chat`, {
+    assertSelection(this.id, opts.model);
+    this.active.set(opts.model, (this.active.get(opts.model) || 0) + 1);
+    try {
+    const res = await providerFetch(this.id, `${this.root}/api/chat`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       signal: opts.signal,
-      body: JSON.stringify({
+      body: privateBody({
         model: opts.model,
-        messages: this.wireMessages(opts.messages),
+        messages: this.wireMessages(withSystemLayer(opts.messages)),
         stream: true,
+        // Avoid minutes of hidden reasoning before a short desktop command.
+        think: process.env.OLLAMA_THINK === 'true',
         // Keeps the weights resident between turns — see `keepAlive` above.
         keep_alive: this.keepAlive,
+        ...(opts.responseFormat ? { format: opts.responseFormat } : {}),
         options: {
           temperature: opts.temperature ?? 0.7,
-          ...(opts.maxTokens ? { num_predict: opts.maxTokens } : {}),
+          num_predict: opts.maxTokens ?? 2048,
         },
         ...(opts.tools?.length
           ? {
@@ -245,5 +320,13 @@ export class OllamaProvider implements Provider {
     }
 
     return { tokens, finishReason, ...(calls.length ? { toolCalls: calls } : {}) };
+    } finally {
+      const remaining = (this.active.get(opts.model) || 1) - 1;
+      if (remaining) this.active.set(opts.model, remaining);
+      else {
+        this.active.delete(opts.model);
+        if (this.pendingRelease.delete(opts.model) && opts.model !== this.lastWarmModel) void this.release(opts.model);
+      }
+    }
   }
 }

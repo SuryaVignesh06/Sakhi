@@ -1,4 +1,6 @@
 import React, { useCallback, useState, useEffect, useMemo, useRef } from 'react';
+import wakeReplies from '../server/src/audio/wakeReplies.json';
+import { useOutline } from './settingsStore';
 import {
   Home, MessageCircle, FolderGit2, Box, CheckCircle, Users, Zap, LayoutGrid, Layers, Settings,
   Clock, TrendingUp, Circle, CheckCircle2,
@@ -9,8 +11,8 @@ import {
   Settings2, SendHorizontal, Telescope, MessagesSquare, Library, ListTodo, History, Wrench, MonitorSmartphone
 } from 'lucide-react';
 import logoImg from './logo.png';
-import orbImg from './orb.png';
 import SettingsView from './SettingsView';
+import SecurityLogView from './SecurityLogView';
 import { GoogleCalendarView } from './GoogleCalendarView';
 import CalendarView, { type ViewMode as CalendarViewMode } from './CalendarView';
 import ModelSelector from './ModelSelector';
@@ -22,11 +24,16 @@ import NewChatIcon from './components/ui/NewChatIcon';
 import AgentsView from './AgentsView';
 import ProjectsView from './ProjectsView';
 import SideNav from './Sidebar';
+import { ProfileModal, type UserProfile } from './components/ProfileModal';
+import { SakhiConnect } from './connect/SakhiConnect';
 import DevicesView from './connect/DevicesView';
 import PlannerView from './PlannerView';
 import RemoteView from './RemoteView';
 import SearchView from './SearchView';
+import LibraryView from './LibraryView';
 import { type TaskItem } from './taskTypes';
+import { useSharedWorkspace } from './connect/WorkspaceContext';
+import { addPlannerTask, editPlannerTask, plannerTasksFromWorkspace, useWorkspaceMeta } from './workspaceBridge';
 import type { Project } from './api';
 import {
   answerPermission as postPermission, API_BASE, backendProvider, cancelChat,
@@ -39,7 +46,14 @@ import { useMicLevel } from './useMicLevel';
 import { LiveWaveform } from './components/ui/live-waveform';
 import { useWakeWord } from './useWakeWord';
 import { useVoiceCall } from './useVoiceCall';
-import PlusMenu, { type Attachment } from './PlusMenu';
+import { askPin, PinHost } from './security/PinPrompt';
+import { TrustBanner } from './security/TrustBanner';
+import { trustApi, useTrust } from './security/trustApi';
+import { takeUtterance } from './speech';
+import type { SpokenCaption } from './voice/output';
+import PlusMenu, { type Attachment, type ImageMode } from './PlusMenu';
+import AttachmentChips from './components/AttachmentChips';
+import { describeAttachments } from './attachments';
 import { useTheme } from './theme';
 import { TextAnimate } from '@/registry/magicui/text-animate';
 import VoiceAgentOverlay from './components/VoiceAgentOverlay';
@@ -168,6 +182,13 @@ const TAB_ALIAS_SECTION: Record<string, string> = {
 
 const resolveTab = (name: string) => TAB_ALIASES[name] ?? name;
 
+/** The conversation as Markdown, for the + menu's export and copy. */
+const transcriptOf = (msgs: { sender: string; text: string }[]) =>
+  msgs
+    .filter((m) => m.text?.trim())
+    .map((m) => `**${m.sender === 'user' ? 'You' : 'Sakhi'}:** ${m.text.trim()}`)
+    .join('\n\n');
+
 /**
  * Tabs that own the whole canvas.
  *
@@ -182,12 +203,13 @@ const NAV_TABS = [
   { id: 'Agents', label: 'Agents' },
   { id: 'Calendar', label: 'Calendar' },
   { id: 'Books', label: 'Search' },
+  { id: 'Library', label: 'Library' },
   { id: 'Remote', label: 'Remote' },
 ];
 
 const FULL_BLEED_TABS = new Set([
-  'Planner', 'Projects', 'Calendar', 'Chat', 'Books', 'Remote',
-  'Memory', 'Agents', 'Automations', 'Integrations', 'Devices',
+  'Planner', 'Projects', 'Calendar', 'Chat', 'Books', 'Library', 'Remote',
+  'Memory', 'Agents', 'Automations', 'Integrations', 'Devices', 'Logs',
 ]);
 
 /* ─── SYSTEM PROCESSES BREAKDOWN DATA ────────────────────────────── */
@@ -1136,7 +1158,7 @@ const LM_MODEL_CATEGORIES = [
 ];
 
 /* ─── DYNAMIC CONTEXT & TIME-AWARE RANDOM GREETINGS ────────────────── */
-export const getDynamicGreeting = (): string => {
+export const getDynamicGreeting = (nickname = 'Surya'): string => {
   const now = new Date();
   const hour = now.getHours();
   const dateStr = now.toLocaleDateString(undefined, { weekday: 'long', month: 'short', day: 'numeric' });
@@ -1144,31 +1166,31 @@ export const getDynamicGreeting = (): string => {
   let options: string[] = [];
   if (hour >= 5 && hour < 12) {
     options = [
-      `Good morning, **Surya**! What's on your mind today? (${dateStr})`,
-      `Morning, **Surya**! Ready to code and tackle new ideas today?`,
-      `Good morning, **Surya**! How can I assist your workspace today?`,
-      `Hello **Surya**! Hope your morning is going great. What shall we build?`,
+      `Good morning, **${nickname}**! What's on your mind today? (${dateStr})`,
+      `Morning, **${nickname}**! Ready to code and tackle new ideas today?`,
+      `Good morning, **${nickname}**! How can I assist your workspace today?`,
+      `Hello **${nickname}**! Hope your morning is going great. What shall we build?`,
     ];
   } else if (hour >= 12 && hour < 17) {
     options = [
-      `Good afternoon, **Surya**! What's on your mind today? (${dateStr})`,
-      `Hello **Surya**! What would you like to create or automate today?`,
-      `Good afternoon, **Surya**! Ready to continue working on your features?`,
-      `Hey **Surya**! How can I assist you this afternoon?`,
+      `Good afternoon, **${nickname}**! What's on your mind today? (${dateStr})`,
+      `Hello **${nickname}**! What would you like to create or automate today?`,
+      `Good afternoon, **${nickname}**! Ready to continue working on your features?`,
+      `Hey **${nickname}**! How can I assist you this afternoon?`,
     ];
   } else if (hour >= 17 && hour < 22) {
     options = [
-      `Good evening, **Surya**! What's on your mind tonight? (${dateStr})`,
-      `Hello **Surya**! How can I help with your projects this evening?`,
-      `Good evening, **Surya**! Ready to refine code or test automated tasks?`,
-      `Hey **Surya**! Let's build something extraordinary tonight.`,
+      `Good evening, **${nickname}**! What's on your mind tonight? (${dateStr})`,
+      `Hello **${nickname}**! How can I help with your projects this evening?`,
+      `Good evening, **${nickname}**! Ready to refine code or test automated tasks?`,
+      `Hey **${nickname}**! Let's build something extraordinary tonight.`,
     ];
   } else {
     options = [
-      `Working late, **Surya**? What's on your mind tonight? (${dateStr})`,
-      `Late night coding, **Surya**! How can I assist your workspace?`,
-      `Hello **Surya**! What would you like to build tonight?`,
-      `Night shift session, **Surya**! Ready to tackle your next feature?`,
+      `Working late, **${nickname}**? What's on your mind tonight? (${dateStr})`,
+      `Late night coding, **${nickname}**! How can I assist your workspace?`,
+      `Hello **${nickname}**! What would you like to build tonight?`,
+      `Night shift session, **${nickname}**! Ready to tackle your next feature?`,
     ];
   }
 
@@ -1177,10 +1199,53 @@ export const getDynamicGreeting = (): string => {
 };
 
 /* Short by design: a long greeting delays the question the user came to ask. */
-const WAKE_REPLIES = ['Yes?', "I'm here.", 'Yes, boss?', 'Go ahead.'];
+const WAKE_REPLIES = wakeReplies;
+
+const pick = (list: string[]) => list[Math.floor(Math.random() * list.length)];
+
+/**
+ * What Sakhi says the moment she is asked to do something, the way a person
+ * would — "Just a minute, boss, I'm reading the screen" — so a spoken
+ * request is never met with silence while it is worked on. Questions and
+ * chat get no preface: their answer is the reply.
+ */
+function acknowledgementFor(text: string): string | null {
+  const t = text.toLowerCase().trim();
+  if (/\bscreen\b/.test(t) && /\b(read|see|look|what|tell|check|show)\b/.test(t)) {
+    return pick(["Just a minute, boss, I'm reading the screen.", "Give me a second, boss, I'm looking at your screen."]);
+  }
+  if (/\b(document|pdf|docx|notes|report|slides|presentation|spreadsheet|write[\s-]?up)\b/.test(t) && /\b(make|create|write|turn|put|draft|prepare|generate|save)\b/.test(t)) {
+    return pick(["Sure, boss, I'll put that together.", "On it, boss, I'll write that up."]);
+  }
+  if (/^(?:please\s+|can you\s+|could you\s+)?(?:research|look up|look into|search|find out|dig up)\b/.test(t)) {
+    return pick(["Give me a moment, boss, I'll look into it.", "Sure, boss, let me find out."]);
+  }
+  if (/^(?:please\s+|can you\s+|could you\s+)?(?:open|launch|start|play|pause|resume|close|minimi[sz]e|maximi[sz]e|turn|set|mute|unmute|skip|next|send|type|write|make|create|remind|schedule|add|organi[sz]e|move|copy|delete|book|order|download|install)\b/.test(t)) {
+    return pick(['On it, boss.', 'Sure, boss.', 'Right away, boss.', 'Okay boss, give me a second.']);
+  }
+  return null;
+}
+
+/** "Open my library", "show the library", "where are my documents". */
+const OPEN_LIBRARY = /\b(?:open|show|go\s+to|take\s+me\s+to)\b.{0,15}\blibrary\b|\bwhere\s+(?:are|is)\s+(?:my|the)\s+(?:documents?|pdfs?|files\s+you\s+made)\b/i;
 
 /* ─── MAIN APP ─────────────────────────────────────────────────────── */
+/**
+ * Said to end the conversation, the way you would to Alexa: "stop", "stop
+ * listening", "nothing", "never mind", "that's all", "bye". Handled on the
+ * spot — Sakhi stops talking, anything running is cancelled and she stops
+ * listening. None of it is a request for the model to think about.
+ */
+export const STOP_CALL =
+  /^(?:(?:ok(?:ay)?|hey\s+sakhi|sakhi|no)[\s,]+)?(?:stop(?:\s+(?:listening|it|that|talking|now|everything|please))*|nothing(?:\s+else)?|no(?:pe)?,?\s*(?:nothing|thanks?|thank\s+you)|never\s*mind|that'?s\s+(?:all|it)|cancel(?:\s+(?:it|that))?|go\s+to\s+sleep|be\s+quiet|quiet|shut\s+up|bye(?:\s+bye)?|good\s*bye|forget\s+(?:it|that)|leave\s+it|thanks?|thank\s+you(?:,?\s+that'?s\s+all)?|i'?m\s+done|exit|dismiss)(?:\s+please)?[\s.!,]*$/i;
+
+/** "Connect my phone", "show me the QR to pair my phone", "add my iPhone". */
+const CONNECT_PHONE =
+  /\b(?:(?:connect|pair|link|add|hook\s+up|set\s+up)\b.{0,30}\b(?:phone|mobile|android|iphone|cell)|(?:qr|pairing\s+code)\b.{0,40}\b(?:connect|pair|phone|mobile)|(?:phone|mobile)\b.{0,25}\b(?:qr|pairing)|\b(?:show|open|give)\b.{0,15}\bpairing\b)/i;
+
 export const App = () => {
+  /* The outline colours chosen in Settings → Appearance. */
+  const outline = useOutline();
   const [activeTab, setActiveTabRaw] = useState('Chat');
   /* Which tab of a multi-tab workspace to open on arrival. Only set when the
      caller asked for a retired destination that is now a section of a page. */
@@ -1215,8 +1280,14 @@ export const App = () => {
      the project you just navigated away from — or none at all. */
   const [pendingAsk, setPendingAsk] = useState<string | null>(null);
   /* One task list behind the planner, so the rail, the grid and the strips
-     never disagree about what is due. */
-  const [plannerTasks, setPlannerTasks] = useState<TaskItem[]>([]);
+     never disagree about what is due — and it is the shared workspace, so the
+     Calendar, the chat and the phone see the same tasks at the same times. */
+  const workspace = useSharedWorkspace();
+  const workspaceMeta = useWorkspaceMeta();
+  const plannerTasks = useMemo<TaskItem[]>(
+    () => plannerTasksFromWorkspace(workspace, workspaceMeta),
+    [workspace?.tasks, workspaceMeta],
+  );
   const [plannerSelected, setPlannerSelected] = useState<string | null>(null);
   /* Polled only while the Developer panel is on screen — there is no reason
      to keep sampling CPU for a page nobody is looking at. */
@@ -1234,11 +1305,25 @@ export const App = () => {
    */
   const [voiceOrigin, setVoiceOrigin] = useState<'wake' | 'app'>('app');
   useEffect(() => { if (!isVoiceModeActive) setVoiceOrigin('app'); }, [isVoiceModeActive]);
+  /**
+   * The overlay in typing mode: the user clicked into its chat box, so the call
+   * stopped listening but the overlay stays up. Saying "Sakhi" (or Ctrl+Space)
+   * puts it back to listening.
+   */
+  const [widgetTyping, setWidgetTyping] = useState(false);
+  /** What the overlay shows as "you" while typing: the last line typed into it. */
+  const [widgetAsked, setWidgetAsked] = useState('');
+  const [widgetQuestionClosed, setWidgetQuestionClosed] = useState('');
+  /** The last thing heard in this call — the call forgets it the moment it closes. */
+  const lastHeard = useRef('');
   const [voiceTranscript, setVoiceTranscript] = useState('');
   const [isCalendarOpen, setIsCalendarOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
   const [attachments, setAttachments] = useState<Attachment[]>([]);
   const [webSearch, setWebSearch] = useState(false);
+  /* The + menu's Create Image switch. Stays on until turned off, so a run of
+     pictures does not need re-arming for each one. */
+  const [imageMode, setImageMode] = useState<ImageMode | null>(null);
 
   /* Backend event stream. Every assistant visual below — stages, tool cards,
      thinking, streaming text, voice state — is rendered from these events.
@@ -1306,6 +1391,29 @@ export const App = () => {
     new Date().getHours() < 12 ? 'Good morning'
       : new Date().getHours() < 17 ? 'Good afternoon'
       : 'Good evening';
+
+  const [userProfile, setUserProfile] = useState<UserProfile>(() => {
+    try {
+      const raw = localStorage.getItem('sakhi.user.profile');
+      if (raw) return JSON.parse(raw);
+    } catch {}
+    return { name: 'Surya', nickname: 'Surya', role: 'Full Stack & AI Engineer', bio: '' };
+  });
+  const [profileModalOpen, setProfileModalOpen] = useState(false);
+
+  useEffect(() => {
+    fetch(`${API_BASE}/api/profile`)
+      .then((r) => r.json())
+      .then((p) => {
+        if (p && (p.name || p.nickname)) {
+          setUserProfile((prev) => ({ ...prev, ...p }));
+          try {
+            localStorage.setItem('sakhi.user.profile', JSON.stringify(p));
+          } catch {}
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {
@@ -1420,6 +1528,18 @@ export const App = () => {
     if (session.active && isSending) setIsSending(false);
   }, [session.active, isSending]);
 
+  /* Watchdog: If a network blip or unhandled rejection leaves isSending stuck without an active session, reset it. */
+  useEffect(() => {
+    if (!isSending) return;
+    const timer = setTimeout(() => {
+      if (isSending && !session.active) {
+        setIsSending(false);
+        pendingTurn.current = false;
+      }
+    }, 10000);
+    return () => clearTimeout(timer);
+  }, [isSending, session.active]);
+
   /* Stop with Escape, the way every other "cancel this" in the app works. */
   useEffect(() => {
     if (!busy) return;
@@ -1440,12 +1560,6 @@ export const App = () => {
    */
   useEffect(() => {
     if (session.active || !pendingTurn.current) return;
-
-    /* Nothing has arrived yet, so the turn has not really started — UNLESS the
-       user already pressed Stop. Without that second clause, cancelling in the
-       first moments left `pendingTurn` set and the composer stuck on "working"
-       with no way back: the guard below would return early forever. */
-    if (!session.stages.length && !session.response && !stopped.current) return;
 
     const wasStopped = stopped.current;
     stopped.current = false;
@@ -1555,16 +1669,41 @@ export const App = () => {
      recogniser actually lands on. Runs locally through Moonshine — see
      useWakeWord for why the old Web Speech version never fired at all.
      Disabled while the call is open rather than competing for the mic. */
-  const wake = useWakeWord(!isVoiceModeActive, () => {
+  const summon = () => {
     setVoiceTranscript('');
     setVoiceOrigin('wake');
+    setWidgetTyping(false);
+    lastHeard.current = '';
     setIsVoiceModeActive(true);
     void (window as any).sakhi?.showWidget?.();
-    /* Answer out loud straight away. Opening a window silently leaves the
-       user waiting to find out whether they were heard at all. */
-    void speakNow(WAKE_REPLIES[Math.floor(Math.random() * WAKE_REPLIES.length)]);
-  });
-  void wake;
+    /* No spoken hello here. Called by name, the call itself answers ("Yes?")
+       if the name was said on its own — and stays quiet when the request
+       follows in the same breath ("Hey Sakhi, open YouTube"), instead of
+       talking over it. Ctrl+Space or the Voice button: the overlay appearing
+       is the answer, and it just listens. */
+  };
+  const wake = useWakeWord(!isVoiceModeActive, () => summon());
+  useEffect(() => {
+    (window as any).sakhi?.updateWidget?.({ wakeError: wake.error, wakeListening: wake.listening });
+  }, [wake.error, wake.listening]);
+
+  /* Ctrl+Space: the overlay comes up over whatever is on screen, listening —
+     also from typing mode. Pressed while listening, it ends the call. */
+  const summonRef = useRef(summon);
+  summonRef.current = summon;
+  const voiceActiveRef = useRef(isVoiceModeActive);
+  voiceActiveRef.current = isVoiceModeActive;
+  useEffect(() => {
+    const off = (window as any).sakhi?.onToggleVoice?.(() => {
+      if (voiceActiveRef.current) {
+        setWidgetTyping(false);
+        setIsVoiceModeActive(false);
+      } else {
+        summonRef.current();
+      }
+    });
+    return () => { if (typeof off === 'function') off(); };
+  }, []);
 
 
   /* ─── SENDING ───────────────────────────────────────────────────────
@@ -1577,9 +1716,26 @@ export const App = () => {
      the browser, which meant tool calling could never work (no tool loop lives
      here) and keys sat in localStorage. */
 
-  const handleSendMessage = async (textOverride?: string) => {
-    const text = (textOverride !== undefined ? textOverride : chatInput).trim();
+  /* "Show me the QR to connect my phone": the pairing screen, opened here and
+     now — no model is needed to decide that, and none should be waited on. */
+  const [pairingOpen, setPairingOpen] = useState(false);
+
+  /* Who Sakhi currently takes the person here to be — for the banner, the
+     island's wording, and nothing that decides anything. */
+  const { status: trust, refresh: refreshTrust } = useTrust();
+
+  const handleSendMessage = async (textOverride?: string, attachmentOverride?: Attachment[], origin?: { voice?: boolean }) => {
+    /* How these words arrived. A spoken request carries the id the speech
+       route gave its utterance, so the backend can apply Owner-only voice;
+       what the voice is worth is decided there, not here. */
+    const spoken = origin?.voice ? takeUtterance() : null;
+    /* Attachments ride only on a message typed here, never on a spoken or
+       programmatic one that happens to be sent while they sit in the box. */
+    const attached = attachmentOverride ?? (textOverride === undefined ? attachments : []);
+    const typed = (textOverride !== undefined ? textOverride : chatInput).trim();
+    const text = typed || (attached.length ? 'Take a look at what I attached.' : '');
     if (!text) return;
+    setWidgetQuestionClosed('');
 
     /* Answered by tapping or typing instead of speaking: stop listening for it. */
     if (awaitingAnswer.current) {
@@ -1612,9 +1768,29 @@ export const App = () => {
             timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
           },
         ]);
-        await handlePermission(pending.id, yes, false);
+        await handlePermission(pending.id, yes, false, spoken ? { via: 'voice', ...spoken } : undefined);
         return;
       }
+    }
+
+    if (OPEN_LIBRARY.test(text) && text.length <= 80) {
+      if (textOverride === undefined) setChatInput('');
+      setActiveTab('Library');
+      void (window as any).sakhi?.restore?.();
+      return;
+    }
+
+    if (CONNECT_PHONE.test(text) && text.length <= 120) {
+      if (textOverride === undefined) setChatInput('');
+      const stamp = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      setMessages(prev => [
+        ...prev,
+        { id: `u${Date.now()}`, sender: 'user', text, timestamp: stamp },
+        { id: `a${Date.now()}`, sender: 'assistant', text: 'Here’s the code — open the Sakhi app on your phone and tap **Scan the QR code**.', timestamp: stamp },
+      ]);
+      setPairingOpen(true);
+      void (window as any).sakhi?.restore?.();
+      return;
     }
 
     if (busy) return;
@@ -1635,11 +1811,13 @@ export const App = () => {
       {
         id: `u${Date.now()}`,
         sender: 'user',
-        text,
+        text: attached.length ? `${text}\n\n📎 ${attached.map((a) => a.name).join(', ')}` : text,
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
       },
     ]);
     if (textOverride === undefined) setChatInput('');
+    if (attached.length) setAttachments([]);
+    const outgoing = attached.length ? `${text}${await describeAttachments(attached)}` : text;
 
     setTurnStartedAt(Date.now());
     setIsSending(true);
@@ -1667,17 +1845,57 @@ export const App = () => {
     // resolves one itself (local runtimes first).
     const picked = getSelected();
     const res = await sendChat({
-      message: text,
+      attachments: attached.map(({ id, name, path, text, size }) => ({ id, name, path, text, size })),
+      message: outgoing,
       conversationId: convoForTurn,
       provider: backendProvider(picked),
       model: picked?.id,
       projectId: turnThread.current !== 'global' ? turnThread.current : undefined,
       deepResearch: webSearch,
+      imageMode: imageMode ?? undefined,
+      ...(spoken ? { via: 'voice' as const, utteranceId: spoken.utteranceId } : {}),
     });
+
+    /* ── Held for the owner ──────────────────────────────────────────
+       The backend did not start this: Sakhi is locked, or the voice could not
+       be tied to the owner. It is waiting there under an id. The PIN goes
+       into Sakhi's own dialog — never into this chat — and releases exactly
+       this request; cancelling drops it. */
+    if (res.ok && res.authRequired) {
+      const held = res.authRequired;
+      pendingTurn.current = false;
+      setIsSending(false);
+      push({ id: `auth-${Date.now()}`, timestamp: Date.now(), type: 'response.completed', payload: {} });
+      const stamp = () => new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      appendToTurn({ id: `h${Date.now()}`, sender: 'assistant', text: held.message, timestamp: stamp() });
+      if (spoken) void speakNow(held.message).catch(() => {});
+      void (window as any).sakhi?.restore?.();
+      const proof = await askPin({
+        purpose: `pending:${held.pendingId}`,
+        title: held.reason === 'locked' ? 'Sakhi is locked' : 'Verify it\u2019s you',
+        detail: held.reason === 'locked' ? 'Enter your PIN to run this one request. Sakhi stays locked.' : 'Enter your PIN to run this request.',
+        quote: text,
+        confirmLabel: 'Verify and run',
+      });
+      if (!proof) {
+        void trustApi.cancelPending(held.pendingId).catch(() => {});
+        appendToTurn({ id: `h${Date.now()}c`, sender: 'assistant', text: 'Okay — I didn\u2019t run that.', timestamp: stamp() });
+        return;
+      }
+      try { await trustApi.resumePending(held.pendingId, proof); }
+      catch (e) { appendToTurn({ id: `h${Date.now()}e`, sender: 'assistant', text: (e as Error).message, timestamp: stamp(), error: true }); }
+      return;
+    }
 
     if (!res.ok) {
       pendingTurn.current = false;
       setIsSending(false);
+      push({
+        id: `err-${Date.now()}`,
+        timestamp: Date.now(),
+        type: 'response.completed',
+        payload: {},
+      });
       appendToTurn({
         id: `e${Date.now()}`,
         sender: 'assistant',
@@ -1728,7 +1946,7 @@ export const App = () => {
       if (awaitingAnswer.current) {
         awaitingAnswer.current = false;
         dictation.stop();
-        void handleSendMessage(said);
+        void handleSendMessage(said, undefined, { voice: true });
         return;
       }
       setChatInput((prev) => (prev ? `${prev.replace(/\s+$/, '')} ${said}` : said));
@@ -1771,6 +1989,11 @@ export const App = () => {
     return stage === 'Planning' || stage === 'Selecting Agent' ? 'planning' : null;
   }, [session.tools, session.stages]);
 
+  /* The sentences of the reply being spoken, with their timing — the island
+     types them out as they are heard. Kept off React state: the island is
+     the only one drawing them. */
+  const captions = useRef<{ turn: number; list: SpokenCaption[] }>({ turn: -1, list: [] });
+
   const call = useVoiceCall({
     active: isVoiceModeActive,
     busy,
@@ -1787,13 +2010,27 @@ export const App = () => {
     pendingPermissionPrompt: session.permissions[0]
       ? `Should I go ahead and ${session.permissions[0].reason || `use ${session.permissions[0].permission}`}? Say yes to continue, or no to stop.`
       : undefined,
-    onAnswerPermission: (id, granted) => { void handlePermission(id, granted, false); },
+    onAnswerPermission: (id, granted) => { void handlePermission(id, granted, false, { via: 'voice', ...takeUtterance() }); },
+    wakeReplies: WAKE_REPLIES,
+    /* The island's listening bars follow the voice itself — sent straight to
+       it, not through React state, so App never re-renders for a meter. */
+    onLevel: (level) => { (window as any).sakhi?.updateWidget?.({ level }); },
+    onCaption: (c) => {
+      const cur = captions.current;
+      if (c.turn !== cur.turn) { cur.turn = c.turn; cur.list = []; }
+      cur.list[c.n] = c;
+      (window as any).sakhi?.updateWidget?.({ say: cur.list.filter(Boolean) });
+    },
     onUtterance: async (text) => {
-      await handleSendMessage(text);
+      if (STOP_CALL.test(text.trim())) { await endCallRef.current(); return; }
+      const ack = acknowledgementFor(text);
+      if (ack) acknowledgeRef.current(ack);
+      await handleSendMessage(text, undefined, { voice: true });
     },
     /* Spoken over a running task — "stop", "no, open Notepad instead":
        cancel what is running, then do the new thing. A bare stop just stops. */
     onInterrupt: async (text) => {
+      if (STOP_CALL.test(text.trim())) { await endCallRef.current(); return; }
       await handleStop();
       if (/^(?:stop|cancel|wait|hold on|never ?mind|forget (?:it|that)|no|nope)[\s.!]*$/i.test(text.trim())) {
         void speakNow('Stopped.').catch(() => {});
@@ -1803,27 +2040,60 @@ export const App = () => {
          or its late "completed" event would end the new turn early. */
       const until = Date.now() + 3000;
       while (busyRef.current && Date.now() < until) await new Promise((r) => setTimeout(r, 100));
-      await handleSendRef.current(text);
+      await handleSendRef.current(text, undefined, { voice: true });
     },
   });
 
-  /**
-   * Get out of the way when Sakhi opens something.
-   *
-   * Asked to open YouTube she launched the browser BEHIND her own maximised
-   * window, so the thing the user asked for was invisible and the request
-   * looked like it had failed. On a tool that raised a window she minimises
-   * and hands presence to the floating widget — still listening, still
-   * interruptible, no longer covering the screen.
-   *
-   * Only under Electron; in a browser tab `window.sakhi` does not exist.
-   */
+  if (call.heard) lastHeard.current = call.heard;
+  const finishRef = useRef(call.finishNow);
+  finishRef.current = call.finishNow;
+  const interruptRef = useRef(call.interrupt);
+  interruptRef.current = call.interrupt;
+  const acknowledgeRef = useRef(call.acknowledge);
+  acknowledgeRef.current = call.acknowledge;
+  /* "Stop", "nothing", "bye": quiet now, cancel what is running, stop listening. */
+  const endCallRef = useRef(async () => {});
+  endCallRef.current = async () => {
+    call.end();
+    stopSpeaking();
+    setWidgetTyping(false);
+    setIsVoiceModeActive(false);
+    if (busyRef.current) void handleStop();
+  };
+
+  /* A new turn starts with no captions; the last answer's words are gone. */
   useEffect(() => {
-    const api = (window as any).sakhi;
-    if (!api?.onToggleVoice) return;
-    return api.onToggleVoice(() => {
-      setIsVoiceModeActive(v => !v);
-    });
+    if (!session.active) return;
+    captions.current = { turn: -1, list: [] };
+    (window as any).sakhi?.updateWidget?.({ say: [] });
+  }, [session.active]);
+
+  /**
+   * Turn other audio down while the user talks to Sakhi, and while she
+   * answers — from the moment she is called until the request is sent, again
+   * whenever speech is heard, and while her reply plays. Music under a voice
+   * is what made "Feel" come out as "field". Released a moment after, so the
+   * volume does not pump between words.
+   */
+  const [awaitingRequest, setAwaitingRequest] = useState(false);
+  useEffect(() => { setAwaitingRequest(isVoiceModeActive); }, [isVoiceModeActive]);
+  useEffect(() => { if (call.heard) setAwaitingRequest(false); }, [call.heard]);
+  const wantDuck = isVoiceModeActive && (awaitingRequest || call.hearing || call.state === 'speaking' || call.state === 'interrupted');
+  const ducked = useRef(false);
+  useEffect(() => {
+    const send = (on: boolean) => {
+      if (ducked.current === on) return;
+      ducked.current = on;
+      void fetch(`${API_BASE}/api/audio/duck`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ on }),
+      }).catch(() => {});
+    };
+    if (wantDuck) { send(true); return; }
+    const t = window.setTimeout(() => send(false), 700);
+    return () => window.clearTimeout(t);
+  }, [wantDuck]);
+  useEffect(() => () => {
+    if (ducked.current) void fetch(`${API_BASE}/api/audio/duck`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"on":false}' }).catch(() => {});
   }, []);
 
   /**
@@ -1840,24 +2110,41 @@ export const App = () => {
   const toolsRunning = Object.values(session.tools).some((t) => t.status === 'running');
   useEffect(() => {
     lastActivity.current = Date.now();
-  }, [call.state, call.partial, call.heard, session.response, session.active, toolsRunning, session.permissions.length]);
+    /* Not on live captions: a TV or a song in the room produces those all the
+       time, and used to keep a finished call open — and listening — forever. */
+  }, [call.state, call.heard, session.response, session.active, toolsRunning, session.permissions.length]);
   useEffect(() => {
     if (!isVoiceModeActive) return;
     const t = window.setInterval(() => {
+      const since = Date.now() - lastActivity.current;
+      /* Someone mid-sentence holds the call open — but not for ever: speech
+         that never turns into a request (a TV, a song) is background. */
+      const talking = (call.hearing || Boolean(call.partial)) && since < 25_000;
       const quiet =
         (call.state === 'idle' || call.state === 'listening') &&
-        !call.partial &&
+        !talking &&
         !session.active &&
         !toolsRunning &&
-        !session.permissions.length;
-      if (quiet && Date.now() - lastActivity.current >= IDLE_MS) {
-        void (window as any).sakhi?.hideWidget?.();
+        !session.permissions.length && !session.clarify;
+      if (quiet && since >= IDLE_MS) {
+        /* The call ends; the island folds back to its resting pill. */
         setIsVoiceModeActive(false);
       }
     }, 500);
     return () => window.clearInterval(t);
-  }, [isVoiceModeActive, call.state, call.partial, session.active, toolsRunning, session.permissions.length]);
+  }, [isVoiceModeActive, call.state, call.partial, call.hearing, session.active, toolsRunning, session.permissions.length, session.clarify]);
 
+  /**
+   * Get out of the way when Sakhi opens something.
+   *
+   * Asked to open YouTube she launched the browser BEHIND her own maximised
+   * window, so the thing the user asked for was invisible and the request
+   * looked like it had failed. On a tool that raised a window she minimises
+   * and hands presence to the floating widget — still listening, still
+   * interruptible, no longer covering the screen.
+   *
+   * Only under Electron; in a browser tab `window.sakhi` does not exist.
+   */
   const stoodDownFor = useRef<string | null>(null);
   useEffect(() => {
     const api = (window as any).sakhi;
@@ -1901,66 +2188,135 @@ export const App = () => {
     const api = (window as any).sakhi;
     if (!api) return;
 
-    /* The widget is the assistant's presence OUTSIDE the app. While the
-       window has focus the overlay already shows the orb, so a second one
-       floating over it is just a duplicate. It appears when focus leaves and
-       goes away when it comes back. */
-    if (!isVoiceModeActive) {
-      void api.hideWidget?.();
-      return;
-    }
-
-    const show = () => void api.showWidget?.();
-    const hide = () => void api.hideWidget?.();
-
-    /* Called by name from another app: the overlay IS the conversation,
-       wherever the user is, until it goes idle. */
-    if (voiceOrigin === 'wake') {
-      show();
-      return;
-    }
-
-    // document.hasFocus() covers the case where the app was already in the
-    // background when voice mode opened.
-    if (document.hasFocus()) hide(); else show();
-
-    window.addEventListener('blur', show);
-    window.addEventListener('focus', hide);
-    return () => {
-      window.removeEventListener('blur', show);
-      window.removeEventListener('focus', hide);
+    /* The island rests at the top of the screen for as long as Sakhi runs —
+       a black pill with voice, the logo and chat. The one place it steps
+       aside is Sakhi's own full-screen voice view, which would make it a
+       second copy of the same call. */
+    const inAppCall = isVoiceModeActive && voiceOrigin !== 'wake' && !widgetTyping;
+    const apply = () => {
+      if (inAppCall && document.hasFocus()) void api.hideWidget?.();
+      else void api.showWidget?.();
     };
-  }, [isVoiceModeActive, voiceOrigin]);
+    apply();
+    window.addEventListener('blur', apply);
+    window.addEventListener('focus', apply);
+    return () => {
+      window.removeEventListener('blur', apply);
+      window.removeEventListener('focus', apply);
+    };
+  }, [isVoiceModeActive, voiceOrigin, widgetTyping]);
+
+  /**
+   * What Sakhi is doing right now, in a few words, for the island's status:
+   * the running step's own message ("Reading your screen", "Opening
+   * Spotify"), else the planner's stage, else nothing (the state says it).
+   */
+  const doing = useMemo(() => {
+    const computer = session.computerUse;
+    if (session.active && computer && !['COMPLETED', 'FAILED', 'CANCELLED'].includes(computer.state)) return computer.message;
+    const running = Object.values(session.tools)
+      .filter((t) => t.status === 'running')
+      .sort((a, b) => b.startedAt - a.startedAt)[0];
+    /* Only steps that say what is being done. How the turn is being set up —
+       choosing a model, counting tools, picking who handles it — is not news. */
+    const stage = [...session.stages].reverse().find((st) =>
+      !['Understanding Request', 'Analyzing Context', 'Selecting Model', 'Preparing Tools', 'Selecting Agent', 'Planning', 'Completed'].includes(st.stage) &&
+      !/tools? available|who should handle|breaking this into steps|^on it$/i.test(st.description ?? ''));
+    const raw = running?.message || running?.title || (session.active ? stage?.description : '') || '';
+    return raw
+      .replace(/^[A-Z][\w ]* agent\s+[—-]\s+/, '')
+      .replace(/[.…]+$/, '')
+      .trim()
+      .slice(0, 60);
+  }, [session.tools, session.stages, session.active, session.computerUse]);
 
   useEffect(() => {
     const api = (window as any).sakhi;
-    if (!api?.updateWidget || !isVoiceModeActive) return;
+    if (!api?.updateWidget) return;
+    /* Nothing open: the island rests. */
+    const showQuestion = session.clarify && !session.active && session.clarify.question !== widgetQuestionClosed;
+    if (!isVoiceModeActive && !widgetTyping && !showQuestion) {
+      api.updateWidget({ active: false, mode: 'voice', state: 'idle', level: 0, say: [], partial: '', you: '', sakhi: '', ask: null, agent: undefined, isDark: applied === 'dark' });
+      return;
+    }
 
-    const lastUser = [...messages].reverse().find((m) => m.sender === 'user');
-    const lastBot = [...messages].reverse().find((m) => m.sender === 'assistant');
-
+    /* Only the overlay's own exchange. The typed chat's last question and
+       answer used to show here as if they had just been said. */
+    const voice = isVoiceModeActive;
+    const you = voice ? call.heard || '' : widgetAsked;
+    /* Typing has no call to report on, so the state comes off the session. */
+    const typedState = session.permissions.length ? 'waiting_permission'
+      : session.active ? (voiceActivity ?? 'thinking') : 'idle';
     api.updateWidget({
-      state: call.state,
+      active: true,
+      mode: voice ? 'voice' : 'text',
+      state: voice ? call.state : typedState,
       /* The words being spoken right now — the live transcript. */
-      partial: call.partial ?? '',
-      you: call.heard || lastUser?.text || '',
-      /* The reply as it streams, falling back to the last finished one. */
-      sakhi: session.response || lastBot?.text || '',
+      partial: voice ? call.partial ?? '' : '',
+      you,
+      sakhi: you ? session.response || '' : '',
       agent: session.agent && session.agent !== 'planner' ? session.agent : undefined,
       isDark: applied === 'dark',
+      doing,
+      /* The island says it in words when trust is what is holding things up,
+         or when the last action was refused rather than done. */
+      trust: trust?.state === 'AUTHENTICATION_REQUIRED' ? 'Verify it’s you — open Sakhi'
+        : trust?.state === 'LOCKED' ? 'Locked'
+        : session.permissions[0]?.ownerAuth ? 'Needs your PIN'
+        : trust?.state === 'GUEST_SESSION' && !doing ? 'Guest mode'
+        : undefined,
+      /* A question back ("which Chrome profile?"): the island asks it with
+         its options, side by side. */
+      ask: showQuestion && session.clarify
+        ? { question: session.clarify.question, choices: session.clarify.choices, upload: session.clarify.upload, fields: session.clarify.fields, setup: session.clarify.setup }
+        : null,
     });
-  }, [isVoiceModeActive, call.state, call.partial, call.heard, session.response, session.agent, messages, applied]);
+  }, [isVoiceModeActive, widgetTyping, widgetAsked, widgetQuestionClosed, call.state, call.partial, call.heard, session.response, session.active, session.permissions.length, voiceActivity, session.agent, messages, applied, doing, session.clarify, trust?.state, session.permissions[0]?.ownerAuth]);
 
   /* The overlay's chat box and close button, forwarded by the main process. */
   useEffect(() => {
     const api = (window as any).sakhi;
     if (!api?.onWidgetChat) return;
-    const offChat = api.onWidgetChat((text: string) => {
+    const offChat = api.onWidgetChat((text: string, files?: Omit<Attachment, 'kind'>[]) => {
       lastActivity.current = Date.now();
-      void handleSendMessage(text);
+      setWidgetTyping(true);
+      setIsVoiceModeActive(false);
+      setWidgetAsked(text);
+      void handleSendMessage(text, files?.map(file => ({ ...file, kind: 'file' })));
     });
-    const offDismiss = api.onWidgetDismiss?.(() => setIsVoiceModeActive(false));
-    return () => { offChat?.(); offDismiss?.(); };
+    /* Clicked into the chat box: stop listening, keep the overlay. The last
+       spoken exchange stays on the card until something is typed. */
+    const offTyping = api.onWidgetTyping?.(() => {
+      setWidgetAsked(lastHeard.current);
+      setWidgetTyping(true);
+      setIsVoiceModeActive(false);
+    });
+    const offDismiss = api.onWidgetDismiss?.(() => {
+      setWidgetQuestionClosed(session.clarify?.question || '');
+      setWidgetTyping(false);
+      setIsVoiceModeActive(false);
+    });
+    /* The island's pause: "I'm done" — send what was said now. Nothing said
+       yet means the user is simply stopping, so the call ends. */
+    const offFinish = api.onWidgetFinish?.(() => {
+      lastActivity.current = Date.now();
+      if (!finishRef.current()) {
+        setWidgetTyping(false);
+        setIsVoiceModeActive(false);
+      }
+    });
+    /* The overlay's Voice button: listen again, from chat mode or idle. */
+    const offVoice = api.onWidgetVoice?.(() => {
+      lastActivity.current = Date.now();
+      if (!voiceActiveRef.current) summonRef.current();
+      else setWidgetTyping(false);
+    });
+    /* The island's stop: like saying "stop" — she goes quiet, anything
+       running is cancelled, and she stops listening. */
+    const offStop = api.onWidgetStop?.(() => {
+      void endCallRef.current();
+    });
+    return () => { offChat?.(); offTyping?.(); offDismiss?.(); offVoice?.(); offFinish?.(); offStop?.(); };
   });
 
   /* A call reads the answer straight off the event stream as it arrives — see
@@ -2021,7 +2377,6 @@ export const App = () => {
   const handleStop = async () => {
     if (!pendingTurn.current && !isSending) return;
     stopped.current = true;
-    await cancelChat(requestId.current ?? undefined);
 
     /* The backend always emits response.completed on cancel, and that is what
        closes the turn. This is the belt-and-braces path for the case where the
@@ -2036,11 +2391,47 @@ export const App = () => {
         setForceIdle(true);
       }
     }, 2500);
+    await cancelChat(requestId.current ?? undefined);
   };
 
-  const handlePermission = async (id: string, granted: boolean, remember: boolean) => {
-    await postPermission(id, granted, remember);
+  /**
+   * Answers an approval card. Resolves false when the answer was not taken.
+   *
+   * A card marked owner-only is approved with the PIN, typed into Sakhi's own
+   * dialog; the proof it yields is good for that one card. A spoken "yes" is
+   * passed along with the utterance it came from, and the backend decides
+   * whether that voice may approve — when it may not, the card stays up.
+   */
+  const handlePermission = async (
+    id: string, granted: boolean, remember: boolean,
+    how?: { via: 'voice'; utteranceId?: string; said?: string }
+  ): Promise<boolean> => {
+    const ask = session.permissions.find((p) => p.id === id);
+    let proof: string | undefined;
+    if (granted && ask?.ownerAuth && !how) {
+      proof = (await askPin({
+        purpose: `approval:${id}`, title: 'Approve as the owner', confirmLabel: 'Approve',
+        detail: 'This one needs your PIN. It approves this action once, and nothing else.',
+        quote: ask.effect ?? ask.reason,
+      })) ?? undefined;
+      if (!proof) return false;
+    }
+    const r = await postPermission(id, granted, remember, how ?? { via: 'click', proof });
+    if (!r.ok && r.needsOwner) {
+      push({ id: `own-${Date.now()}`, timestamp: Date.now(), type: 'notification', payload: { level: 'warn', message: r.error ?? 'That needs the owner.' } } as any);
+    }
+    return r.ok;
   };
+
+  /* A request released from somewhere other than the composer — the Security
+     panel's "Verify and run" — is still a turn in this conversation. */
+  useEffect(() => {
+    const begin = () => { setTurnStartedAt(Date.now()); setIsSending(true); setForceIdle(false); stopped.current = false; pendingTurn.current = true; };
+    const abort = () => { pendingTurn.current = false; setIsSending(false); };
+    window.addEventListener('sakhi:turn-starting', begin);
+    window.addEventListener('sakhi:turn-aborted', abort);
+    return () => { window.removeEventListener('sakhi:turn-starting', begin); window.removeEventListener('sakhi:turn-aborted', abort); };
+  }, []);
 
   const dismissNotice = (id: string) => {
     // Notices live in the reducer, so they are cleared by an event like
@@ -2093,7 +2484,8 @@ export const App = () => {
           surface wants a line and nothing else. */}
       <ShineBorder
         className="composer-shine"
-        shineColor={["#F9A8D4", "#FFFFFF", "#7DD3FC"]}
+        shineColor={outline ?? ["#F9A8D4", "#FFFFFF", "#7DD3FC"]}
+        style={outline ? undefined : { display: 'none' }}
         borderRadius={32}
         borderWidth={1}
         duration={9}
@@ -2113,6 +2505,7 @@ export const App = () => {
       {/* The hint row that used to sit here explained the routing —
           which is machinery, not something the person typing needs
           to act on, and it pushed the field down the bar. */}
+      <AttachmentChips items={attachments} onRemove={(id) => setAttachments((prev) => prev.filter((a) => a.id !== id))} />
       <div className="cv-input-stack">
         {!dictation.recording && (
           <textarea
@@ -2142,6 +2535,10 @@ export const App = () => {
           webSearch={webSearch}
           onToggleWebSearch={setWebSearch}
           onOpenSettings={() => setActiveTab('Settings')}
+          onOpenIntegrations={() => setActiveTab('Integrations')}
+          getTranscript={() => transcriptOf(messages)}
+          imageMode={imageMode}
+          onImageMode={setImageMode}
         />
 
         {/* Mode chip. Deep research is the one mode with a real
@@ -2213,7 +2610,7 @@ export const App = () => {
                 className="btn-send"
                 type="button"
                 onClick={() => handleSendMessage()}
-                disabled={!chatInput.trim()}
+                disabled={!chatInput.trim() && !attachments.length}
                 aria-label="Send message"
               >
                 <SendHorizontal size={18} strokeWidth={1.5} aria-hidden="true" />
@@ -2269,8 +2666,14 @@ export const App = () => {
       voiceActive={isVoiceModeActive}
       onToggleVoice={() => setIsVoiceModeActive(!isVoiceModeActive)}
       onAttach={(a) => setAttachments((prev) => [...prev, ...a])}
+      attachments={attachments}
+      onRemoveAttachment={(id) => setAttachments((prev) => prev.filter((a) => a.id !== id))}
+      onOpenIntegrations={() => setActiveTab('Integrations')}
+      getTranscript={() => transcriptOf(messages)}
       webSearch={webSearch}
       onToggleWebSearch={setWebSearch}
+      imageMode={imageMode}
+      onImageMode={setImageMode}
       onOpenSettings={() => setActiveTab('Settings')}
       activeProject={threadKey !== 'global' ? activeProject : null}
       /* A contextual thread is filed against the conversation the
@@ -2315,6 +2718,8 @@ export const App = () => {
           onOpenSettings={openSettings}
           collapsed={sidebarCollapsed}
           onToggleCollapse={setSidebarCollapsed}
+          profile={userProfile}
+          onOpenProfile={() => setProfileModalOpen(true)}
         />
 
         <main className="app-main-panel">
@@ -2399,41 +2804,13 @@ export const App = () => {
               tasks={plannerTasks}
               selectedId={plannerSelected}
               onSelect={setPlannerSelected}
-              onEdit={(id, patch) =>
-                setPlannerTasks((ts) => ts.map((t) => (t.id === id ? { ...t, ...patch } : t)))
-              }
-              onToggle={(id) =>
-                setPlannerTasks((ts) =>
-                  ts.map((t) =>
-                    t.id === id
-                      ? { ...t, status: t.status === 'Completed' ? 'In Progress' : 'Completed' }
-                      : t
-                  )
-                )
-              }
-              userName="Surya"
-              onAdd={(title, dueISO) =>
-                setPlannerTasks((ts) => [
-                  ...ts,
-                  {
-                    id: `t${Date.now()}`,
-                    title,
-                    description: '',
-                    status: 'Not Started',
-                    priority: 'Medium',
-                    category: 'Personal',
-                    project: 'Sakhi',
-                    /* A slot click supplies the exact time. Otherwise it
-                       defaults to later today so the task lands on the grid
-                       rather than vanishing into an unscheduled pile. */
-                    dueDate: dueISO ?? new Date(Date.now() + 3 * 3600_000).toISOString(),
-                    estimatedTime: '1h',
-                    subtasks: [],
-                    dependencies: [],
-                    notes: '',
-                  },
-                ])
-              }
+              onEdit={(id, patch) => { void editPlannerTask(workspace, id, patch).catch(() => {}); }}
+              onToggle={(id) => {
+                const t = plannerTasks.find((x) => x.id === id);
+                if (t) void editPlannerTask(workspace, id, { status: t.status === 'Completed' ? 'In Progress' : 'Completed' }).catch(() => {});
+              }}
+              userName={userProfile.nickname || userProfile.name}
+              onAdd={(title, dueISO) => { void addPlannerTask(workspace, title, dueISO).catch(() => {}); }}
             />
           ) : activeTab === 'Projects' ? (
             <ProjectsView
@@ -2465,6 +2842,8 @@ export const App = () => {
                 handleSendMessage(prompt);
               }}
             />
+          ) : activeTab === 'Library' ? (
+            <LibraryView />
           ) : activeTab === 'Remote' ? (
             <RemoteView />
           ) : activeTab === 'Chat' ? (
@@ -2488,6 +2867,7 @@ export const App = () => {
             <AgentsSectionView initialSection="tools" />
           ) : activeTab === 'Agents' ? (
             <AgentsView
+              onOpenLogs={() => setActiveTab('Logs')}
               onTry={(name, prompt) => {
                 /* Straight into a chat addressed to the agent, cursor after
                    its name, ready for the request — or with a suggested
@@ -2501,6 +2881,10 @@ export const App = () => {
             /* Sakhi Connect lives here: the phones paired to this workspace,
                what each may do to this computer, and what they have done. */
             <DevicesView />
+          ) : activeTab === 'Logs' ? (
+            /* The security gateway's record of what the agents tried. Reached
+               from the profile panel; local to this device. */
+            <SecurityLogView />
           ) : activeTab === 'Integrations' ? (
             <IntegrationsSectionView />
           ) : activeTab === 'Automations' ? (
@@ -2517,7 +2901,7 @@ export const App = () => {
                     {/* Read off the clock. This said "Good afternoon" at
                         every hour of the day, including 3am. */}
                     <span className="g-light">{greeting},</span>{' '}
-                    <span className="g-bold">Surya</span>
+                    <span className="g-bold">{userProfile.nickname || userProfile.name}</span>
                   </h1>
                   <h2 className="greeting-line-2">
                     <span className="g-light">What would you like to</span>{' '}
@@ -2682,6 +3066,10 @@ export const App = () => {
           </div>
         </div>
       )}
+      {/* The one place a PIN is typed: Sakhi's own dialog, never the chat box. */}
+      <PinHost />
+      {/* Guest Voice Mode or a lock is never a hidden state. */}
+      <TrustBanner status={trust} refresh={() => void refreshTrust()} />
       {/* Voice AI Agent Full Overlay Screen (Triggered by wake words "Hey Feter", "Sakhi" or mic button) */}
       <VoiceAgentOverlay
         isOpen={isVoiceModeActive && voiceOrigin !== 'wake'}
@@ -2707,6 +3095,20 @@ export const App = () => {
           text: m.text,
           live: m.sender === 'assistant' && busy && m.id === messages[messages.length - 1]?.id,
         }))}
+      />
+
+      {pairingOpen ? <SakhiConnect onClose={() => setPairingOpen(false)} /> : null}
+
+      <ProfileModal
+        isOpen={profileModalOpen}
+        onClose={() => setProfileModalOpen(false)}
+        initialProfile={userProfile}
+        onSave={(updated) => {
+          setUserProfile(updated);
+          try {
+            localStorage.setItem('sakhi.user.profile', JSON.stringify(updated));
+          } catch {}
+        }}
       />
 
     </div>

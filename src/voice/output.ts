@@ -74,8 +74,13 @@ export class AudioSink {
     if (ctx.state === 'suspended') await ctx.resume().catch(() => {});
   }
 
-  push(pcm: Float32Array, rate: number): void {
-    if (!pcm.length) return;
+  /**
+   * Queues samples right behind whatever is already scheduled. Returns when
+   * they will be heard — as wall-clock milliseconds, so another window can
+   * line captions up with the voice — and for how long.
+   */
+  push(pcm: Float32Array, rate: number): { at: number; ms: number } | null {
+    if (!pcm.length) return null;
     const ctx = this.ensure();
 
     const buf = ctx.createBuffer(1, pcm.length, rate);
@@ -98,6 +103,7 @@ export class AudioSink {
       this.live.delete(src);
       if (!this.live.size) this.onDrained?.();
     };
+    return { at: Date.now() + (at - ctx.currentTime) * 1000, ms: buf.duration * 1000 };
   }
 
   /** Cuts everything immediately. The basis of barge-in. */
@@ -224,11 +230,34 @@ export function takeSentences(buffer: string, flush = false): { ready: string[];
 
 /* ─── THE PIPELINE ────────────────────────────────────────────────── */
 
+/**
+ * One spoken sentence and when it is heard, so its words can be typed out in
+ * step with the voice. Sent when its audio is first queued (with a length
+ * estimated from the text), and again with the real length once the whole
+ * sentence has been synthesised.
+ */
+export interface SpokenCaption {
+  /** Which reply this belongs to — a new one starts on every begin() or stop(). */
+  turn: number;
+  /** Its place in that reply, from 0. */
+  n: number;
+  text: string;
+  /** Wall-clock ms at which its audio starts. */
+  at: number;
+  /** How long it plays, in ms. */
+  ms: number;
+}
+
+/** Roughly how long a sentence takes to say, before its audio is all in. */
+const estimateMs = (text: string, speed = 1) => (text.length / 15) * 1000 / Math.max(0.5, speed);
+
 export interface VoiceOutputOptions {
   voice?: string;
   speed?: number;
   /** Called with each sentence as its audio is queued, for captions. */
   onSentence?: (text: string) => void;
+  /** Each sentence with its timing, for captions typed in step with the voice. */
+  onCaption?: (caption: SpokenCaption) => void;
   /** True while audio is playing or synthesis is in flight. */
   onSpeakingChange?: (speaking: boolean) => void;
   onError?: (err: Error) => void;
@@ -241,6 +270,7 @@ export class VoiceOutput {
   private draining = false;
   private closed = true;
   private inflight: AbortController | null = null;
+  private cancelSystemSpeech: (() => void) | null = null;
   /**
    * Bumped by `stop()`. Every async step checks it before touching state, so
    * audio decoded for an abandoned turn can never reach the speakers — the
@@ -248,6 +278,8 @@ export class VoiceOutput {
    */
   private generation = 0;
   private speakingFlag = false;
+  /** Sentences captioned so far in this generation. */
+  private captioned = 0;
 
   constructor(private opts: VoiceOutputOptions = {}) {
     this.sink.onDrained = () => {
@@ -274,6 +306,14 @@ export class VoiceOutput {
   /** Begin a fresh utterance. Anything still playing is abandoned. */
   begin(): void {
     this.stop();
+    this.closed = false;
+  }
+
+  /**
+   * Keep talking after what is already queued, without cutting it: a reply
+   * that follows a quick "On it, boss" carries on from it.
+   */
+  carryOn(): void {
     this.closed = false;
   }
 
@@ -311,12 +351,15 @@ export class VoiceOutput {
    */
   stop(): void {
     this.generation++;
+    this.captioned = 0;
     this.closed = true;
     this.buffer = '';
     this.queue = [];
     this.draining = false;
     this.inflight?.abort();
     this.inflight = null;
+    this.cancelSystemSpeech?.();
+    this.cancelSystemSpeech = null;
     this.sink.stop();
     this.setSpeaking(false);
   }
@@ -356,13 +399,14 @@ export class VoiceOutput {
   private async synthesise(text: string, caption: string, mine: number): Promise<void> {
     const ac = new AbortController();
     this.inflight = ac;
+    let receivedAudio = false;
 
     try {
       const res = await fetch(`${API_BASE}/api/tts/stream`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ text, voice: this.opts.voice, speed: this.opts.speed }),
-        signal: ac.signal,
+        signal: AbortSignal.any([ac.signal, AbortSignal.timeout(60_000)]),
       });
 
       if (!res.ok || !res.body) {
@@ -373,6 +417,10 @@ export class VoiceOutput {
       const decoder = new TextDecoder();
       let pending = '';
       let announced = false;
+      /* When this sentence starts being heard, and how much of it is queued. */
+      let startsAt = 0;
+      let heardMs = 0;
+      const n = this.captioned++;
 
       for (;;) {
         const { done, value } = await reader.read();
@@ -396,16 +444,70 @@ export class VoiceOutput {
           if (msg.done || !msg.pcm || !msg.rate) continue;
           if (this.generation !== mine) return;
 
-          this.sink.push(decodeInt16(msg.pcm), msg.rate);
+          const placed = this.sink.push(decodeInt16(msg.pcm), msg.rate);
+          if (placed) {
+            receivedAudio = true;
+            heardMs += placed.ms;
+            if (!startsAt) {
+              startsAt = placed.at;
+              this.opts.onCaption?.({ turn: mine, n, text: caption, at: startsAt, ms: Math.max(heardMs, estimateMs(caption, this.opts.speed)) });
+            }
+          }
           if (!announced) { announced = true; this.opts.onSentence?.(caption); }
         }
       }
+      /* All of it is in: now the length is known, not guessed. */
+      if (startsAt && this.generation === mine) {
+        this.opts.onCaption?.({ turn: mine, n, text: caption, at: startsAt, ms: heardMs });
+      }
+      if (!receivedAudio && this.generation === mine) throw new Error('The speech engine returned no audio.');
     } catch (e) {
       if ((e as Error).name === 'AbortError' || this.generation !== mine) return;
-      this.opts.onError?.(e as Error);
+      if (!receivedAudio && typeof window.speechSynthesis !== 'undefined') {
+        this.opts.onError?.(new Error('Using the system voice while the speech engine is unavailable.'));
+        // Let previously queued model audio finish before the system voice
+        // begins; the two playback engines cannot share an audio schedule.
+        if (this.sink.queuedSeconds > 0) await new Promise<void>(resolve => {
+          const finish = () => { clearTimeout(timer); ac.signal.removeEventListener('abort', finish); resolve(); };
+          const timer = setTimeout(finish, this.sink.queuedSeconds * 1000);
+          ac.signal.addEventListener('abort', finish, { once: true });
+        });
+        await this.speakWithSystemVoice(text, caption, mine);
+      } else this.opts.onError?.(e as Error);
     } finally {
       if (this.inflight === ac) this.inflight = null;
     }
+  }
+
+  private async speakWithSystemVoice(text: string, caption: string, mine: number): Promise<void> {
+    if (this.generation !== mine) return;
+    await new Promise<void>((resolve) => {
+      const utterance = new SpeechSynthesisUtterance(text);
+      utterance.rate = this.opts.speed || 1;
+      utterance.lang = 'en-US';
+      const n = this.captioned++;
+      let started = 0;
+      let timer: ReturnType<typeof setTimeout>;
+      const finish = () => {
+        clearTimeout(timer);
+        if (this.cancelSystemSpeech === cancel) this.cancelSystemSpeech = null;
+        if (started && this.generation === mine)
+          this.opts.onCaption?.({ turn: mine, n, text: caption, at: started, ms: Date.now() - started });
+        resolve();
+      };
+      const cancel = () => { window.speechSynthesis.cancel(); finish(); };
+      this.cancelSystemSpeech = cancel;
+      utterance.onstart = () => {
+        if (this.generation !== mine) { cancel(); return; }
+        started = Date.now();
+        this.opts.onSentence?.(caption);
+        this.opts.onCaption?.({ turn: mine, n, text: caption, at: started, ms: estimateMs(caption, this.opts.speed) });
+      };
+      utterance.onend = finish;
+      utterance.onerror = () => { this.opts.onError?.(new Error('The system voice could not play this sentence.')); finish(); };
+      timer = setTimeout(cancel, 60_000);
+      window.speechSynthesis.speak(utterance);
+    });
   }
 }
 

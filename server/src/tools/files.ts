@@ -1,7 +1,9 @@
-import { readFile, writeFile, appendFile, readdir, mkdir, stat } from 'node:fs/promises';
+import { writeFile, appendFile, readdir, mkdir, stat } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import type { ToolContext } from './registry.js';
+import { extractDocument, toReadResult } from './extract.js';
+import { visionOcr } from './documentOcr.js';
 
 /**
  * File access, confined to one directory.
@@ -88,16 +90,12 @@ export async function runFiles(args: FilesArgs, ctx: ToolContext): Promise<strin
       }
 
       case 'read': {
+        /* By what the file is: a PDF or Word file in the workspace is
+           parsed for its text rather than decoded as if it were text. */
         ctx.progress(50, `Reading ${shown}…`);
-        const text = await readFile(target, 'utf8');
-        ctx.progress(100, 'Read.');
-        return JSON.stringify({
-          success: true,
-          path: shown,
-          content: text.slice(0, MAX_READ),
-          truncated: text.length > MAX_READ,
-          length: text.length,
-        });
+        const doc = await extractDocument(target, { signal: ctx.signal, maxChars: MAX_READ, ocr: visionOcr(ctx) });
+        ctx.progress(100, doc.ok ? 'Read.' : 'Could not be read.');
+        return JSON.stringify(toReadResult(doc, shown, target));
       }
 
       case 'write':

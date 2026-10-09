@@ -1,170 +1,878 @@
-/* The floating widget. The window is transparent; only the card and the bar
-   paint. Backdrop blur cannot reach the desktop from inside a transparent
-   window, so the surfaces are near-opaque rather than glass that would show
-   the app behind it too sharply to read over. */
+/* Sakhi's island: a black rounded pill floating over every app, wherever it
+   was dragged to. Its shape is one SVG path drawn by DesktopWidget.tsx, sized
+   to the island frame by frame; the moving outline is the chat box's sweep,
+   masked to that same path. The window is transparent and click-through. */
 
-html, body, #root { background: transparent !important; overflow: hidden; margin: 0; }
+/* Scoped to the widget window (main.tsx marks it) — this sheet ships with the
+   whole app. color-scheme is reset because a dark scheme makes Chromium paint
+   the page canvas grey even inside a transparent window. */
+html[data-sakhi-widget], html[data-sakhi-widget] body, html[data-sakhi-widget] #root {
+  background: transparent !important; overflow: hidden; margin: 0; color-scheme: normal !important;
+}
 
-.dw-root {
-  --dw-surface: rgba(18, 18, 22, 0.92);
-  --dw-edge: rgba(255, 255, 255, 0.12);
-  --dw-text: #f5f5f7;
-  --dw-text-2: #a1a1aa;
-  --dw-text-3: #71717a;
-  --dw-field: rgba(255, 255, 255, 0.06);
-  --dw-ease: cubic-bezier(0.23, 1, 0.32, 1);
+/* The sweep's angle has to be a registered <angle> to be animatable. */
+@property --di-angle {
+  syntax: '<angle>';
+  inherits: false;
+  initial-value: 0deg;
+}
 
+.di-root {
+  /* A real spring — overshoots a little and settles — sampled for CSS. The
+     island grows, shrinks and opens on it, like a phone's island does. */
+  --di-spring: linear(0, 0.006, 0.025 2.8%, 0.101 6.1%, 0.539 18.9%, 0.721 25.3%, 0.849 31.5%, 0.937 38.1%, 0.968 41.8%, 0.991 45.7%, 1.006 50.1%, 1.015 55%, 1.017 63.9%, 1.001 85.9%, 1);
+  --di-bounce: linear(0, 0.004, 0.016, 0.035, 0.063 9.1%, 0.141 13.6%, 0.25 18.2%, 0.391, 0.563, 0.765, 1 36.4%, 0.946 40.9%, 0.908, 0.89 47.7%, 0.885, 0.89, 0.908, 0.946 61.4%, 1 68.2%, 0.982, 0.976 77.3%, 0.982, 1 86.4%, 0.996, 1);
+  --di-ease: cubic-bezier(0.23, 1, 0.32, 1);
+  position: relative;
   width: 100vw;
   height: 100vh;
-  box-sizing: border-box;
   display: flex;
-  flex-direction: column;
-  align-items: stretch;
-  justify-content: flex-end;
-  gap: 10px;
+  justify-content: center;
+  align-items: flex-start;
+  /* The island floats this far inside its window (main.cjs ISLAND_PAD). */
   padding: 12px;
+  box-sizing: border-box;
   font-family: ui-rounded, "SF Pro Rounded", "SF Pro Rounded Web", "Nunito", system-ui, sans-serif;
-  color: var(--dw-text);
+  color: #f2f2f7;
   -webkit-font-smoothing: antialiased;
   user-select: none;
 }
 
-.dw-light {
-  --dw-surface: rgba(255, 255, 255, 0.95);
-  --dw-edge: rgba(0, 0, 0, 0.1);
-  --dw-text: #0a0a0a;
-  --dw-text-2: #52525b;
-  --dw-text-3: #8a8a93;
-  --dw-field: rgba(0, 0, 0, 0.04);
-}
+/* Where it sits decides which way it faces: lined up with its side, and on
+   the bottom half of the screen the card opens upward. */
+.di-root.side-left { justify-content: flex-start; }
+.di-root.side-right { justify-content: flex-end; }
+.di-root.side-bottom { align-items: flex-end; }
 
-/* ─── Live transcript card ─── */
-.dw-card {
-  max-height: 200px;
-  overflow-y: auto;
-  scrollbar-width: none;
-  padding: 14px 18px;
-  border-radius: 22px;
-  background: var(--dw-surface);
-  border: 1px solid var(--dw-edge);
-  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.45);
-  opacity: 0;
-  transform: translateY(8px) scale(0.98);
+/* ─── The island (its frame; the SVG draws the body) ─── */
+.di-island {
+  --lv: 0;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  width: 184px;
+  cursor: grab;
+  transition: width 620ms var(--di-spring), transform 420ms var(--di-spring);
+  animation: di-in 700ms var(--di-bounce);
+}
+.di-root.side-bottom .di-island { flex-direction: column-reverse; }
+.di-island.is-dragging { cursor: grabbing; }
+.di-island.is-dragging * { cursor: grabbing !important; }
+.di-island.is-listen, .di-island.is-work, .di-island.is-note { width: 300px; }
+.di-island.is-speak { width: 350px; }
+.di-island.is-open { width: 468px; }
+.di-island.is-ask { width: 508px; }
+@keyframes di-in {
+  from { transform: scale(0.5); opacity: 0; }
+  30% { opacity: 1; }
+  to { transform: none; opacity: 1; }
+}
+/* A press gives a little, the way a real button does. */
+.di-island:active:not(.is-dragging) { transform: scale(0.97); }
+
+.di-shape {
+  position: absolute;
+  top: 0;
+  z-index: 0;
+  overflow: visible;
   pointer-events: none;
-  transition: opacity 240ms var(--dw-ease), transform 320ms var(--dw-ease);
 }
-.dw-card::-webkit-scrollbar { display: none; }
-.dw-card.is-shown { opacity: 1; transform: none; pointer-events: auto; }
+/* A soft, close shadow — it lifts the island off the page without a halo. */
+.di-fill { fill: #000; filter: drop-shadow(0 4px 10px rgba(0, 0, 0, 0.32)) drop-shadow(0 1px 2px rgba(0, 0, 0, 0.25)); }
+.di-rim { fill: none; stroke: rgba(255, 255, 255, 0.13); stroke-width: 1; transition: opacity 320ms var(--di-ease); }
+.di-island.has-glow .di-rim { opacity: 0.4; }
 
-.dw-you,
-.dw-sakhi {
-  margin: 0;
-  font-size: 15px;
-  line-height: 1.5;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
+/* The moving outline. A conic gradient — pink, white, blue, then a dark gap —
+   turns about the island's centre, and the outline path is its mask, so it
+   reads as one lit line flowing around the island and into the screen edge.
+   Under it, the same light through a wider, blurred mask: a soft glow that
+   swells with the voice (--lv). */
+.di-sweep {
+  position: absolute;
+  top: 0;
+  z-index: 0;
+  pointer-events: none;
+  background: conic-gradient(from var(--di-angle) at 50% 50%,
+    transparent 0deg, var(--o1, #f9a8d4) 40deg, var(--o2, #ffffff) 150deg, var(--o3, #7dd3fc) 260deg, transparent 300deg);
+  -webkit-mask-size: 100% 100%;
+  mask-size: 100% 100%;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  opacity: 0;
+  transition: opacity 420ms var(--di-ease);
+  animation: di-sweep 6s linear infinite;
 }
-.dw-you { font-weight: 600; color: var(--dw-text); }
-/* Words still arriving are shown, but visibly not settled. */
-.dw-you.is-live { color: var(--dw-text-2); }
-.dw-sakhi { margin-top: 8px; color: var(--dw-text-2); }
-.dw-you + .dw-sakhi { padding-top: 8px; border-top: 1px solid var(--dw-edge); }
+.di-sweep--glow { filter: blur(2px); }
+.di-island.has-glow .di-sweep { opacity: 1; }
+.di-island.has-glow .di-sweep--glow { opacity: calc(0.12 + var(--lv) * 0.4); }
+.di-island.is-work .di-sweep { animation-duration: 2.6s; }
+.di-island.is-speak .di-sweep { animation-duration: 4s; }
+.di-island.is-ask .di-sweep { animation-duration: 9s; }
+@keyframes di-sweep { to { --di-angle: 360deg; } }
 
-.dw-caret {
-  display: inline-block;
-  width: 2px;
-  height: 1.05em;
-  margin-left: 3px;
-  vertical-align: -0.15em;
-  border-radius: 1px;
-  background: currentColor;
-  animation: dw-blink 1s steps(2, start) infinite;
-}
-@keyframes dw-blink { to { visibility: hidden; } }
-
-/* ─── Bar: orb, chat box, close ─── */
-.dw-bar {
+/* ─── Top row ─── */
+.di-bar {
+  position: relative;
+  z-index: 1;
   display: flex;
   align-items: center;
-  gap: 10px;
-  height: 64px;
-  padding: 0 10px 0 8px;
-  border-radius: 999px;
-  background: var(--dw-surface);
-  border: 1px solid var(--dw-edge);
-  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.45);
-  animation: dw-in 360ms var(--dw-ease) both;
+  gap: 8px;
+  min-height: 38px;
+  padding: 5px 6px;
+  box-sizing: border-box;
+  transition: padding 400ms var(--di-ease);
 }
-@keyframes dw-in {
-  from { opacity: 0; transform: translateY(12px) scale(0.96); }
-  to { opacity: 1; transform: none; }
-}
+/* Opened: everything sits well in from the curve. */
+.di-island.is-open .di-bar { padding: 10px 14px; }
 
-.dw-grip {
+.di-btn {
   position: relative;
   flex: none;
-  width: 48px;
-  height: 48px;
+  width: 27px;
+  height: 27px;
+  display: grid;
+  place-items: center;
   padding: 0;
   border: 0;
   border-radius: 50%;
-  background: transparent;
-  cursor: grab;
-  touch-action: none;
+  color: #f4f4f8;
+  background: rgba(255, 255, 255, 0.1);
+  cursor: pointer;
+  transition: background 160ms var(--di-ease), color 160ms var(--di-ease), transform 140ms var(--di-ease);
 }
-.dw-grip:active { cursor: grabbing; }
-.dw-orb-canvas { position: absolute; inset: 0; }
-.dw-orb-canvas canvas { border-radius: 50%; }
+.di-btn:hover { background: rgba(255, 255, 255, 0.18); }
+.di-btn:active { transform: scale(0.9); }
+.di-close { background: rgba(255, 255, 255, 0.08); }
+.di-glyph { width: 14px; height: 14px; display: block; }
+.di-slot { flex: none; width: 27px; height: 27px; display: grid; place-items: center; }
 
-.dw-form {
+/* The Sakhi flower, in white. */
+.di-logo {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  background: #ffffff;
+  -webkit-mask-size: contain;
+  mask-size: contain;
+  -webkit-mask-repeat: no-repeat;
+  mask-repeat: no-repeat;
+  -webkit-mask-position: center;
+  mask-position: center;
+}
+.di-logo--live { animation: di-logo-breathe 1.6s ease-in-out infinite; }
+.di-logo--busy { width: 17px; height: 17px; animation: di-spin 2.6s linear infinite; }
+@keyframes di-logo-breathe { 50% { transform: scale(1.18); } }
+
+.di-mid {
   flex: 1 1 auto;
   min-width: 0;
+  height: 27px;
   display: flex;
-  flex-direction: column;
+  align-items: center;
   justify-content: center;
-  gap: 1px;
+  gap: 6px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: 15px;
+  background: transparent;
+  color: #f2f2f7;
+  font: inherit;
+  cursor: pointer;
 }
-.dw-status {
-  font-size: 11px;
+.di-label, .di-title {
+  min-width: 0;
+  font-size: 12.5px;
   font-weight: 600;
-  letter-spacing: 0.02em;
-  color: var(--dw-text-3);
+  letter-spacing: 0.01em;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.dw-input {
-  width: 100%;
-  height: 26px;
+.di-title { flex: 1 1 auto; display: flex; align-items: center; justify-content: center; gap: 7px; }
+
+/* ─── Listening: level bars · words · the logo (hover → pause) ─── */
+.di-hear { background: rgba(125, 211, 252, 0.13); box-shadow: inset 0 0 0 1px rgba(125, 211, 252, 0.28); }
+.di-hear:hover { background: rgba(125, 211, 252, 0.22); }
+.di-level { display: flex; align-items: center; gap: 2.5px; height: 18px; }
+.di-level i {
+  display: block;
+  width: 3px;
+  height: 4px;
+  border-radius: 2px;
+  background: linear-gradient(180deg, #7dd3fc, #c4b5fd);
+  transition: height 90ms ease-out;
+}
+.di-level.is-quiet i { animation: di-sway 1.5s ease-in-out infinite; }
+.di-level.is-quiet i:nth-child(2) { animation-delay: -0.25s; }
+.di-level.is-quiet i:nth-child(3) { animation-delay: -0.5s; }
+.di-level.is-quiet i:nth-child(4) { animation-delay: -0.75s; }
+.di-level.is-quiet i:nth-child(5) { animation-delay: -1s; }
+@keyframes di-sway { 0%, 100% { height: 4px; } 50% { height: 8px; } }
+
+/* Words — yours as you speak, hers as she answers — in the middle, plainly,
+   up to two lines (the newest part of anything longer). */
+.di-words {
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 12.5px;
+  font-weight: 500;
+  line-height: 16px;
+  color: rgba(242, 242, 247, 0.6);
+  text-align: center;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+}
+.di-words.is-live { color: #f6f6fa; }
+.di-pause { background: rgba(255, 255, 255, 0.06); }
+.di-pause-orb { display: grid; place-items: center; transition: opacity 160ms var(--di-ease), transform 160ms var(--di-ease); }
+.di-pause-icon { position: absolute; color: #fff; opacity: 0; transform: scale(0.6); transition: opacity 160ms var(--di-ease), transform 220ms var(--di-spring); }
+.di-pause:hover { background: rgba(255, 255, 255, 0.18); }
+.di-pause:hover .di-pause-orb { opacity: 0; transform: scale(0.6); }
+.di-pause:hover .di-pause-icon { opacity: 1; transform: none; }
+
+/* ─── Speaking: orb · her words, typed · stop ─── */
+.di-orb {
+  position: relative;
+  flex: none;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  overflow: hidden;
+  isolation: isolate;
+  background: #0a0a14;
+  transform: scale(calc(0.88 + var(--lv, 0) * 0.3));
+  transition: transform 120ms ease-out, box-shadow 120ms ease-out;
+  box-shadow: 0 0 calc(4px + var(--lv, 0) * 14px) rgba(196, 181, 253, calc(0.35 + var(--lv, 0) * 0.5));
+}
+.di-orb i {
+  position: absolute;
+  width: 66%;
+  height: 66%;
+  border-radius: 50%;
+  filter: blur(2.5px);
+  opacity: 0.92;
+}
+.di-orb i:nth-child(1) { left: -6%; top: 6%; background: #38bdf8; animation: di-orb-a 2.3s ease-in-out infinite; }
+.di-orb i:nth-child(2) { right: -8%; top: -4%; background: #a78bfa; animation: di-orb-b 2.9s ease-in-out infinite; }
+.di-orb i:nth-child(3) { left: 18%; bottom: -12%; background: #f472b6; animation: di-orb-c 2.1s ease-in-out infinite; }
+/* A small glassy highlight over the colours. */
+.di-orb::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: radial-gradient(circle at 30% 24%, rgba(255, 255, 255, 0.55), rgba(255, 255, 255, 0) 30%);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16);
+}
+@keyframes di-orb-a { 50% { transform: translate(34%, 22%) scale(1.15); } }
+@keyframes di-orb-b { 50% { transform: translate(-30%, 30%) scale(0.9); } }
+@keyframes di-orb-c { 50% { transform: translate(18%, -36%) scale(1.2); } }
+/* Working: the colours turn faster and the sphere breathes. */
+.di-orb.is-busy { animation: di-spin 2.2s linear infinite, di-breathe 1.4s ease-in-out infinite; }
+.di-orb.is-busy i { animation-duration: 1.1s, 1.1s; }
+@keyframes di-breathe { 50% { box-shadow: 0 0 14px rgba(196, 181, 253, 0.7); } }
+
+
+/* Stop: a square in a ring that keeps turning while she talks. */
+.di-stop { background: rgba(255, 255, 255, 0.08); }
+.di-stop:hover { background: rgba(255, 255, 255, 0.16); }
+/* A gradient tail running round the button's own edge — drawn on the
+   button itself, so it turns about its true centre. */
+.di-stop-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  background: conic-gradient(from 0deg, transparent 0turn, transparent 0.45turn, rgba(125, 211, 252, 0.9) 0.7turn, #ffffff 0.86turn, #f9a8d4 1turn);
+  -webkit-mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1.6px));
+  mask: radial-gradient(farthest-side, transparent calc(100% - 2px), #000 calc(100% - 1.6px));
+  animation: di-spin 1.1s linear infinite;
+  pointer-events: none;
+}
+.di-stop-square {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  background: #ffffff;
+  transition: transform 160ms var(--di-ease);
+}
+.di-stop:hover .di-stop-square { transform: scale(1.12); }
+
+/* ─── Working: shimmering words ─── */
+@keyframes di-spin { to { transform: rotate(360deg); } }
+.di-working { flex: 1 1 auto; min-width: 0; display: flex; justify-content: center; }
+.di-shimmer-wrap { display: inline-flex; align-items: baseline; min-width: 0; max-width: 100%; font-size: 13.5px; font-weight: 600; letter-spacing: 0.01em; }
+.di-shimmer {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  background: linear-gradient(90deg, rgba(242, 242, 247, 0.42) 0%, rgba(242, 242, 247, 0.42) 38%, #ffffff 50%, rgba(242, 242, 247, 0.42) 62%, rgba(242, 242, 247, 0.42) 100%);
+  background-size: 260% 100%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  animation: di-shimmer 1.9s linear infinite;
+}
+@keyframes di-shimmer { from { background-position: 130% 0; } to { background-position: -130% 0; } }
+.di-dots { display: inline-flex; color: rgba(242, 242, 247, 0.8); }
+.di-dots i { font-style: normal; opacity: 0.2; animation: di-dot 1.2s ease-in-out infinite; }
+.di-dots i:nth-child(2) { animation-delay: 0.2s; }
+.di-dots i:nth-child(3) { animation-delay: 0.4s; }
+@keyframes di-dot { 40% { opacity: 1; } }
+
+/* ─── Opened: a question, or the chat box ───
+   Opened like a sheet: the height runs on the same spring (the grid row
+   goes from 0fr to its content), and what is inside fades and lifts in a
+   beat later — so it reads as one surface growing, not a box appearing. */
+.di-body {
+  position: relative;
+  z-index: 1;
+  display: grid;
+  grid-template-rows: 0fr;
+  opacity: 0;
+  transition: grid-template-rows 620ms var(--di-spring), opacity 220ms ease;
+}
+.di-body-in { min-height: 0; overflow: hidden; padding: 0 22px; transition: padding 420ms var(--di-spring); }
+.di-island.is-open .di-body { grid-template-rows: 1fr; opacity: 1; transition-delay: 0ms, 90ms; }
+.di-island.is-open .di-body-in { padding: 2px 22px 20px; }
+.di-island.is-open .di-body-in > * { animation: di-lift 460ms var(--di-spring) 90ms both; }
+@keyframes di-lift { from { opacity: 0; transform: translateY(8px) scale(0.98); filter: blur(3px); } to { opacity: 1; transform: none; filter: none; } }
+/* Opening upward: the breathing room goes on the other side. */
+.di-root.side-bottom .di-island.is-open .di-body-in { padding: 20px 22px 2px; }
+
+/* A new state settles in: the row's content swaps with a soft blur-fade. */
+.di-bar { animation: di-swap 380ms var(--di-spring); }
+@keyframes di-swap { from { opacity: 0; transform: scale(0.94); filter: blur(4px); } to { opacity: 1; transform: none; filter: none; } }
+
+.di-feed { max-height: 138px; overflow-y: auto; scrollbar-width: none; }
+.di-feed::-webkit-scrollbar { display: none; }
+.di-hint, .di-you, .di-sakhi { margin: 0; line-height: 21px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.di-hint { font-size: 14px; color: rgba(242, 242, 247, 0.55); }
+.di-you { font-size: 15px; font-weight: 600; color: #f6f6fa; }
+.di-sakhi { margin-top: 8px; font-size: 14px; color: rgba(242, 242, 247, 0.76); animation: di-rise 360ms var(--di-ease) both; }
+@keyframes di-rise { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.di-feed-working { margin: 10px 0 0; }
+
+.di-ask-q { padding-top: 2px; }
+.di-question { margin: 0 0 8px; font-size: 14.5px; font-weight: 600; line-height: 20px; text-align: center; color: #f6f6fa; }
+.di-ask-hint { margin: 6px 0 0; font-size: 11.5px; text-align: center; color: rgba(242, 242, 247, 0.45); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.di-ask-hint.is-live { font-size: 13px; font-weight: 600; color: #f6f6fa; }
+
+.di-ask {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 44px;
+  margin-top: 14px;
+  padding: 0 6px 0 16px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1);
+  cursor: text;
+}
+.di-ask:focus-within { box-shadow: inset 0 0 0 1px rgba(249, 168, 212, 0.55); }
+.di-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 30px;
   padding: 0;
   border: 0;
   outline: none;
   background: transparent;
-  color: var(--dw-text);
+  color: #f6f6fa;
   font: inherit;
-  font-size: 15px;
+  font-size: 14.5px;
+  font-weight: 500;
   user-select: text;
 }
-.dw-input::placeholder { color: var(--dw-text-3); }
-
-.dw-icon {
+.di-input::placeholder { color: rgba(242, 242, 247, 0.45); }
+.di-send {
   flex: none;
+  width: 32px;
+  height: 32px;
   display: grid;
   place-items: center;
-  width: 36px;
-  height: 36px;
+  padding: 0;
   border: 0;
   border-radius: 50%;
-  background: var(--dw-field);
-  color: var(--dw-text-2);
+  color: #000;
+  background: #fff;
   cursor: pointer;
-  transition: background 140ms var(--dw-ease), color 140ms var(--dw-ease);
 }
-.dw-icon:hover { color: var(--dw-text); }
-.dw-send { background: var(--dw-text); color: var(--dw-surface); }
-.dw-send:hover { color: var(--dw-surface); opacity: 0.9; }
+.di-send:disabled { background: rgba(255, 255, 255, 0.25); cursor: default; }
 
 @media (prefers-reduced-motion: reduce) {
-  .dw-card, .dw-bar { transition: none; animation: none; }
-  .dw-caret { animation: none; }
+  .di-island, .di-bar, .di-body, .di-body-in > *, .di-sweep, .di-orb, .di-level i, .di-shimmer, .di-dots i, .di-sakhi, .di-orb i, .di-stop-ring {
+    animation: none !important;
+    transition: none !important;
+  }
 }
+
+/* ─── Docked to a side: upright ───────────────────────────────────
+   Against the left or right edge the island stands up — voice, the logo and
+   type stacked in a capsule — and when it opens, the card it becomes is tall
+   and narrow, beside the edge, with the words in the middle of it. */
+.di-root.is-vertical .di-island.is-rest { width: 38px; }
+.di-root.is-vertical .di-island.is-rest .di-bar { flex-direction: column; gap: 10px; padding: 7px 5px; }
+.di-root.is-vertical .di-island.is-rest .di-mid { flex: none; width: 27px; padding: 0; }
+.di-root.is-vertical .di-island.is-rest .di-label { display: none; }
+
+.di-root.is-vertical .di-island:is(.is-listen, .is-work, .is-speak, .is-note) { width: 220px; }
+.di-root.is-vertical .di-island:is(.is-listen, .is-work, .is-speak, .is-note) .di-bar {
+  flex-direction: column;
+  gap: 14px;
+  padding: 16px 14px;
+}
+.di-root.is-vertical .di-island:is(.is-listen, .is-work, .is-speak, .is-note) :is(.di-words, .di-working) {
+  flex: none;
+  width: 100%;
+  -webkit-line-clamp: 9;
+  font-size: 13px;
+  line-height: 19px;
+}
+.di-root.is-vertical .di-island:is(.is-listen, .is-work, .is-speak, .is-note) .di-shimmer { white-space: normal; text-align: center; }
+.di-root.is-vertical .di-island.is-open { width: 300px; }
+.di-root.is-vertical .di-island.is-chat { width: 280px; }
+.di-root.is-vertical .di-island.is-chat .di-feed { min-height: 170px; max-height: 220px; }
+
+/* Her orb while she speaks: the WebGL blob from the voice screen, small. */
+.di-voice-orb { width: 30px; height: 30px; }
+.di-voice-orb .voice-orb { width: 30px; height: 30px; }
+/* The grain is for the large voice screen; at this size it only shows its square. */
+.di-voice-orb .voice-orb-grain { display: none; }
+.di-voice-orb .voice-orb { background: transparent; }
+
+/* ─── The user's island (Settings → Appearance → Island) ─── */
+.di-root.no-outline .di-sweep { display: none; }
+.di-face { flex: none; width: 20px; height: 20px; border-radius: 50%; object-fit: cover; box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.25); }
+
+/* How much it bounces — real damped springs, sampled. Lively is the default,
+   about as much as a phone's island overshoots. */
+.di-root.bounce-0 {
+  --di-spring: linear(0.000, 0.007 2.1%, 0.027 4.2%, 0.056 6.2%, 0.093 8.3%, 0.136 10.4%, 0.184 12.5%, 0.234 14.6%, 0.286 16.7%, 0.339 18.8%, 0.392 20.8%, 0.444 22.9%, 0.494 25.0%, 0.543 27.1%, 0.589 29.2%, 0.633 31.2%, 0.674 33.3%, 0.713 35.4%, 0.749 37.5%, 0.782 39.6%, 0.812 41.7%, 0.839 43.8%, 0.864 45.8%, 0.887 47.9%, 0.907 50.0%, 0.925 52.1%, 0.941 54.2%, 0.954 56.2%, 0.966 58.3%, 0.977 60.4%, 0.986 62.5%, 0.993 64.6%, 1.000 66.7%, 1.005 68.8%, 1.009 70.8%, 1.012 72.9%, 1.015 75.0%, 1.017 77.1%, 1.018 79.2%, 1.019 81.2%, 1.020 83.3%, 1.020 85.4%, 1.020 87.5%, 1.019 89.6%, 1.019 91.7%, 1.018 93.8%, 1.017 95.8%, 1.016 97.9%, 1);
+}
+.di-root.bounce-1 {
+  --di-spring: linear(0.000, 0.014 2.1%, 0.053 4.2%, 0.111 6.2%, 0.184 8.3%, 0.266 10.4%, 0.355 12.5%, 0.445 14.6%, 0.535 16.7%, 0.622 18.8%, 0.705 20.8%, 0.781 22.9%, 0.850 25.0%, 0.911 27.1%, 0.964 29.2%, 1.008 31.2%, 1.045 33.3%, 1.074 35.4%, 1.096 37.5%, 1.111 39.6%, 1.121 41.7%, 1.126 43.8%, 1.126 45.8%, 1.123 47.9%, 1.117 50.0%, 1.109 52.1%, 1.099 54.2%, 1.088 56.2%, 1.077 58.3%, 1.065 60.4%, 1.054 62.5%, 1.043 64.6%, 1.033 66.7%, 1.024 68.8%, 1.016 70.8%, 1.008 72.9%, 1.002 75.0%, 0.997 77.1%, 0.993 79.2%, 0.989 81.2%, 0.987 83.3%, 0.985 85.4%, 0.984 87.5%, 0.984 89.6%, 0.984 91.7%, 0.985 93.8%, 0.986 95.8%, 0.987 97.9%, 1);
+}
+.di-root.bounce-2 {
+  --di-spring: linear(0.000, 0.024 2.1%, 0.090 4.2%, 0.188 6.2%, 0.307 8.3%, 0.438 10.4%, 0.572 12.5%, 0.703 14.6%, 0.826 16.7%, 0.935 18.8%, 1.028 20.8%, 1.104 22.9%, 1.161 25.0%, 1.201 27.1%, 1.225 29.2%, 1.233 31.2%, 1.230 33.3%, 1.216 35.4%, 1.194 37.5%, 1.167 39.6%, 1.137 41.7%, 1.105 43.8%, 1.074 45.8%, 1.045 47.9%, 1.019 50.0%, 0.997 52.1%, 0.978 54.2%, 0.964 56.2%, 0.954 58.3%, 0.948 60.4%, 0.946 62.5%, 0.946 64.6%, 0.949 66.7%, 0.954 68.8%, 0.960 70.8%, 0.967 72.9%, 0.974 75.0%, 0.981 77.1%, 0.988 79.2%, 0.994 81.2%, 1.000 83.3%, 1.004 85.4%, 1.008 87.5%, 1.010 89.6%, 1.012 91.7%, 1.013 93.8%, 1.013 95.8%, 1.012 97.9%, 1);
+}
+.di-root:is(.bounce-0, .bounce-1, .bounce-2) .di-island { transition: width 780ms var(--di-spring), transform 520ms var(--di-spring); }
+.di-root:is(.bounce-0, .bounce-1, .bounce-2) .di-body { transition: grid-template-rows 780ms var(--di-spring), opacity 220ms ease; }
+.di-root:is(.bounce-1, .bounce-2) .di-island { animation: di-pop 820ms var(--di-spring); }
+@keyframes di-pop { from { transform: scale(0.4); opacity: 0; } 20% { opacity: 1; } to { transform: none; opacity: 1; } }
+
+/* ─── Dynamic Island Idle ─── */
+.di-idle-compact {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  height: 100%;
+  transition: opacity 200ms ease;
+}
+.di-idle-compact.is-hidden {
+  opacity: 0;
+  pointer-events: none;
+  position: absolute;
+}
+
+.di-idle-left, .di-idle-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  cursor: default;
+}
+.di-idle-left { flex: 1; justify-content: flex-start; padding-left: 6px; }
+.di-idle-right { flex: 1; justify-content: flex-end; padding-right: 6px; }
+
+.di-weather-pill, .di-date-pill {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 600;
+  color: #f6f6fa;
+}
+.di-time-white { font-size: 14px; font-weight: 600; color: #ffffff; }
+
+.di-idle-music {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  width: 100%;
+}
+
+.di-idle-sakhi {
+  width: 27px;
+  height: 27px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  cursor: pointer;
+  transition: transform 140ms ease;
+}
+.di-idle-sakhi:hover { transform: scale(1.1); }
+.di-idle-sakhi:active { transform: scale(0.95); }
+
+.di-album-art {
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  background: linear-gradient(135deg, #f472b6, #8b5cf6);
+  display: grid;
+  place-items: center;
+}
+
+/* Beat Animation */
+.di-beat {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 14px;
+}
+.di-beat i {
+  width: 3px;
+  height: 100%;
+  background-color: #a78bfa;
+  border-radius: 2px;
+  animation: di-beat-bounce 0.6s ease-in-out infinite alternate;
+}
+@keyframes di-beat-bounce {
+  0% { height: 20%; }
+  100% { height: 100%; }
+}
+
+/* ─── Expanded Widgets ─── */
+.di-expanded-container {
+  width: 100%;
+  padding: 12px 0 4px;
+}
+
+/* Time Widget */
+.di-time-widget {
+  display: flex;
+  align-items: baseline;
+  justify-content: center;
+  gap: 8px;
+  color: #fff;
+  padding: 8px 0;
+}
+.di-time-large {
+  font-size: 48px;
+  font-weight: 400;
+  line-height: 1;
+}
+.di-time-ampm {
+  font-size: 18px;
+  font-weight: 600;
+  color: #9ca3af;
+}
+
+/* Calendar Widget */
+.di-calendar-widget {
+  display: flex;
+  gap: 20px;
+  color: #fff;
+}
+.di-cal-left {
+  flex: 0 0 100px;
+  display: flex;
+  flex-direction: column;
+}
+.di-cal-dayname {
+  font-size: 24px;
+  font-weight: 600;
+  line-height: 1;
+}
+.di-cal-dayname-red { color: #f87171; }
+.di-cal-dayname-gray { color: #9ca3af; margin-left: 4px; }
+.di-cal-daynum {
+  font-size: 80px;
+  font-weight: 400;
+  line-height: 1;
+  margin-top: 4px;
+}
+
+.di-cal-right {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+.di-cal-month {
+  color: #f87171;
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 1px;
+  margin-bottom: 8px;
+}
+.di-cal-grid {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 4px 8px;
+  text-align: center;
+}
+.di-cal-header {
+  font-size: 12px;
+  color: #9ca3af;
+  font-weight: 600;
+  margin-bottom: 4px;
+}
+.di-cal-day {
+  font-size: 14px;
+  width: 24px;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.di-cal-day.is-today {
+  background-color: #f87171;
+  color: #fff;
+  border-radius: 50%;
+  font-weight: 600;
+}
+
+/* Weather Widget */
+.di-weather-widget {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.di-weather-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+}
+.di-weather-info {
+  display: flex;
+  flex-direction: column;
+}
+.di-weather-city {
+  font-size: 22px;
+  font-weight: 600;
+}
+.di-weather-temp {
+  font-size: 42px;
+  font-weight: 400;
+  line-height: 1;
+  margin-top: 4px;
+}
+.di-weather-desc {
+  font-size: 14px;
+  color: #9ca3af;
+  font-weight: 500;
+}
+.di-weather-hourly {
+  display: flex;
+  justify-content: space-between;
+  margin-top: 8px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(255, 255, 255, 0.1);
+}
+.di-hourly-item {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 500;
+}
+
+/* Music Widget */
+.di-music-widget {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+.di-music-main {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+}
+.di-music-art {
+  width: 64px;
+  height: 64px;
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+}
+.di-music-info {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+.di-music-title { font-size: 18px; font-weight: 600; }
+.di-music-artist { font-size: 14px; color: #9ca3af; }
+.di-beat-large {
+  transform: scale(1.5);
+  transform-origin: right center;
+  margin-right: 8px;
+}
+.di-music-controls {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 32px;
+  color: #fff;
+  padding-top: 8px;
+}
+.di-music-controls svg { cursor: pointer; transition: opacity 0.2s; }
+.di-music-controls svg:hover { opacity: 0.8; }
+
+/* Hover previews share one surface: the header stays in place during expansion. */
+.di-island { border-radius: 24px; background: #000; box-shadow: 0 5px 10px #0005; }
+.di-island::before { content: none; }
+.di-fill { fill: transparent; }
+.di-rim { stroke: #ffffff30; }
+.di-idle-compact { gap: 3px; }
+.di-hover-target { display: inline-flex; align-items: center; justify-content: center; gap: 5px; min-height: 30px; padding: 4px 8px; border: 0; border-radius: 16px; color: #f5f5f7; background: transparent; font: inherit; font-size: 12px; white-space: nowrap; cursor: pointer; transition: background 200ms ease, transform 250ms var(--di-ease); }
+.di-hover-target:hover, .di-hover-target.is-selected { background: #ffffff12; }
+.di-hover-target:focus-visible, .di-idle-sakhi:focus-visible, .di-music-controls button:focus-visible { outline: 2px solid #a5d8ff; outline-offset: 2px; }
+.di-hover-target .di-date-pill, .di-hover-target .di-time-white { font-size: 12px; }
+.di-island.is-rest .di-bar, .di-island.is-rest.is-open .di-bar { padding: 5px 8px; }
+.di-body { visibility: hidden; transition: grid-template-rows 620ms var(--di-spring), opacity 220ms ease, visibility 0s 620ms; }
+.di-island.is-open .di-body { visibility: visible; transition-delay: 0ms, 70ms, 0ms; }
+.di-expanded-container { box-sizing: border-box; min-height: 180px; animation: di-lift 360ms var(--di-ease) both; }
+.di-island.is-rest.is-open .di-body-in { padding: 8px 20px 20px; }
+.di-clock-panel { display: flex; align-items: center; gap: 22px; padding: 10px 0; }
+.di-clock-face { position: relative; flex: none; width: 140px; height: 140px; border-radius: 50%; background: radial-gradient(circle at 35% 25%, #fff, #cdd0d9); box-shadow: inset 0 0 0 5px #ffffff80, 0 5px 20px #0007; color: #15161a; }
+.di-clock-tick { position: absolute; inset: 7px 69px; }
+.di-clock-tick::before { content: ''; display: block; width: 2px; height: 5px; background: #30333a; }
+.di-clock-number { position: absolute; font-size: 16px; font-weight: 600; }
+.di-clock-number.n-12 { top: 14px; left: 60px; }.di-clock-number.n-3 { top: 60px; right: 15px; }.di-clock-number.n-6 { bottom: 12px; left: 65px; }.di-clock-number.n-9 { top: 60px; left: 15px; }
+.di-clock-hand { position: absolute; bottom: 50%; left: calc(50% - 2px); width: 4px; height: 40px; border-radius: 4px; background: #15161a; transform-origin: center bottom; }.di-clock-hand.hour { height: 29px; width: 5px; }.di-clock-hand.second { width: 1px; left: calc(50% - .5px); height: 48px; background: #ff775c; }.di-clock-pin { position: absolute; top: calc(50% - 4px); left: calc(50% - 4px); width: 8px; height: 8px; border-radius: 50%; background: #ff775c; }
+.di-clock-info { display: flex; flex-direction: column; gap: 10px; min-width: 0; }.di-clock-info .di-time-large { font-size: 27px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.di-panel-eyebrow { display: flex; align-items: center; gap: 5px; font-size: 10px; font-weight: 600; color: #acafb9; letter-spacing: .4px; }.di-panel-status { font-size: 12px; color: #a9adb8; line-height: 1.5; }
+.di-cal-left { flex-basis: 78px; }.di-cal-dayname { font-size: 17px; }.di-cal-daynum { font-size: 70px; }.di-cal-grid { gap: 3px; }.di-cal-day { width: 23px; height: 23px; font-size: 12px; }.di-cal-month { font-size: 12px; }
+.di-media-art { flex: none; width: 25px; height: 25px; display: grid; place-items: center; border-radius: 50%; overflow: hidden; background: linear-gradient(145deg, #46454e, #22232b); box-shadow: inset 0 0 0 1px #ffffff25, 0 3px 8px #0005; }.di-media-art.is-large { width: 66px; height: 66px; }.di-media-art img { width: 100%; height: 100%; object-fit: cover; }.di-app-mark { width: 24px; height: 24px; display: inline-grid; place-items: center; flex: none; }.di-app-mark svg { width: 100%; height: 100%; }.di-media-art.is-large .di-app-mark { width: 44px; height: 44px; }.di-panel-eyebrow .di-app-mark { width: 15px; height: 15px; }
+.di-beat { align-items: center; height: 19px; gap: 2px; flex: none; }.di-beat i { width: 2px; height: 100%; background: linear-gradient(#b7f8de, #5cc8a4); transform-origin: center; animation-name: di-wave; }.di-beat.is-paused i { animation: none; transform: scaleY(.2); transition: transform 300ms ease; }@keyframes di-wave { 0%, 100% { transform: scaleY(.25); } 45% { transform: scaleY(1); } 70% { transform: scaleY(.5); } }
+.di-music-info { min-width: 0; gap: 6px; }.di-music-title { font-size: 16px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }.di-music-artist { font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }.di-music-main { gap: 12px; }
+.di-music-controls { gap: 25px; padding-top: 0; }.di-music-controls button { width: 36px; height: 36px; border: 0; border-radius: 50%; color: white; background: #ffffff0e; display: grid; place-items: center; cursor: pointer; }.di-music-controls button:nth-child(2) { width: 46px; height: 46px; background: #ffffff1c; }.di-music-controls button:disabled { opacity: .3; cursor: default; }
+.di-media-progress { height: 3px; border-radius: 3px; overflow: hidden; background: #ffffff18; }.di-media-progress i { height: 100%; display: block; border-radius: inherit; background: #b7f8de; transition: width 1s linear; }
+.di-weather-icon { color: #e9c97f; }.di-weather-top > .di-weather-icon { width: 44px; height: 44px; filter: drop-shadow(0 2px 10px #f8c85c35); }.di-weather-temp { font-size: 48px; }.di-weather-empty { display: flex; flex-direction: column; align-items: center; gap: 10px; text-align: center; }.di-weather-empty p { margin: 0; }.di-location-button { border: 1px solid #ffffff25; padding: 8px 15px; border-radius: 20px; background: #ffffff12; color: white; cursor: pointer; }.di-weather-credit { font-size: 10px; color: #8a8e98; }.di-weather-credit a { color: inherit; }
+.di-root.is-vertical .di-island.is-rest:not(.is-open) { width: 64px; }.di-root.is-vertical .di-island.is-rest:not(.is-open) .di-idle-compact { flex-direction: column; }.di-root.is-vertical .di-island.is-rest:not(.is-open) .di-date-pill { max-width: 44px; overflow: hidden; }.di-root.is-vertical .di-island.is-rest.is-open .di-bar { flex-direction: row; }.di-root.is-vertical .di-island.is-rest.is-open .di-idle-compact { flex-wrap: wrap; justify-content: center; }
+@media (prefers-reduced-motion: reduce) { .di-root .di-island, .di-root .di-body, .di-root .di-body-in, .di-root .di-expanded-container, .di-root .di-beat i, .di-root .di-hover-target, .di-root .di-media-progress i { animation: none !important; transition: none !important; } }
+.di-clock-hand.second { transition: transform 1s linear; }
+.di-island.is-rest .di-expanded-container { min-height: 218px; }
+@media (prefers-reduced-motion: reduce) { .di-clock-hand.second { transition: none; } }
+.di-island.is-rest .di-expanded-container { display: grid; align-content: center; }
+.di-city-form { display: flex; gap: 6px; }.di-city-form input { min-width: 0; width: 150px; border: 1px solid #ffffff20; padding: 7px 10px; border-radius: 12px; color: white; background: #ffffff0c; font: inherit; font-size: 12px; }.di-city-form button { border: 0; border-radius: 12px; padding: 7px 12px; color: white; background: #ffffff20; cursor: pointer; }.di-city-form button:disabled { opacity: .4; }.di-weather-change { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-decoration: underline; cursor: pointer; }.di-weather-empty { gap: 7px; }
+
+/* Two resting modes: clock with rotating date/weather, or source with waves. */
+.di-island.is-rest .di-hover-target .di-date-pill, .di-island.is-rest .di-hover-target .di-time-white { font-size: 14px; }
+.di-idle-compact.is-media-only { justify-content: center; }
+.di-media-trigger { width: 100%; justify-content: space-between; padding: 3px 10px; }
+.di-island.is-rest.is-open .di-media-trigger { justify-content: center; gap: 24px; }
+.di-media-trigger .di-media-art { background: #000; box-shadow: none; }
+.di-rotating-target { min-width: 120px; justify-content: flex-end; }
+.di-rotating-content { display: inline-flex; gap: 6px; align-items: center; animation: di-slot-enter 280ms var(--di-ease) both; }
+@keyframes di-slot-enter { from { opacity: 0; transform: translateY(4px); filter: blur(2px); } to { opacity: 1; transform: none; filter: none; } }
+.di-root.is-vertical .di-island.is-rest:not(.is-open) .di-rotating-target { min-width: 0; }
+@media (prefers-reduced-motion: reduce) { .di-rotating-content { animation: none; } }
+/* Click-only side targets leave the middle as a quiet drag handle. */
+.di-idle-gap { flex: 1; min-width: 20px; min-height: 28px; }
+.di-app-toggle { align-self: stretch; padding: 0; border: 0; border-radius: 12px; background: transparent; cursor: pointer; }
+.di-app-toggle:focus-visible { outline: 2px solid #a5d8ff; outline-offset: -2px; }
+.di-island.is-clock-expanded .di-expanded-container { min-height: 0; padding: 0; }
+.di-root .di-island.is-clock-expanded .di-body-in { padding: 4px 16px 16px; }
+.di-island.is-clock-expanded .di-clock-panel { gap: 14px; padding: 0; }
+.di-clock-dial { flex: none; width: 110px; height: 110px; }
+.di-clock-dial .di-clock-face { transform: scale(.785714); transform-origin: top left; }
+.di-island.is-clock-expanded .di-clock-info .di-time-large { font-size: 23px; }
+.di-media-side { padding: 3px 6px; }
+.di-root:is(.bounce-0,.bounce-1,.bounce-2) { --di-spring: linear(0, .12 8%, .42 22%, .75 40%, .94 60%, 1.012 80%, 1); }
+.di-root:is(.bounce-0,.bounce-1,.bounce-2) .di-island { transition: width 650ms var(--di-spring), transform 400ms var(--di-ease); }
+.di-root:is(.bounce-0,.bounce-1,.bounce-2) .di-body { transition: grid-template-rows 650ms var(--di-spring), opacity 180ms ease, visibility 0s 650ms; }
+.di-root .di-island.is-open .di-body { transition-delay: 0ms,60ms,0ms; }
+.di-root .di-island.is-media-expanded .di-bar { display: none; }
+.di-root .di-island.is-media-expanded .di-expanded-container { min-height: 0; padding: 0; }
+.di-root .di-island.is-media-expanded .di-body-in { padding: 22px; }
+.di-player-horizontal { position: relative; display: grid; grid-template-columns: 74px minmax(0,1fr) auto; align-items: center; gap: 8px 14px; }
+.di-player-cover { position: relative; grid-row: 1 / 3; align-self: start; }
+.di-player-cover .di-media-art { width: 74px; height: 74px; border-radius: 50%; }
+.di-media-art img { display: block; object-position: center; border-radius: inherit; }
+.di-cover-service { position: absolute; right: -4px; bottom: -4px; width: 23px; height: 23px; background: #000; border-radius: 50%; display: grid; place-items: center; }
+.di-cover-service .di-app-mark { width: 21px; height: 21px; }
+.di-player-horizontal .di-music-title { font-size: 15px; }.di-music-album { font-size: 12px; color: #76ce88; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.di-player-horizontal .di-music-info { gap: 3px; }
+.di-player-horizontal .di-music-controls { gap: 7px; padding: 0; }.di-player-horizontal .di-music-controls button { width: 25px; height: 29px; background: none; }.di-player-horizontal .di-music-controls button:nth-child(2) { width: 33px; height: 33px; background: #70d67d; color: #07150a; }
+.di-music-controls button { flex: none; box-sizing: border-box; padding: 0; line-height: 0; }
+.di-music-controls button svg { display: block; margin: 0; }
+/* The triangle's visual weight sits left of its SVG center. */
+.di-music-controls .di-play-toggle .di-play-icon { transform: translateX(1px); }
+.di-player-timeline { grid-column: 2 / 4; display: flex; align-items: center; gap: 8px; font-size: 10px; color: #8b8b91; }.di-player-timeline .di-media-progress { flex: 1; background: #29292d; }.di-player-timeline .di-media-progress i { background: #70d67d; }
+.di-player-close { position: absolute; right: -9px; top: -13px; padding: 3px; border: 0; background: none; color: #86868c; cursor: pointer; }
+.di-calendar-widget { background: #050505; gap: 26px; }.di-cal-left { flex: 0 0 145px; }.di-cal-dayname { font-size: 15px; text-transform: uppercase; letter-spacing: .7px; }.di-cal-dayname-red,.di-cal-month { color: #eee5e8; }.di-cal-daynum { margin-top: 12px; font-size: 62px; font-weight: 300; }.di-cal-events { margin: auto 0 0; padding-top: 28px; color: #99999d; font-size: 13px; line-height: 1.5; }.di-cal-month { font-size: 15px; letter-spacing: .7px; margin-bottom: 13px; }.di-cal-day.is-today { background: #dcc7ce; color: #080808; }.di-cal-day { color: #dedee1; }.di-cal-header { color: #b7b7bc; }
+.di-island.is-idle-expanded:has(.di-calendar-widget) { background: #050505; }
+@media(prefers-reduced-motion:reduce) { .di-root .di-island,.di-root .di-body { transition: none !important; } }
+/* Real device presence drives the connection animation. */
+.di-phone-connected { display: flex; align-items: center; justify-content: center; gap: 12px; width: 100%; color: #a7f3d0; font-size: 13px; animation: di-phone-arrive .55s ease both; }
+.di-phone-connected svg:first-child { animation: di-phone-pulse 1.1s ease 3; }
+.di-phone-indicator { color: #a7f3d0; }
+@keyframes di-phone-arrive { from { opacity: 0; transform: translateY(8px) scale(.9); } to { opacity: 1; transform: none; } }
+@keyframes di-phone-pulse { 50% { transform: scale(1.2); filter: drop-shadow(0 0 5px #34d399); } }
+@media (prefers-reduced-motion: reduce) { .di-phone-connected, .di-phone-connected svg:first-child { animation: none; } }
+
+/* Native rounded surfaces resize without a ResizeObserver/React feedback loop.
+   Keep motion brief; content uses opacity/transform rather than blur filters. */
+.di-root .di-island {
+  border-radius: 24px;
+  box-shadow: inset 0 0 0 1px #ffffff20, 0 5px 10px #0005;
+  transition: width 280ms var(--di-spring), transform 160ms ease;
+  animation-duration: 280ms;
+}
+.di-root .di-island:not(.is-open) { border-radius: 999px; }
+.di-root.is-vertical .di-island:not(.is-rest) { border-radius: 24px; }
+.di-root:is(.bounce-0, .bounce-1, .bounce-2) .di-island {
+  transition: width 280ms var(--di-spring), transform 160ms ease;
+  animation-duration: 280ms;
+}
+.di-root .di-sweep {
+  inset: 0;
+  width: auto;
+  height: auto;
+  padding: 1px;
+  border-radius: inherit;
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  mask-composite: exclude;
+  animation-play-state: paused;
+  transition: opacity 120ms ease;
+}
+.di-root .di-island.has-glow .di-sweep { animation-play-state: running; }
+.di-root:is(.bounce-0, .bounce-1, .bounce-2) .di-body {
+  transition: grid-template-rows 280ms var(--di-spring), opacity 120ms ease, visibility 0s 280ms;
+}
+.di-root .di-island.is-open .di-body { transition-delay: 0ms; }
+.di-root .di-body-in { transition: padding 280ms var(--di-spring); }
+.di-root .di-bar, .di-root .di-body-in > * { animation: none; filter: none; }
+@media (prefers-reduced-motion: reduce) {
+  .di-root .di-island, .di-root .di-body, .di-root .di-body-in, .di-root .di-sweep {
+    transition: none !important; animation: none !important;
+  }
+}
+/* Missing form data can be supplied without opening the main app. */
+.di-ask-q { max-height: 185px; overflow-y: auto; }
+.di-missing-fields { color: #c4b5fd; font-size: 11px; line-height: 1.5; overflow-wrap: anywhere; }
+.di-upload { display: inline-flex; flex: none; align-items: center; gap: 5px; border: 0; border-radius: 10px; background: #ffffff12; color: #e4ddff; padding: 7px 8px; font: inherit; font-size: 11px; cursor: pointer; }
+.di-upload:hover { background: #ffffff24; }
+.di-upload:focus-visible { outline: 2px solid #b7a6ff; outline-offset: 2px; }
+.di-files { display: flex; flex-wrap: wrap; gap: 5px; max-height: 65px; overflow-y: auto; }
+.di-files:empty { display: none; }
+.di-file { display: inline-flex; align-items: center; gap: 5px; max-width: 100%; border-radius: 8px; background: #ffffff10; padding: 5px 7px; color: #eee8ff; font-size: 11px; }
+.di-file > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.di-file button { display: grid; place-items: center; border: 0; background: transparent; color: inherit; cursor: pointer; }
+.di-file-error { color: #fda4af; font-size: 11px; line-height: 1.4; }
+.di-ask .di-input { min-width: 0; }
+.di-browser-setup { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 10px; margin: 12px 0; }
+.di-browser-setup .di-ask-hint { flex-basis: 100%; }
+.di-browser-setup button:disabled { opacity: .45; cursor: default; }

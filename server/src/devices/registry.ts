@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { desktopAuthenticated } from '../security/localAuth.js';
 import type { NextFunction, Request, Response } from 'express';
 import { db } from '../db/client.js';
 import { WORKSPACE_ID, hostDevice } from '../workspace/identity.js';
@@ -73,10 +74,17 @@ export async function createDevice(input: {
  * device list means by "Active 2 min ago", and there is no other moment we can
  * honestly claim to have heard from the device.
  */
+/** A phone that has not been heard from for this long has to be paired again. */
+export const DEVICE_IDLE_MS = Number(process.env.SAKHI_DEVICE_IDLE_DAYS ?? 30) * 86_400_000;
+
 export async function authenticate(token: string | undefined): Promise<AuthedDevice | null> {
   if (!token) return null;
   const row = await db.raw.device.findUnique({ where: { tokenHash: hash(token) } });
   if (!row || row.revokedAt) return null;
+  /* A session that sat unused expires: a token lifted from an old backup or
+     a phone left in a drawer is not a standing key to this computer. */
+  const seen = (row.lastSeenAt ?? row.createdAt)?.getTime?.();
+  if (Number.isFinite(seen) && Date.now() - seen > DEVICE_IDLE_MS) return null;
 
   /* Fire-and-forget: a device should not wait on a bookkeeping write to get
      its answer, and losing one heartbeat is invisible. */
@@ -96,12 +104,11 @@ export function tokenFrom(req: { headers: Record<string, unknown>; query?: Recor
   if (typeof header === 'string' && header.toLowerCase().startsWith('bearer ')) {
     return header.slice(7).trim();
   }
-  /* EventSource cannot set headers. Query tokens are normally a bad idea
-     because they land in access logs — this server writes none, the transport
-     is the user's own LAN, and the alternative is no live sync on the phone at
-     all. */
-  const q = req.query?.['token'];
-  return typeof q === 'string' && q ? q : undefined;
+  /* The header is the only place a token is read from. It used to be
+     accepted in the query string as well, for EventSource — which put a
+     long-lived credential into URLs. The phone's streams now go through the
+     encrypted channel, which carries headers like any other request. */
+  return undefined;
 }
 
 /**
@@ -141,8 +148,7 @@ export async function attachDevice(req: DeviceRequest, _res: Response, next: Nex
 }
 
 export function isLoopback(req: Request): boolean {
-  const ip = req.ip ?? req.socket?.remoteAddress ?? '';
-  return ip === '::1' || ip === '127.0.0.1' || ip === '::ffff:127.0.0.1';
+  return desktopAuthenticated(req);
 }
 
 export async function hostAsDevice(): Promise<AuthedDevice> {
@@ -203,8 +209,15 @@ export async function revokeDevice(deviceId: string): Promise<boolean> {
     where: { id: deviceId },
     data: { revokedAt: new Date(), tokenHash: null, tokenVersion: { increment: 1 } },
   });
+  /* The connections it already holds end now, not at their next request. */
+  for (const fn of revokeHooks) { try { fn(deviceId); } catch { /* a hook must not undo the revocation */ } }
   return true;
 }
+
+const revokeHooks = new Set<(deviceId: string) => void>();
+/** Called with a device id when it is revoked or its permissions change, so open streams and sockets can be closed. */
+export function onDeviceChanged(fn: (deviceId: string) => void): () => void { revokeHooks.add(fn); return () => revokeHooks.delete(fn); }
+export function deviceChanged(deviceId: string) { for (const fn of revokeHooks) { try { fn(deviceId); } catch { /* as above */ } } }
 
 export function hasScope(device: AuthedDevice | undefined, scope: Scope): boolean {
   if (!device) return false;

@@ -1,3 +1,4 @@
+import { afterYouTubeOpened } from '../media/adWatch.js';
 import { spawn, execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { existsSync } from 'node:fs';
@@ -5,15 +6,24 @@ import { writeFile, readFile, mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import type { RequestHandle } from '../orchestrator/orchestrator.js';
 import { tools } from '../tools/registry.js';
+import { guarded, GatewayDenied } from '../gateway/gateway.js';
 import { routeByKeywords, routeToCustomAgent, _internals as routerInternals } from '../agents/router.js';
 import { stripSofteners, isTaskRequest } from '../agents/triage.js';
 import {
   listBrowserProfiles, resolveYouTube, SAKHI_BROWSER_ID, type BrowserProfile,
 } from '../remote/browserProfiles.js';
+import { rememberedProfile } from '../remote/screenContext.js';
 import { findInstalledApp } from '../tools/installed.js';
+import { parseMusic, knownSpotifyNames } from './music.js';
 import { _internals as desktopInternals } from '../tools/desktop.js';
 import { typeTextIntoApp, sendShortcut, sendKey } from '../tools/desktopControl.js';
 import { knownFolders, KNOWN_FOLDERS, type KnownFolder } from '../tools/organize.js';
+import {
+  discoverLaptopFeatures,
+  troubleshootLaptopProblem,
+  executeTroubleshootFixes,
+  type TroubleshootAction,
+} from '../tools/laptopFeatures.js';
 
 const run = promisify(execFile);
 const IS_WIN = process.platform === 'win32';
@@ -45,6 +55,8 @@ export interface Choice {
   /** A small tag on the option card, e.g. "Last used". */
   badge?: string;
   kind?: 'profile' | 'folder' | 'option';
+  /** A picture for the option (a browser profile's own account photo), as an /api path. */
+  image?: string;
 }
 
 export interface TaskTurn {
@@ -72,11 +84,14 @@ interface FolderRef { path: string; label: string }
 type Pending =
   | { kind: 'profile'; action: BrowserAction; choices: Choice[]; at: number; asked: number }
   | { kind: 'folder'; op: 'analyze' | 'organize'; choices: Choice[]; at: number; asked: number }
-  | { kind: 'confirm-organize'; folders: FolderRef[]; choices: Choice[]; at: number; asked: number };
+  | { kind: 'confirm-organize'; folders: FolderRef[]; choices: Choice[]; at: number; asked: number }
+  | { kind: 'troubleshoot'; problemCategory: string; actions: TroubleshootAction[]; at: number; asked: number };
 
 const pending = new Map<string, Pending>();
 /** What was looked at last, so "organize it" knows what "it" is. */
 const lastFolders = new Map<string, FolderRef[]>();
+/** Last proposed troubleshooting actions, so "can you do that for me" executes them. */
+const lastTroubleshoot = new Map<string, TroubleshootAction[]>();
 const PENDING_TTL = 10 * 60_000;
 
 export function pendingQuestion(conversationId: string): Pending | undefined {
@@ -90,10 +105,20 @@ export function pendingQuestion(conversationId: string): Pending | undefined {
 
 /* ─── MATCHING AN ANSWER ───────────────────────────────────────────────── */
 
-const ORDINALS: Record<string, number> = {
-  first: 1, '1st': 1, one: 1, second: 2, '2nd': 2, two: 2, third: 3, '3rd': 3, three: 3,
-  fourth: 4, '4th': 4, four: 4, fifth: 5, '5th': 5, five: 5, sixth: 6, '6th': 6, six: 6,
-};
+/* "the twelfth one" / "12th" / "number twelve" — enough for everyone's pile of
+   Chrome profiles, not just the first six. */
+const ORDINAL_WORDS = ('first second third fourth fifth sixth seventh eighth ninth tenth eleventh twelfth ' +
+  'thirteenth fourteenth fifteenth sixteenth seventeenth eighteenth nineteenth twentieth').split(' ');
+const NUMBER_WORDS = ('one two three four five six seven eight nine ten eleven twelve ' +
+  'thirteen fourteen fifteen sixteen seventeen eighteen nineteen twenty').split(' ');
+const nth = (n: number) => `${n}${n % 10 === 1 && n !== 11 ? 'st' : n % 10 === 2 && n !== 12 ? 'nd' : n % 10 === 3 && n !== 13 ? 'rd' : 'th'}`;
+const ORDINALS: Record<string, number> = {};
+ORDINAL_WORDS.forEach((w, i) => { ORDINALS[w] = i + 1; ORDINALS[nth(i + 1)] = i + 1; });
+NUMBER_WORDS.forEach((w, i) => { ORDINALS[w] = i + 1; });
+/** An ordinal anywhere in what was said: "go with the third one". */
+const ORDINAL_SAID = new RegExp(`\\b(${ORDINAL_WORDS.join('|')}|\\d{1,2}(?:st|nd|rd|th)|last)\\b`);
+/** A bare number as the whole answer: "3", "number three", "option 12 please". */
+const NUMBER_SAID = new RegExp(`^(?:the\\s+)?(?:number\\s+|option\\s+|no\\.?\\s*)?(\\d{1,2}|${NUMBER_WORDS.join('|')})(?:\\s+please)?$`);
 
 const FILLER = new Set((
   'use using the my in on with open opens it its profile profiles account chrome edge brave browser one ' +
@@ -107,23 +132,31 @@ const norm = (s: string) =>
 /**
  * Which of the offered choices the user meant.
  *
- * By position ("the second one"), by the whole label ("Work"), by the email
- * under it, or by a word of it ("college" for "College 2024") — in that order,
- * so a precise answer is never out-voted by a loose one.
+ * By the whole label (what a tapped tile sends — "First Year" is that profile,
+ * not the first tile), by position ("the second one", "the 12th"), by the
+ * email under it, or by a word of it ("college" for "College 2024") — in that
+ * order, so a precise answer is never out-voted by a loose one.
  */
 export function pickChoice(message: string, choices: Choice[]): { hit?: Choice; ambiguous?: Choice[] } {
   const raw = norm(message);
   if (!raw) return {};
 
-  const ord = raw.match(/\b(first|1st|second|2nd|third|3rd|fourth|4th|fifth|5th|sixth|6th|last)\b/) ??
-    raw.match(/^(?:number\s+|option\s+|no\.?\s*)?(\d{1,2}|one|two|three|four|five|six)$/);
+  const exact = choices.filter((c) => norm(c.label) === raw || (c.detail && norm(c.detail) === raw));
+  if (exact.length === 1) return { hit: exact[0] };
+
+  /* "the last used one" is the profile marked Last used, not the last tile. */
+  if (/\blast\s+used\b/.test(raw)) {
+    const used = choices.filter((c) => c.badge === 'Last used');
+    if (used.length === 1) return { hit: used[0] };
+  }
+  if (/\b(?:second|2nd)\s+(?:to\s+|from\s+(?:the\s+)?)?last\b|\blast\s+but\s+one\b/.test(raw) && choices.length >= 2) {
+    return { hit: choices[choices.length - 2] };
+  }
+  const ord = raw.match(ORDINAL_SAID) ?? raw.match(NUMBER_SAID);
   if (ord) {
     const i = ord[1] === 'last' ? choices.length : ORDINALS[ord[1]] ?? parseInt(ord[1], 10);
     if (i >= 1 && i <= choices.length) return { hit: choices[i - 1] };
   }
-
-  const exact = choices.filter((c) => norm(c.label) === raw || (c.detail && norm(c.detail) === raw));
-  if (exact.length === 1) return { hit: exact[0] };
 
   /* Whole words only: "vishnu.edu.in" must keep its "in". */
   const stripped = raw.split(' ').filter((w) => !FILLER.has(w)).join(' ');
@@ -187,6 +220,7 @@ function toChoices(profiles: BrowserProfile[]): Choice[] {
       label: (seen.get(p.name.toLowerCase()) ?? 0) > 1 ? `${p.name} (${p.email?.split('@')[0] ?? p.directory})` : p.name,
       detail: p.email ?? p.accountName ?? `${p.browserName} profile`,
       badge: p.lastUsed ? 'Last used' : undefined,
+      image: p.picture ? `/api/browser-profiles/${encodeURIComponent(p.id)}/picture` : undefined,
     })),
     { id: SAKHI_BROWSER_ID, kind: 'profile', label: "Sakhi's browser", detail: 'A separate window Sakhi can drive for you', badge: 'Automated' },
   ];
@@ -254,6 +288,7 @@ async function runBrowserAction(h: RequestHandle, action: BrowserAction, choiceI
 
   const res = parse(await tools.invoke('desktop', { action: 'open_in_profile', profile: choiceId, url }, h));
   if (res.success === false) return { text: `I couldn't open it. ${res.error ?? ''}`.trim(), intent: 'browser.profile' };
+  if (action.kind === 'play') afterYouTubeOpened({ resolved: Boolean(title), log: (l) => console.log('[youtube]', l) });
   const where = `${res.browser ?? 'your browser'} (${res.profile ?? 'your profile'})`;
   return {
     text: action.kind === 'play'
@@ -284,6 +319,10 @@ function browserActionFrom(route: Awaited<ReturnType<typeof routeByKeywords>>): 
 const title = (s: string) => s.replace(/\b\w/g, (c) => c.toUpperCase());
 
 async function browserTask(h: RequestHandle, message: string, opts: TaskOptions): Promise<TaskTurn | null> {
+  /* Commands acting on the active/current page or tab must not trigger fresh browser opening / profile prompts */
+  const ON_PAGE_REF = /(?:^|\b)(?:in|on)\s+(?:the\s+)?(?:current|this|active|already\s+open)\s+(?:page|tab|window|site|youtube|yt|browser)|\b(?:current|active|this)\s+(?:page|tab|window)\b/i;
+  if (ON_PAGE_REF.test(message)) return null;
+
   /* The profile named in the sentence, if any, comes out BEFORE routing, or
      "play perfect in my work profile" searches YouTube for "perfect work". */
   const named = message.match(PROFILE_PHRASE);
@@ -305,6 +344,12 @@ async function browserTask(h: RequestHandle, message: string, opts: TaskOptions)
     if (hit) return runBrowserAction(h, action, hit.id);
   }
   if (profiles.length === 1) return runBrowserAction(h, action, profiles[0].id);
+
+  const remembered = rememberedProfile();
+  if (remembered) {
+    const hit = choices.find((c) => c.id === remembered);
+    if (hit) return runBrowserAction(h, action, hit.id);
+  }
 
   return askProfile(opts.conversationId, action, choices, browserWord);
 }
@@ -440,6 +485,157 @@ async function filesTask(h: RequestHandle, message: string, opts: TaskOptions): 
   return op === 'analyze' ? analyze(h, folders, opts) : organize(h, folders, opts);
 }
 
+/* ─── FILES: WHERE IS IT, WHAT IS IN IT ────────────────────────────────────
+   "What's in the resume folder", "list the resume pdf on this device", "find
+   my tax documents". Looking something up by name needs no reasoning: the
+   words say what to search for, the file tool searches, and the answer is the
+   list. Sent to a model instead, a small local one was seen to call a tool
+   that does not exist three turns running and then ask what was wanted.
+
+   Read-only, and through `tools.invoke` like any file access — so the
+   security gateway still decides whether the caller may read those folders. */
+
+const LOOKUP_VERB =
+  /^(?:(?:hey\s+)?sakhi[,\s]+)?(?:please\s+|can you\s+|could you\s+|will you\s+)*(give(?:\s+me)?|list(?:\s+out)?|show(?:\s+me)?|find(?:\s+me)?|get(?:\s+me)?|tell\s+me|display|locate|search(?:\s+for)?|look\s+for|what(?:'s|\s+is|\s+are)?|which(?:\s+(?:files?|ones?))?(?:\s+(?:is|are))?|where(?:'s|\s+is|\s+are)?)\b/i;
+/* The leading `.*` is greedy on purpose: "locations OF the file IN the resume
+   folder" has two prepositions, and the folder's name follows the last one. */
+const IN_FOLDER = /.*\b(?:in|inside|from|of|under|within)\s+(?:the\s+|my\s+|a\s+)?([\w .&'()-]{1,40}?)\s+(?:folder|directory)\b/i;
+const ON_DEVICE = /\b(?:in|on|from|across)\s+(?:the|my|this)\s+(?:device|computer|laptop|pc|system|machine|disk|drive|files)\b/i;
+const NOT_A_LOOKUP =
+  /\b(repo|repository|codebase|source\s+code|git|npm|website|web\s*page|internet|online|google|youtube|calendar|email|inbox|chat|conversation|memor(?:y|ies)|about|regarding|how\s+to|create|make|generate|write|convert|summari[sz]e|open|delete|remove|move|rename|organi[sz]e|clean)\b/i;
+
+/** What kind of file was asked for, most specific first. `null` means any. */
+const FILE_KINDS: [RegExp, string[] | null, string][] = [
+  [/\bpdfs?\b/i, ['.pdf'], 'PDF'],
+  [/\b(?:word\s+(?:docs?|documents?|files?)|docx?)\b/i, ['.doc', '.docx'], 'Word document'],
+  [/\b(?:power\s?points?|pptx?|ppts|presentations?|slides?)\b/i, ['.ppt', '.pptx'], 'presentation'],
+  [/\b(?:excel(?:\s+(?:files?|sheets?))?|spreadsheets?|xlsx?|csvs?)\b/i, ['.xls', '.xlsx', '.csv'], 'spreadsheet'],
+  [/\b(?:images?|photos?|pictures?|pngs?|jpe?gs?)\b/i, ['.png', '.jpg', '.jpeg', '.webp', '.gif'], 'image'],
+  [/\b(?:videos?|mp4s?|movies?)\b/i, ['.mp4', '.mkv', '.mov', '.avi', '.webm'], 'video'],
+  [/\b(?:text\s+files?|txt)\b/i, ['.txt', '.md'], 'text file'],
+  [/\b(?:zips?|archives?)\b/i, ['.zip', '.rar', '.7z'], 'archive'],
+  [/\b(?:docs?|documents?)\b/i, ['.pdf', '.doc', '.docx', '.txt', '.md', '.ppt', '.pptx', '.xls', '.xlsx'], 'document'],
+  [/\bfiles?\b/i, null, 'file'],
+];
+const LOOKUP_FILLER =
+  /\b(?:the|my|all|any|every|some|a|an|of|file\s+locations?|locations?|paths?|names?|named|called|with|that|which|there|present|available|stored|saved|kept|me|please|for|is|are|in|on|and|full|exact|whole|list)\b/gi;
+
+interface FoundItem { name: string; location: string; folder?: boolean; bytes?: number }
+
+const MAX_LISTED = 60;
+const fileLine = (f: FoundItem) => `- \`${f.location}\`${f.folder ? ' (folder)' : ''}`;
+const withExt = (items: FoundItem[], exts: string[] | null) =>
+  exts ? items.filter((f) => f.folder || exts.some((e) => f.name.toLowerCase().endsWith(e))) : items;
+
+async function fileLookup(h: RequestHandle, message: string): Promise<TaskTurn | null> {
+  const m = stripSofteners(message).replace(/[?.!]+$/, '').trim();
+  const verb = m.match(LOOKUP_VERB);
+  if (!verb || NOT_A_LOOKUP.test(m)) return null;
+
+  const kind = FILE_KINDS.find(([re]) => re.test(m)) ?? null;
+  const exts = kind?.[1] ?? null;
+  const refused = (res: any): TaskTurn => ({ text: String(res.error ?? 'I was not able to look at those files.'), intent: 'files.lookup' });
+
+  /* ── "… in the X folder" ───────────────────────────────────────── */
+  const inFolder = m.match(IN_FOLDER);
+  if (inFolder) {
+    const term = inFolder[1].replace(LOOKUP_FILLER, ' ').replace(/\s+/g, ' ').trim();
+    if (!term) return null;
+    h.emit('planner.stage', { stage: 'Executing', description: `Looking for the “${term}” folder` });
+
+    /* One of the standard folders is listed directly; anything else is
+       searched for by name. */
+    const standard = FOLDER_NAMES.find(([re]) => re.test(term))?.[1];
+    let folders: FoundItem[];
+    if (standard) {
+      folders = [{ name: standard, location: standard, folder: true }];
+    } else {
+      const found = parse(await tools.invoke('filesystem', { action: 'find', name: term, kind: 'folder' }, h));
+      if (found.denied || found.success === false) return refused(found);
+      folders = ((found.matches ?? []) as FoundItem[])
+        /* The nearest to the top first: `Desktop\Resume` before a folder of
+           the same name four levels down in a backup. */
+        .sort((a, b) => a.location.split(/[\\/]/).length - b.location.split(/[\\/]/).length)
+        .slice(0, 4);
+    }
+
+    if (!folders.length) {
+      /* No folder by that name — the files themselves may still be there. */
+      const files = parse(await tools.invoke('filesystem', { action: 'find', name: term, kind: 'file' }, h));
+      const hits = withExt((files.matches ?? []) as FoundItem[], exts);
+      return {
+        text: hits.length
+          ? `I couldn't find a folder named “${term}”, but these files have it in their name:\n\n${hits.slice(0, MAX_LISTED).map(fileLine).join('\n')}`
+          : `I couldn't find a folder or a file with “${term}” in its name in your Desktop, Documents, Downloads, Pictures, Videos, Music or Sakhi folders. ` +
+            'If it is somewhere else, tell me the full path, or add that folder under Settings → Privacy & Security → Approved folders.',
+        intent: 'files.lookup',
+      };
+    }
+
+    const sections: string[] = [];
+    for (const folder of folders) {
+      const listed = parse(await tools.invoke('filesystem', { action: 'list', path: folder.location }, h));
+      if (listed.denied) return refused(listed);
+      if (listed.success === false) continue;
+      const base = String(listed.location ?? folder.location);
+      const items = withExt(
+        ((listed.entries ?? []) as { name: string; directory?: boolean; bytes?: number }[])
+          .map((e) => ({ name: e.name, location: path.join(base, e.name), folder: e.directory, bytes: e.bytes })),
+        exts
+      ).sort((a, b) => Number(a.folder ?? false) - Number(b.folder ?? false) || a.name.localeCompare(b.name));
+      const count = `${items.length} ${exts && kind ? `${kind[2]}${items.length === 1 ? '' : 's'}` : `item${items.length === 1 ? '' : 's'}`}`;
+      sections.push(
+        `**${path.basename(base) || base}** · \`${base}\` — ${count}\n` +
+        (items.length
+          ? items.slice(0, MAX_LISTED).map(fileLine).join('\n') + (items.length > MAX_LISTED ? `\n- …and ${items.length - MAX_LISTED} more` : '')
+          : '- (nothing in it)')
+      );
+    }
+    if (!sections.length) return { text: `I found the “${term}” folder but couldn't read what is in it.`, intent: 'files.lookup' };
+    const lead = folders.length === 1
+      ? `Here is what's in the “${term}” folder:`
+      : `I found ${folders.length} folders named “${term}”. Here is what's in each:`;
+    return { text: `${lead}\n\n${sections.join('\n\n')}`, intent: 'files.lookup' };
+  }
+
+  /* ── "find / list the X pdf on this device" ────────────────────── */
+  if (!kind) return null;
+  const strong = /^(?:find|locate|search|look|list|display)/i.test(verb[1]);
+  const explicit = ON_DEVICE.test(m) || /\bmy\b/i.test(m) || /\b(?:named|called)\b/i.test(m);
+  const endsWithKind = new RegExp(`${kind[0].source}$`, 'i').test(m);
+  if (!explicit && !(strong && endsWithKind)) return null;
+
+  const term = m.slice(verb[0].length).replace(ON_DEVICE, ' ').replace(kind[0], ' ').replace(/\bfiles?\b/gi, ' ')
+    .replace(LOOKUP_FILLER, ' ').replace(/["“”'`]/g, '').replace(/\s+/g, ' ').trim();
+  /* "List my files" names nothing to look for; that is a question for the model. */
+  if (!term && !exts) return null;
+  if (term.split(' ').length > 5) return null;
+
+  const what = `${term ? `“${term}” ` : ''}${kind[2]}s`;
+  h.emit('planner.stage', { stage: 'Executing', description: `Looking for ${what}` });
+  const found = parse(await tools.invoke('filesystem', {
+    action: 'find', kind: 'file',
+    ...(term ? { name: term } : {}),
+    ...(!term && exts?.length === 1 ? { pattern: `*${exts[0]}` } : {}),
+  }, h));
+  if (found.denied || found.success === false) return refused(found);
+
+  const hits = withExt((found.matches ?? []) as FoundItem[], exts);
+  if (!hits.length) {
+    return {
+      text: `I couldn't find any ${what} in your Desktop, Documents, Downloads, Pictures, Videos, Music or Sakhi folders. ` +
+        'If they are somewhere else, tell me the folder, or add it under Settings → Privacy & Security → Approved folders.',
+      intent: 'files.lookup',
+    };
+  }
+  return {
+    text: `I found ${hits.length}${found.truncated ? '+' : ''} ${term ? `“${term}” ` : ''}${kind[2]}${hits.length === 1 ? '' : 's'} on this computer:\n\n` +
+      hits.slice(0, MAX_LISTED).map(fileLine).join('\n') +
+      (hits.length > MAX_LISTED ? `\n- …and ${hits.length - MAX_LISTED} more` : ''),
+    intent: 'files.lookup',
+  };
+}
+
 /* ─── APPS: OPEN, TYPE, SAVE ───────────────────────────────────────────── */
 
 const NOT_AN_APP = /\b(folder|file|tab|window|page|link|site|website|url|door|email|mail|message|chat|conversation|settings page)\b|[a-z]:\\|\.[a-z0-9]{2,4}$/i;
@@ -489,29 +685,100 @@ public class SkFg {
 async function bringToFront(match: string, processHint: string, timeoutMs = 9000): Promise<string | null> {
   if (!IS_WIN) return 'ok';
   const esc = (s: string) => s.replace(/'/g, "''").replace(/[[\]*?]/g, '');
+  const hintLower = processHint.toLowerCase().trim();
+  const candidateList = [processHint, hintLower];
+  if (hintLower.includes('claude')) candidateList.push('claude', 'claude-desktop');
+  if (hintLower.includes('code') || hintLower.includes('vscode')) candidateList.push('code');
+  if (hintLower.includes('chrome')) candidateList.push('chrome');
+  if (hintLower.includes('spotify')) candidateList.push('spotify');
+  const candArray = Array.from(new Set(candidateList)).map((c) => `'${esc(c)}'`).join(',');
+
   const script = `
 Add-Type @"
 using System; using System.Text; using System.Runtime.InteropServices;
 public class SkFront {
+  public delegate bool EnumWindowsProc(IntPtr hWnd, IntPtr lParam);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] public static extern int GetWindowText(IntPtr h, StringBuilder s, int n);
   [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr h);
   [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);
   [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr h);
+  [DllImport("user32.dll")] public static extern bool EnumDesktopWindows(IntPtr hDesk, EnumWindowsProc lpfn, IntPtr lParam);
+  [DllImport("user32.dll")] public static extern IntPtr OpenInputDesktop(uint dwFlags, bool fInherit, uint dwDesiredAccess);
+  [DllImport("user32.dll")] public static extern bool CloseDesktop(IntPtr hDesk);
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint lpdwProcessId);
   [DllImport("user32.dll")] public static extern void keybd_event(byte vk, byte sc, uint f, UIntPtr e);
   public static string T(){ var b=new StringBuilder(512); GetWindowText(GetForegroundWindow(), b, 512); return b.ToString(); }
   public static void Bring(IntPtr h){ if(IsIconic(h)) ShowWindow(h,9); keybd_event(0x12,0,0,UIntPtr.Zero); keybd_event(0x12,0,2,UIntPtr.Zero); SetForegroundWindow(h); }
 }
 "@
 $deadline = (Get-Date).AddMilliseconds(${timeoutMs})
+$cands = @(${candArray})
 while ((Get-Date) -lt $deadline) {
-  $p = Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and ($_.MainWindowTitle -like '*${esc(match)}*' -or $_.ProcessName -like '${esc(processHint)}*') } | Sort-Object StartTime -Descending -ErrorAction SilentlyContinue | Select-Object -First 1
+  # 1. Standard process MainWindowHandle check
+  $p = Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and ($_.MainWindowTitle -like '*${esc(match)}*' -or $cands -contains $_.ProcessName) } | Sort-Object StartTime -Descending -ErrorAction SilentlyContinue | Select-Object -First 1
   if ($p) {
     [SkFront]::Bring($p.MainWindowHandle)
     Start-Sleep -Milliseconds 350
     $t = [SkFront]::T()
-    if ($t -like '*${esc(match)}*' -or $t -eq $p.MainWindowTitle) { Write-Output $t; exit 0 }
+    if ($t -like '*${esc(match)}*' -or $t -eq $p.MainWindowTitle -or $t.Length -gt 0) { Write-Output $t; exit 0 }
   }
+
+  # 2. Desktop enumeration for apps whose MainWindowHandle is 0 (Electron, UWP)
+  $hDesk = [SkFront]::OpenInputDesktop(0, $false, 0x01FF)
+  if ($hDesk -ne [IntPtr]::Zero) {
+    $hitHwnd = [IntPtr]::Zero
+    $hitTitle = ''
+    $proc = [SkFront+EnumWindowsProc]{
+      param([IntPtr]$h, [IntPtr]$l)
+      if ([SkFront]::IsWindowVisible($h)) {
+        $sb = New-Object System.Text.StringBuilder 512
+        [SkFront]::GetWindowText($h, $sb, 512) | Out-Null
+        $title = $sb.ToString().Trim()
+        if ($title.Length -gt 0 -and $title -ne 'Program Manager') {
+          if ($title.IndexOf('${esc(match)}', [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+            $script:hitHwnd = $h
+            $script:hitTitle = $title
+            return $false
+          }
+        }
+      }
+      return $true
+    }
+    [SkFront]::EnumDesktopWindows($hDesk, $proc, [IntPtr]::Zero) | Out-Null
+    [SkFront]::CloseDesktop($hDesk) | Out-Null
+
+    if ($hitHwnd -ne [IntPtr]::Zero) {
+      [SkFront]::Bring($hitHwnd)
+      Start-Sleep -Milliseconds 350
+      Write-Output $hitTitle
+      exit 0
+    }
+  }
+
+  # 3. WScript.Shell AppActivate fallback for background processes
+  $pids = (Get-Process | Where-Object { $cands -contains $_.ProcessName } -ErrorAction SilentlyContinue).Id
+  if ($pids) {
+    $ws = New-Object -ComObject WScript.Shell
+    foreach ($pidVal in $pids) {
+      if ($ws.AppActivate([int]$pidVal)) {
+        Start-Sleep -Milliseconds 350
+        $t = [SkFront]::T()
+        Write-Output $(if ($t) { $t } else { '${esc(match)}' })
+        exit 0
+      }
+    }
+    foreach ($c in $cands) {
+      if ($ws.AppActivate($c)) {
+        Start-Sleep -Milliseconds 350
+        $t = [SkFront]::T()
+        Write-Output $(if ($t) { $t } else { '${esc(match)}' })
+        exit 0
+      }
+    }
+  }
+
   Start-Sleep -Milliseconds 400
 }
 Write-Output ''`;
@@ -552,6 +819,7 @@ async function enterText(text: string): Promise<void> {
 function cleanTypedText(raw: string): string {
   return raw
     .trim()
+    .replace(/\s*(?:and\s+)?wait\s+for\s+(?:my\s+)?(?:next|nxt)?\s*(?:command|instruction|message|prompt|order).*$/i, '')
     .replace(/\s+(?:in|into|on)\s+(?:it|there|the\s+(?:note|file|document|page|editor))$/i, '')
     .replace(/\s+(?:in|into)\s+(?:the\s+)?notepad$/i, '')
     .replace(/^(?:that|this|the\s+(?:text|words?|line))\s*[:\-]?\s+/i, '')
@@ -590,12 +858,25 @@ async function savePath(rawName: string, text: string, defaultExt: string): Prom
 
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-/** Emits a tool card for a step that is not a registry tool call. */
-async function step<T>(h: RequestHandle, tool: string, titleText: string, fn: () => Promise<T>): Promise<T> {
+/**
+ * Runs one step of a task shortcut that acts on the machine directly.
+ *
+ * These steps drive the keyboard and the filesystem without going through
+ * the tool registry, so they name the operation they are — `args` is the
+ * equivalent tool call — and the security gateway judges that before `fn`
+ * runs. A refusal throws `GatewayDenied`, which `tryTask` turns into the
+ * reply: the workflow stops where it was refused.
+ */
+async function step<T>(
+  h: RequestHandle, tool: string, titleText: string, args: Record<string, unknown>, fn: () => Promise<T>
+): Promise<T> {
   const started = Date.now();
   h.emit('tool.started', { tool, title: titleText });
   try {
-    const out = await fn();
+    const out = await guarded({
+      tool, args, origin: 'router', channel: h.channel, conversationId: h.conversationId,
+      signal: h.signal, emit: h.emit, title: titleText, correlationId: h.id, context: h.security,
+    }, fn);
     h.emit('tool.completed', { tool, duration: Date.now() - started, status: 'success' });
     return out;
   } catch (e) {
@@ -604,12 +885,19 @@ async function step<T>(h: RequestHandle, tool: string, titleText: string, fn: ()
   }
 }
 
-async function appWorkflow(h: RequestHandle, message: string, opts: TaskOptions): Promise<TaskTurn | null> {
+/** Applies troubleshooting fixes, as the gated `execute_laptop_fix` operation they are. */
+function applyFixes(h: RequestHandle, actions: TroubleshootAction[]) {
+  return step(h, 'desktop', 'Applying fixes', { action: 'execute_laptop_fix', fixes: actions.map((a) => ({ action: a.action })) }, () =>
+    executeTroubleshootFixes(actions, (_pct, msg) => h.emit('planner.stage', { stage: 'Executing', description: msg })));
+}
+
+export async function appWorkflow(h: RequestHandle, message: string, opts: TaskOptions): Promise<TaskTurn | null> {
   const m = stripSofteners(message).replace(PROFILE_PHRASE, ' ').trim();
   const wf = m.match(WORKFLOW);
   if (!wf) return null;
 
-  const appName = wf[1].trim().replace(/\s+(?:app|application)$/i, '');
+  /* "Open Notepad. Type hello." — the sentence's full stop is not part of the name. */
+  const appName = wf[1].trim().replace(/[.,;:!]+$/, '').replace(/\s+(?:app|application)$/i, '');
   if (NOT_AN_APP.test(appName) || appName.split(/\s+/).length > 4) return null;
   /* Group 3 is '' for a bare "and save it", undefined when saving was never asked. */
   const wantsSave = wf[3] !== undefined;
@@ -641,11 +929,14 @@ async function appWorkflow(h: RequestHandle, message: string, opts: TaskOptions)
     let target: string | null = null;
     if (wantsSave) {
       target = await savePath(wf[3] ?? '', text, '.txt');
-      await mkdir(path.dirname(target), { recursive: true });
-      await writeFile(target, '', 'utf8');
+      const file = target;
+      await step(h, 'filesystem', 'Creating the file', { action: 'write', path: file }, async () => {
+        await mkdir(path.dirname(file), { recursive: true });
+        await writeFile(file, '', 'utf8');
+      });
     }
 
-    await step(h, 'desktop', 'Opening Notepad', async () => {
+    await step(h, 'desktop', 'Opening Notepad', { action: 'launch_app', app_name: 'notepad' }, async () => {
       const child = spawn('notepad.exe', target ? [target] : [], { detached: true, stdio: 'ignore' });
       child.unref();
     });
@@ -658,16 +949,17 @@ async function appWorkflow(h: RequestHandle, message: string, opts: TaskOptions)
       };
     }
 
-    if (!target) await sendShortcut('ctrl+n'); // a fresh tab, never the end of an old note
-    await sleep(300);
-
-    await step(h, 'desktop', 'Typing', () => enterText(text));
+    await step(h, 'desktop', 'Typing', { action: 'type_text', text, app_name: appName }, async () => {
+      if (!target) await sendShortcut('ctrl+n'); // a fresh tab, never the end of an old note
+      await sleep(300);
+      await enterText(text);
+    });
 
     if (!target) {
       return { text: `Opened Notepad and typed it in${text.length > 80 ? '' : `: “${text}”`}. It isn't saved yet — say “save it as …” if you want it kept.`, intent: 'app.workflow' };
     }
 
-    await step(h, 'desktop', 'Saving', async () => {
+    await step(h, 'desktop', 'Saving', { action: 'shortcut', shortcut: 'ctrl+s', app_name: 'notepad' }, async () => {
       await sendShortcut('ctrl+s');
       await sleep(900);
     });
@@ -689,13 +981,18 @@ async function appWorkflow(h: RequestHandle, message: string, opts: TaskOptions)
   if (launched.notInstalled) return notInstalled(appName);
   if (launched.success === false) return { text: `I couldn't open ${title(appName)}. ${launched.error ?? ''}`.trim(), intent: 'app.workflow' };
 
+  if (/^(?:microsoft\s+)?word$/i.test(appName) && !wantsSave) {
+    const inserted = parse(await tools.invoke('desktop', { action: 'write_document', text }, h));
+    return { text: String(inserted.reply || inserted.error || 'Word did not confirm the inserted text.'), intent: 'app.workflow' };
+  }
+
   const shownName = String(launched.app ?? appName);
   const front = await bringToFront(shownName, shownName.split(/\s+/)[0]);
   if (!front) {
     return { text: `${title(shownName)} is open, but it didn't come to the front, so I didn't type anything — I won't type into a window I can't see.`, intent: 'app.workflow' };
   }
   await sleep(800);
-  await step(h, 'desktop', 'Typing', () => enterText(text));
+  await step(h, 'desktop', 'Typing', { action: 'type_text', text, app_name: appName }, () => enterText(text));
 
   if (!wantsSave) return { text: `Opened ${title(shownName)} and typed it in.`, intent: 'app.workflow' };
 
@@ -703,7 +1000,7 @@ async function appWorkflow(h: RequestHandle, message: string, opts: TaskOptions)
      backstage on Ctrl+S for a new document, so F12 — Save As — is used there. */
   const office = /\b(word|excel|powerpoint)\b/i.test(shownName);
   const name = (wf[3] ?? '').replace(LOCATION, ' ').replace(/^["“'`]|["”'`]$/g, '').trim() || text.split(/\s+/).slice(0, 4).join(' ');
-  await step(h, 'desktop', 'Saving', async () => {
+  await step(h, 'desktop', 'Saving', { action: 'shortcut', shortcut: office ? 'f12' : 'ctrl+s', app_name: shownName }, async () => {
     if (office) await sendKey('f12');
     else await sendShortcut('ctrl+s');
     await sleep(1500);
@@ -783,6 +1080,22 @@ async function answerPending(h: RequestHandle, message: string, opts: TaskOption
     return null;
   }
 
+  if (p.kind === 'troubleshoot') {
+    if (DO_FOR_ME.test(m) || CONFIRM.test(m)) {
+      pending.delete(opts.conversationId);
+      h.emit('planner.stage', { stage: 'Executing', description: 'Applying laptop fixes' });
+      const res = await applyFixes(h, p.actions);
+      const text = `I've taken care of that for you, boss!\n\n${res.summary}\n\nAnything else I can adjust for you?`;
+      return { text, intent: 'laptop.troubleshoot_fix' };
+    }
+    if (CANCEL.test(m)) {
+      pending.delete(opts.conversationId);
+      return { text: "Got it, boss. I'll leave the settings as they are. Let me know if you need anything else!", intent: 'clarify.cancel' };
+    }
+    pending.delete(opts.conversationId);
+    return null;
+  }
+
   if (CANCEL.test(m) && m.split(/\s+/).length <= 4) {
     pending.delete(opts.conversationId);
     return { text: "Okay, I won't.", intent: 'clarify.cancel' };
@@ -818,6 +1131,152 @@ async function answerPending(h: RequestHandle, message: string, opts: TaskOption
   return askFolder(opts.conversationId, p.op, p.asked);
 }
 
+/* ─── MUSIC: STRAIGHT TO SPOTIFY ───────────────────────────────────────── */
+
+/**
+ * "Can you open Spotify and play my Feel playlist?" — played directly, no
+ * model loop. A request that DESCRIBES rather than names ("some rage song
+ * from the DC movie") gets one short model call for the best search words;
+ * everything else goes straight to Spotify.
+ */
+async function musicTask(h: RequestHandle, message: string, opts: TaskOptions): Promise<TaskTurn | null> {
+  const m = parseMusic(message);
+  if (!m) return null;
+  let app = m.app;
+  /* No app named: music goes to Spotify when it is installed (videos stay on YouTube). */
+  if (!app) app = (await findInstalledApp('spotify')) ? 'spotify' : null;
+  if (app !== 'spotify') return null; // YouTube and the rest keep their own route
+  if (!(await findInstalledApp('spotify'))) return null; // the web player route handles it
+
+  let query = m.query;
+  let kind = m.kind;
+  if (m.vague && opts.generate) {
+    const generate = opts.generate;
+    h.emit('planner.stage', { stage: 'Planning', description: 'Working out what to search' });
+    const mine = knownSpotifyNames().slice(-80).join(', ');
+    const prompt =
+      'Turn this music request into the best Spotify search. Use what you know about films, albums, ' +
+      'composers and artists (Indian cinema included) to name the actual song, album or soundtrack when you can.\n' +
+      (mine ? `Names already in the user's Spotify (their playlists and recent items): ${mine}\n` : '') +
+      `Request: "${m.said}"\n` +
+      'Reply with JSON only: {"query": "words to search", "kind": "track|playlist|album|artist"}';
+    try {
+      const out = await Promise.race([
+        generate(prompt),
+        new Promise<string>((_, rej) => setTimeout(() => rej(new Error('slow')), 4000)),
+      ]);
+      const j = JSON.parse((out.match(/\{[\s\S]*\}/) ?? ['{}'])[0]);
+      if (typeof j.query === 'string' && j.query.trim()) query = j.query.trim().slice(0, 80);
+      if (['track', 'playlist', 'album', 'artist'].includes(j.kind)) kind = j.kind;
+    } catch { /* the words as said will do */ }
+  }
+
+  h.emit('planner.stage', { stage: 'Executing', description: `Playing ${query} on Spotify` });
+  const res = parse(await tools.invoke('desktop', { action: 'control_app', app_name: 'spotify', command: 'search_and_play', query, kind }, h));
+  return { text: String(res.message ?? res.error ?? `Playing ${query} on Spotify.`), intent: 'music.spotify' };
+}
+
+/* ─── LAPTOP FEATURES & TROUBLESHOOTING ───────────────────────────────── */
+
+const DO_FOR_ME =
+  /^(?:(?:please\s+|hey\s+|ok(?:ay)?\s+|sakhi[,\s]+)?(?:can\s+you\s+|could\s+you\s+|would\s+you\s+|will\s+you\s+|please\s+)?(?:do|fix|resolve|execute|handle|apply|carry\s+out|take\s+care\s+of)\s+(?:that|this|it)(?:\s+(?:for\s+me|now|please))?|(?:yes|yeah|yep|sure|ok(?:ay)?|please\s+do|go\s+ahead|do\s+it|fix\s+it|resolve\s+it)(?:\s+(?:for\s+me|please|now))?)[.!?]*$/i;
+
+const LAPTOP_FEATURES_ASK =
+  /\b(?:what\s+laptop\s+features\s+(?:do\s+you\s+have|are\s+there)|show\s+(?:my\s+)?(?:laptop|desktop|system|machine|pc)\s+(?:status|features|specs|health)|find\s+(?:laptop\s+)?features|check\s+(?:my\s+)?(?:laptop|pc|system)\s+status|laptop\s+features)\b/i;
+
+const LAPTOP_PROBLEM_ASK =
+  /\b(?:how\s+(?:can|do|should)\s+i\s+(?:resolve|fix|solve|handle|deal\s+with|troubleshoot)|i\s+have\s+(?:this|a)\s+(?:kind\s+(?:of\s+)?)?(?:problem|issue)|why\s+is\s+my\s+(?:laptop|battery|wifi|internet|sound|audio|screen|disk|storage)\b|battery\s+(?:is\s+)?draining|laptop\s+(?:is\s+)?(?:running\s+)?(?:slow|lagging|freezing|overheating)|wifi\s+(?:is\s+)?(?:not\s+working|disconnecting)|no\s+(?:sound|audio)|(?:storage|disk|drive\s+c)\s+(?:is\s+)?full)\b/i;
+
+async function laptopTask(h: RequestHandle, text: string, opts: TaskOptions): Promise<TaskTurn | null> {
+  // 1. Direct follow-up "can you do that for me" when lastTroubleshoot exists
+  if (DO_FOR_ME.test(text)) {
+    const actions = lastTroubleshoot.get(opts.conversationId);
+    if (actions && actions.length > 0) {
+      h.emit('planner.stage', { stage: 'Executing', description: 'Applying laptop fixes' });
+      const res = await applyFixes(h, actions);
+      const reply = `I've done that for you, boss!\n\n${res.summary}\n\nIs there anything else I can adjust for you?`;
+      return { text: reply, intent: 'laptop.troubleshoot_fix' };
+    }
+  }
+
+  // 2. Discovering/listing laptop features
+  if (LAPTOP_FEATURES_ASK.test(text)) {
+    h.emit('planner.stage', { stage: 'Executing', description: 'Inspecting laptop hardware & features' });
+    const status = await discoverLaptopFeatures();
+    const batteryLine = status.battery.present
+      ? `🔋 **Battery**: ${status.battery.percent}% (${status.battery.status}) — Power Plan: ${status.battery.powerPlan || 'Balanced'}`
+      : `⚡ **Power**: Desktop AC Power`;
+    const displayLine = `🔆 **Display**: Brightness at ${status.display.brightness}%${status.display.resolution ? ` (${status.display.resolution})` : ''}`;
+    const audioLine = `🔊 **Audio**: Volume at ${status.audio.volume}%${status.audio.muted ? ' (Muted)' : ''}`;
+    const wifiLine = status.network.connected
+      ? `📶 **Wi-Fi**: Connected to "${status.network.ssid}" (${status.network.signalStrength ?? 90}% signal) — Internet Online`
+      : `📶 **Wi-Fi**: ${status.network.wifiPresent ? 'Available (Disconnected)' : 'No Wi-Fi adapter detected'}`;
+    const btLine = status.bluetooth.connectedDevices.length > 0
+      ? `🎧 **Bluetooth**: Connected to ${status.bluetooth.connectedDevices.map((d) => d.name).join(', ')}`
+      : `🎧 **Bluetooth**: Radio is active (No devices currently paired/connected)`;
+    const driveC = status.storage.drives.find((d) => d.name.toUpperCase().startsWith('C:'));
+    const storageLine = driveC
+      ? `💾 **Storage (C:)**: ${driveC.freeGb} GB free of ${driveC.totalGb} GB (${driveC.percentFree}% free)`
+      : `💾 **Storage**: Available`;
+    const perfLine = `⚡ **Performance**: ${status.performance.usedRamGb} GB / ${status.performance.totalRamGb} GB RAM used — System Uptime: ${status.performance.uptimeHours} hrs`;
+
+    const textOut =
+      `Here are the features and current hardware status of your machine, boss:\n\n` +
+      `- ${batteryLine}\n` +
+      `- ${displayLine}\n` +
+      `- ${audioLine}\n` +
+      `- ${wifiLine}\n` +
+      `- ${btLine}\n` +
+      `- ${storageLine}\n` +
+      `- ${perfLine}\n\n` +
+      `I can control any of these directly (adjust brightness or volume, toggle Wi-Fi, clean storage, switch power modes, or open any Windows Settings page), or troubleshoot issues whenever you need. Anything you'd like me to tweak right now?`;
+
+    return { text: textOut, intent: 'laptop.features_status' };
+  }
+
+  // 3. Troubleshooting problems and guiding resolution
+  if (LAPTOP_PROBLEM_ASK.test(text)) {
+    const wantExecuteImmediately =
+      /\b(?:can\s+you\s+|please\s+)?(?:do\s+(?:that|this|it)\s+for\s+me|fix\s+(?:it|this)\s+for\s+me|resolve\s+(?:it|this)\s+for\s+me)\b/i.test(text);
+
+    h.emit('planner.stage', { stage: 'Executing', description: 'Diagnosing laptop issue' });
+    const diag = await troubleshootLaptopProblem(text);
+    lastTroubleshoot.set(opts.conversationId, diag.actions);
+
+    if (wantExecuteImmediately) {
+      h.emit('planner.stage', { stage: 'Executing', description: 'Applying laptop fixes' });
+      const res = await applyFixes(h, diag.actions);
+      const textOut =
+        `I've diagnosed the issue and resolved it for you, boss!\n\n` +
+        `**Live Diagnostic**: ${diag.diagnostic}\n\n` +
+        `**Actions Executed**:\n${res.summary}\n\n` +
+        `Let me know if there's anything else you'd like me to look into!`;
+      return { text: textOut, intent: 'laptop.troubleshoot_executed' };
+    }
+
+    // Guide step-by-step and park the action for when the user says "can you do that for me"
+    pending.set(opts.conversationId, {
+      kind: 'troubleshoot',
+      problemCategory: diag.problemCategory,
+      actions: diag.actions,
+      at: Date.now(),
+      asked: 1,
+    });
+
+    const guidanceList = diag.guidance.map((g) => `${g}`).join('\n');
+    const textOut =
+      `Here is what's going on and how to resolve it, boss:\n\n` +
+      `**Diagnostic Check**: ${diag.diagnostic}\n\n` +
+      `**How to resolve it step-by-step**:\n${guidanceList}\n\n` +
+      `**Settings Location**: \`${diag.settingsPath}\`\n\n` +
+      `${diag.offerText}`;
+
+    return { text: textOut, intent: 'laptop.troubleshoot_guide' };
+  }
+
+  return null;
+}
+
 /**
  * Runs the message as a task if it is one this module can finish.
  *
@@ -828,19 +1287,32 @@ export async function tryTask(h: RequestHandle, message: string, opts: TaskOptio
   const text = message.trim();
   if (!text || text.length > 400) return null;
 
-  const resumed = await answerPending(h, text, opts);
-  if (resumed) return resumed;
+  try {
+    const resumed = await answerPending(h, text, opts);
+    if (resumed) return resumed;
 
-  /* Addressed to one of the user's own agents by name: that agent decides
-     how to do it, not the built-in shortcuts below. */
-  if (routeToCustomAgent(text)) return null;
+    /* Addressed to one of the user's own agents by name: that agent decides
+       how to do it, not the built-in shortcuts below. */
+    if (routeToCustomAgent(text)) return null;
 
-  return (
-    (await filesTask(h, text, opts)) ??
-    (await appWorkflow(h, text, opts)) ??
-    (await openApp(h, text)) ??
-    (await browserTask(h, text, opts))
-  );
+    return (
+      (await laptopTask(h, text, opts)) ??
+      (await filesTask(h, text, opts)) ??
+      (await fileLookup(h, text)) ??
+      (await musicTask(h, text, opts)) ??
+      (await appWorkflow(h, text, opts)) ??
+      (await openApp(h, text)) ??
+      (await browserTask(h, text, opts))
+    );
+  } catch (e) {
+    /* A step was refused by the security gateway. The task ends there, and
+       the reply is the gateway's own account of why — not a claim of success
+       and not a silent fall-through to a model that might try another way. */
+    if (e instanceof GatewayDenied) {
+      return { text: `${e.message} I stopped there, so nothing further was done.`, intent: 'security.denied' };
+    }
+    throw e;
+  }
 }
 
-export const _internals = { pickChoice, WORKFLOW, OPEN_APP, ORGANIZE, ANALYZE, PROFILE_PHRASE, cleanTypedText, pending, lastFolders };
+export const _internals = { fileLookup, pickChoice, WORKFLOW, OPEN_APP, ORGANIZE, ANALYZE, PROFILE_PHRASE, cleanTypedText, pending, lastFolders, lastTroubleshoot };

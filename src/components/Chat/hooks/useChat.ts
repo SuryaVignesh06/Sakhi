@@ -51,7 +51,11 @@ export function useChat() {
 
     let replyText: string | null = null;
     const selectedModelRaw = localStorage.getItem('ff.model.v1');
-    const selectedModel = selectedModelRaw ? JSON.parse(selectedModelRaw)?.name || 'Gemini 2.5 Pro' : 'Gemini 2.5 Pro';
+    const selectedModelObj = selectedModelRaw ? JSON.parse(selectedModelRaw) : null;
+    const selectedModel = selectedModelObj?.id;
+    const selectedProvider = selectedModelObj?.provider === 'local'
+      ? (/LM Studio/i.test(selectedModelObj?.description ?? '') ? 'lmstudio' : 'ollama')
+      : selectedModelObj?.provider === 'claude' ? 'anthropic' : selectedModelObj?.provider;
 
     try {
       const res = await fetch(`${API_BASE}/api/chat`, {
@@ -59,6 +63,7 @@ export function useChat() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           message: textToSend.trim(),
+          provider: selectedProvider,
           model: selectedModel,
         }),
       });
@@ -71,52 +76,7 @@ export function useChat() {
       }
     } catch (e) {}
 
-    // Local model browser fallback
-    if (!replyText) {
-      const isLocal = /local|ollama|lmstudio|llama|qwen|mistral|phi/i.test(selectedModel);
-      if (isLocal) {
-        let modelTag = selectedModel.replace(/\s*\(.*?\)\s*/g, '').trim();
-        if (!modelTag || /local/i.test(modelTag)) modelTag = 'llama3.2';
-
-        try {
-          const oRes = await fetch('http://localhost:11434/api/generate', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-              model: modelTag.toLowerCase(),
-              prompt: textToSend.trim(),
-              stream: false,
-            }),
-          });
-          if (oRes.ok) {
-            const oData = await oRes.json();
-            if (oData && oData.response) replyText = oData.response;
-          }
-        } catch (e) {}
-
-        if (!replyText) {
-          try {
-            const lmRes = await fetch('http://localhost:1234/v1/chat/completions', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                model: modelTag,
-                messages: [{ role: 'user', content: textToSend.trim() }],
-              }),
-            });
-            if (lmRes.ok) {
-              const lmData = await lmRes.json();
-              const textOut = lmData?.choices?.[0]?.message?.content;
-              if (textOut) replyText = textOut;
-            }
-          } catch (e) {}
-        }
-      }
-    }
-
-    if (!replyText) {
-      replyText = `Eva AI: Received "${textToSend.trim()}". Local & cloud LLM services synchronized.`;
-    }
+    replyText ||= `The selected model (${selectedModel || 'configured default'}) did not return a reply. Check its connection and API settings.`;
 
     const assistantMsg: ChatMessage = {
       id: `msg-${Date.now() + 1}`,

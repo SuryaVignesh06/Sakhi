@@ -56,6 +56,8 @@ export interface DiscoveredTool {
   /** From the MCP annotations, when the server provides them. */
   readOnly: boolean;
   destructive: boolean;
+  /** True only when the server said so outright, not when it said nothing. */
+  declaredDestructive?: boolean;
 }
 
 export interface ConnectionStatus {

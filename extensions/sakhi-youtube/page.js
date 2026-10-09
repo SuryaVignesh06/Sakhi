@@ -16,8 +16,10 @@
  * anywhere: results go back to whoever injected it.
  */
 (() => {
-  const VERSION = 8;
+  const VERSION = 14;
   if (globalThis.__sakhiPage && globalThis.__sakhiPage.version === VERSION) return;
+  const cancelled = new Set();
+  const checkCancelled = args => { if (args?._requestId && cancelled.has(args._requestId)) throw new Error('Cancelled'); };
 
   const ATTR = 'data-sakhi-i';
   const clean = (t) => String(t == null ? '' : t).replace(/\s+/g, ' ').trim();
@@ -33,9 +35,17 @@
   }
 
   function labelOf(el) {
+    const labelled = (el.getAttribute('aria-labelledby') || '').split(/\s+/)
+      .map(id => (el.getRootNode().getElementById?.(id) || el.ownerDocument.getElementById(id))?.textContent || '').join(' ');
+    const labels = el.labels ? [...el.labels].map(label => {
+      const copy = label.cloneNode(true);
+      copy.querySelectorAll('input, textarea, select, button, [contenteditable]').forEach(control => control.remove());
+      return copy.textContent;
+    }).join(' ') : '';
     return clean(
-      el.getAttribute('aria-label') || el.getAttribute('title') || el.innerText || el.textContent ||
-      el.value || el.getAttribute('placeholder') || el.getAttribute('alt') || el.getAttribute('name') || ''
+      el.getAttribute('aria-label') || labelled.trim() || labels || el.getAttribute('title') ||
+      el.getAttribute('placeholder') || el.getAttribute('alt') || el.getAttribute('name') ||
+      el.innerText || el.textContent || el.value || ''
     ).slice(0, 160);
   }
 
@@ -159,11 +169,11 @@
     return out;
   }
 
-  const FIELD = 'input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]):not([type="submit"]):not([type="button"]), textarea, [contenteditable="true"], [contenteditable=""], [role="textbox"], [role="searchbox"], [role="combobox"]';
+  const FIELD = 'input:not([type="hidden"]):not([type="checkbox"]):not([type="radio"]):not([type="submit"]):not([type="button"]), textarea, select, [contenteditable="true"], [contenteditable=""], [role="textbox"], [role="searchbox"], [role="combobox"]';
   const SEARCH_FIELD = 'input[type="search"], input[name="search_query"], input[name="q"], textarea[name="q"], input[name="k"], input[name="search"], input[aria-label*="Search" i], input[placeholder*="Search" i], [role="searchbox"], [role="combobox"] input';
 
   function fields() {
-    return [...document.querySelectorAll(FIELD)].filter(shown).slice(0, 20)
+    return [...document.querySelectorAll(FIELD)].filter(el => shown(el) && !el.disabled && !el.readOnly).slice(0, 20)
       .map((el) => ({ el, text: labelOf(el) || el.getAttribute('type') || el.tagName.toLowerCase() }));
   }
 
@@ -328,14 +338,30 @@
   }
 
   function setValue(el, text) {
-    if (el.isContentEditable || el.getAttribute('role') === 'textbox') {
-      el.focus();
-      document.execCommand('selectAll', false);
-      document.execCommand('insertText', false, text);
+    if (el.tagName === 'SELECT') {
+      const wanted = clean(text).toLowerCase();
+      const options = [...el.options].filter(option => !option.disabled &&
+        (clean(option.textContent).toLowerCase() === wanted || option.value.toLowerCase() === wanted));
+      if (options.length !== 1) throw new Error(options.length ? 'ambiguous_option' : 'option_not_found');
+      el.focus(); el.value = options[0].value;
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      el.dispatchEvent(new Event('change', { bubbles: true }));
       return;
     }
+    if (el.isContentEditable) {
+      el.focus();
+      const range = document.createRange(); range.selectNodeContents(el);
+      const selection = window.getSelection(); selection.removeAllRanges(); selection.addRange(range);
+      if (!document.execCommand('insertText', false, text)) {
+        el.textContent = text;
+        el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text }));
+      }
+      return;
+    }
+    if (el.tagName !== 'INPUT' && el.tagName !== 'TEXTAREA') throw new Error('not_editable');
     el.focus();
-    const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+    const realm = el.ownerDocument.defaultView;
+    const proto = el.tagName === 'TEXTAREA' ? realm.HTMLTextAreaElement.prototype : realm.HTMLInputElement.prototype;
     const setter = Object.getOwnPropertyDescriptor(proto, 'value').set;
     setter.call(el, text);
     el.dispatchEvent(new Event('input', { bubbles: true }));
@@ -356,28 +382,36 @@
   function findField(args) {
     if (args.i) {
       const el = document.querySelector(`[${ATTR}="${Number(args.i)}"]`);
-      if (el) return el;
+      return el?.matches(FIELD) && shown(el) && !el.disabled && !el.readOnly ? el : null;
     }
     if (args.field) {
       let best = null;
       let bestScore = 0;
+      let tied = false;
       for (const el of document.querySelectorAll(FIELD)) {
-        if (!shown(el)) continue;
+        if (!shown(el) || el.disabled || el.readOnly) continue;
         const s = score(labelOf(el), args.field);
-        if (s > bestScore) { best = el; bestScore = s; }
+        if (s > bestScore) { best = el; bestScore = s; tied = false; }
+        else if (s === bestScore && s >= 40) tied = true;
       }
-      if (best && bestScore >= 40) return best;
+      if (tied) throw new Error('ambiguous_field');
+      return best && bestScore >= 40 ? best : null;
     }
     const active = document.activeElement;
-    if (active && active !== document.body && active.matches && active.matches(FIELD)) return active;
-    return [...document.querySelectorAll(SEARCH_FIELD)].find(shown) || [...document.querySelectorAll(FIELD)].find(shown) || null;
+    if (active && active !== document.body && active.matches?.(FIELD) && !active.disabled && !active.readOnly) return active;
+    const search = [...document.querySelectorAll(SEARCH_FIELD)].find(el => shown(el) && !el.disabled && !el.readOnly);
+    if (search) return search;
+    const available = fields();
+    if (available.length > 1) throw new Error('ambiguous_field');
+    return available[0]?.el || null;
   }
 
   function type(args) {
     const el = findField(args || {});
     if (!el) return { ok: false, error: 'no_field' };
     el.scrollIntoView({ block: 'center' });
-    setValue(el, String(args.text || ''));
+    const text = String(args.text ?? '');
+    setValue(el, args.append && el.tagName !== 'SELECT' ? String(el.isContentEditable ? el.textContent : el.value || '') + text : text);
     if (args.submit) submitFrom(el);
     return { ok: true, typed: String(args.text || ''), field: labelOf(el), submitted: !!args.submit };
   }
@@ -416,11 +450,31 @@
 
   function scroll(args) {
     const dir = String((args && args.direction) || 'down');
-    const amount = Math.max(1, Math.min(10, Number((args && args.amount) || 1)));
-    if (dir === 'top') window.scrollTo({ top: 0, behavior: 'smooth' });
-    else if (dir === 'bottom') window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' });
-    else window.scrollBy({ top: (dir === 'up' ? -1 : 1) * innerHeight * 0.8 * amount, behavior: 'smooth' });
-    return { ok: true, scrolled: dir };
+    if (!['up', 'down', 'top', 'bottom'].includes(dir)) return { ok: false, error: 'invalid_direction' };
+    const amount = Math.max(0.1, Math.min(10, Number(args?.amount) || 1));
+    const canScroll = el => shown(el) && el.scrollHeight > el.clientHeight + 4 && /auto|scroll/.test(getComputedStyle(el).overflowY);
+    const panes = [...document.querySelectorAll('body *')].filter(canScroll);
+    let pane = null;
+    if (args?.target) {
+      let bestScore = 39;
+      for (const candidate of panes) {
+        const match = score(labelOf(candidate) || candidate.id, args.target);
+        if (match > bestScore) { pane = candidate; bestScore = match; }
+      }
+      if (!pane) return { ok: false, error: 'scroll_target_not_found' };
+    } else {
+      for (let el = document.activeElement; el && el !== document.body; el = el.parentElement) {
+        if (canScroll(el)) { pane = el; break; }
+      }
+      const root = document.scrollingElement || document.documentElement;
+      if (!pane && root.scrollHeight > innerHeight + 4) pane = root;
+      if (!pane) pane = panes.sort((a, b) => b.clientWidth * b.clientHeight - a.clientWidth * a.clientHeight)[0] || root;
+    }
+    const height = pane === document.scrollingElement ? innerHeight : pane.clientHeight;
+    const top = dir === 'top' ? 0 : dir === 'bottom' ? pane.scrollHeight :
+      pane.scrollTop + (dir === 'up' ? -1 : 1) * height * .8 * amount;
+    pane.scrollTo({ top, behavior: 'smooth' });
+    return { ok: true, scrolled: dir, container: labelOf(pane) || pane.id || 'page' };
   }
 
   function video() {
@@ -475,16 +529,277 @@
     };
   }
 
-  const OPS = { snapshot, click, type, search, scroll, media, read };
+  /* Structured form controls: stable handles, state, question context and
+     explicit verified actions. Used without requiring a vision model. */
+  const formIds = new WeakMap();
+  const formDocumentId = crypto.randomUUID();
+  const formHandles = new Map();
+  const scrollHandles = new Map();
+  let formSequence = 0;
+  function formRoots() {
+    const roots = [];
+    function visit(root) {
+      roots.push(root);
+      for (const el of root.querySelectorAll('*')) {
+        if (el.shadowRoot) visit(el.shadowRoot);
+      }
+    }
+    visit(document);
+    return roots;
+  }
+  const FORM_CONTROLS = 'input:not([type="hidden"]), textarea, select, button, [contenteditable="true"], [contenteditable=""], [role="textbox"], [role="combobox"], [role="listbox"], [role="checkbox"], [role="radio"], [role="switch"], [role="option"], [role="button"]';
+  const formShown = el => shown(el) || (el.labels && [...el.labels].some(shown));
+  const visualControl = el => shown(el) ? el : [...(el.labels || [])].find(shown) || el;
+  function visibleRect(el) {
+    const r = el.getBoundingClientRect();
+    let left = Math.max(0, r.left), top = Math.max(0, r.top), right = Math.min(innerWidth, r.right), bottom = Math.min(innerHeight, r.bottom);
+    for (let p = el.parentElement; p; p = p.parentElement) {
+      const style = getComputedStyle(p), box = p.getBoundingClientRect();
+      if (/(auto|scroll|hidden|clip)/.test(style.overflowX)) { left = Math.max(left, box.left); right = Math.min(right, box.right); }
+      if (/(auto|scroll|hidden|clip)/.test(style.overflowY)) { top = Math.max(top, box.top); bottom = Math.min(bottom, box.bottom); }
+    }
+    // Same-origin frame controls also need to be visible in the parent page.
+    // Keep coordinates local to the frame, where its elementFromPoint runs.
+    let view = window, dx = 0, dy = 0;
+    try {
+      while (view.frameElement) {
+        const box = view.frameElement.getBoundingClientRect();
+        dx += box.left + view.frameElement.clientLeft; dy += box.top + view.frameElement.clientTop;
+        view = view.parent;
+        left = Math.max(left, -dx); right = Math.min(right, view.innerWidth - dx);
+        top = Math.max(top, -dy); bottom = Math.min(bottom, view.innerHeight - dy);
+      }
+    } catch { /* Cross-origin frames keep their own viewport coordinates. */ }
+    return { x: left, y: top, w: Math.max(0, right - left), h: Math.max(0, bottom - top) };
+  }
+  const inViewport = el => { const r = visibleRect(visualControl(el)); return formShown(el) && r.w > 1 && r.h > 1; };
+  function scrollTarget(el) {
+    let id = formIds.get(el);
+    if (!id) { id = `scroll-${formDocumentId}-${++formSequence}`; formIds.set(el, id); }
+    scrollHandles.set(id, el);
+    return { id, label: el === document.scrollingElement ? 'Page' : labelOf(el) || el.id || 'Scrollable questions',
+      page: el === document.scrollingElement, viewportHeight: innerHeight,
+      bounds: { x: el.getBoundingClientRect().left, y: el.getBoundingClientRect().top, w: el.clientWidth, h: el.clientHeight },
+      top: el.scrollTop, height: el.clientHeight, total: el.scrollHeight,
+      canScrollUp: el.scrollTop > 1, canScrollDown: el.scrollTop + el.clientHeight < el.scrollHeight - 2 };
+  }
+  function formScrollTargets(roots) {
+    for (const [id, el] of scrollHandles) if (!el.isConnected) scrollHandles.delete(id);
+    const panes = roots.flatMap(root => [...root.querySelectorAll('*')]).filter(el =>
+      el !== document.scrollingElement && inViewport(el) && el.clientHeight > 40 && el.scrollHeight > el.clientHeight + 4 && /auto|scroll/.test(getComputedStyle(el).overflowY));
+    // Nested panels first: finish the question panel before moving the page.
+    const root = document.scrollingElement;
+    if (root && root.scrollHeight > root.clientHeight + 4) panes.push(root);
+    return [...new Set(panes)].slice(0, 30).map(scrollTarget);
+  }
+  function formControl(el) {
+    let id = formIds.get(el);
+    if (!id) { id = `form-${formDocumentId}-${++formSequence}`; formIds.set(el, id); }
+    formHandles.set(id, el);
+    const type = el.type || el.getAttribute('role') || el.tagName.toLowerCase();
+    const group = el.closest('fieldset, [role="radiogroup"], [role="group"], .question, [data-question]');
+    const heading = group?.querySelector('legend, [role="heading"], h1, h2, h3, h4, label');
+    const row = el.closest('[role="row"]');
+    const rowHeader = row?.querySelector('[role="rowheader"]');
+    const contextStr = (rowHeader?.textContent ? rowHeader.textContent + ' - ' : '') + (heading?.textContent || group?.getAttribute('aria-label') || el.parentElement?.innerText || '');
+    const context = clean(contextStr).slice(0, 700);
+    const value = el.type === 'password' ? undefined : el.isContentEditable ? el.textContent : el.value;
+    const checked = ['checkbox', 'radio', 'switch'].includes(type) ? (typeof el.checked === 'boolean' ? el.checked : el.getAttribute('aria-checked') === 'true') : undefined;
+    const rect = visualControl(el).getBoundingClientRect();
+    return { id, type, label: labelOf(el), context, value, checked, visible: inViewport(el), coordinateSpace: 'viewport-css',
+      bounds: { x: rect.left, y: rect.top, w: rect.width, h: rect.height },
+      disabled: !!el.disabled || el.getAttribute('aria-disabled') === 'true',
+      readOnly: !!el.readOnly, required: !!el.required || el.getAttribute('aria-required') === 'true',
+      ...(type === 'file' ? { accept: el.accept, multiple: el.multiple, files: [...el.files].map(file => ({ name: file.name, size: file.size, type: file.type })) } : {}),
+      selected: el.getAttribute('aria-selected') === 'true',
+      options: el.tagName === 'SELECT' ? [...el.options].map(o => ({ label: clean(o.textContent), value: o.value, selected: o.selected, disabled: o.disabled })) : (['listbox', 'combobox'].includes(type) ? [...el.querySelectorAll('[role="option"]')].map(o => ({ label: clean(o.textContent || o.getAttribute('data-value')), value: o.getAttribute('data-value') || clean(o.textContent), selected: o.getAttribute('aria-selected') === 'true', disabled: o.getAttribute('aria-disabled') === 'true' })) : undefined) };
+  }
+  function form_snapshot(args = {}) {
+    // Drop detached handles while retaining IDs for controls that still exist.
+    for (const [id, el] of formHandles) if (!el.isConnected) formHandles.delete(id);
+    const roots = formRoots();
+    const allControls = [...new Set(roots.flatMap(root => [...root.querySelectorAll(FORM_CONTROLS)]))]
+      .filter(formShown).slice(0, 2000).map(formControl);
+    const viewportOnly = args.viewportOnly !== false;
+    const controls = (viewportOnly ? allControls.filter(c => c.visible) : allControls).slice(0, 250);
+    const visibleText = roots.flatMap(root => [...root.querySelectorAll('h1,h2,h3,h4,p,legend,label,[role="heading"],[data-question],.question')])
+      .filter(el => inViewport(el) && !el.closest('[data-sakhi-target]')).map(el => clean(el.innerText || el.textContent)).join('\n');
+    let frameOffset = { x: 0, y: 0 };
+    try {
+      let view = window;
+      while (view !== view.top) {
+        const frame = view.frameElement;
+        if (!frame) { frameOffset = null; break; }
+        const rect = frame.getBoundingClientRect();
+        frameOffset.x += rect.left + frame.clientLeft; frameOffset.y += rect.top + frame.clientTop;
+        view = view.parent;
+      }
+    } catch { frameOffset = null; }
+    return { ok: true, url: location.href, title: document.title, documentId: formDocumentId, frameOffset, controls,
+      allControls, scrollTargets: formScrollTargets(roots), viewport: { x: 0, y: 0, w: innerWidth, h: innerHeight },
+      focusedControl: allControls.find(c => formHandles.get(c.id) === document.activeElement),
+      validationErrors: allControls.flatMap(c => {
+        const el = formHandles.get(c.id);
+        return el?.getAttribute('aria-invalid') === 'true' || el?.validity && !el.validity.valid && el.value
+          ? [{ id: c.id, message: el.validationMessage || `Invalid value in ${c.label}` }] : [];
+      }),
+      pending: roots.some(root => [...root.querySelectorAll('[aria-busy="true"],[role="progressbar"]')].some(inViewport)),
+      text: visibleText.slice(0, 18000),
+      inaccessibleFrames: [...document.querySelectorAll('iframe')].filter(frame => { try { return !frame.contentDocument; } catch { return true; } }).length };
+  }
+  async function form_scroll(args) {
+    checkCancelled(args);
+    const el = scrollHandles.get(String(args.id));
+    if (!el?.isConnected) return { ok: false, error: 'stale_scroll_target' };
+    const direction = args.direction || 'down';
+    if (!['up', 'down', 'top', 'reveal'].includes(direction)) return { ok: false, error: 'invalid_direction' };
+    if (direction === 'reveal') {
+      const before = el.getBoundingClientRect();
+      el.scrollIntoView({ behavior: 'instant', block: 'start', inline: 'nearest' });
+      await new Promise(resolve => setTimeout(resolve, 180));
+      const after = el.getBoundingClientRect();
+      return { ok: true, verified: Math.abs(after.top - before.top) > 1 || Math.abs(after.left - before.left) > 1, target: scrollTarget(el) };
+    }
+    const before = el.scrollTop;
+    const amount = Math.max(0.25, Math.min(1, Number(args.amount) || 0.75));
+    const top = direction === 'top' ? 0 : before + (direction === 'up' ? -1 : 1) * el.clientHeight * amount;
+    el.scrollTo({ top, behavior: 'instant' });
+    // Give scroll listeners / IntersectionObserver time to render lazy questions.
+    await new Promise(resolve => setTimeout(resolve, 180));
+    const until = Date.now() + 3000;
+    while (Date.now() < until && [...document.querySelectorAll('[aria-busy="true"],[role="progressbar"]')].some(inViewport)) {
+      await new Promise(resolve => setTimeout(resolve, 100));
+    }
+    return { ok: true, verified: Math.abs(el.scrollTop - before) > 1, moved: Math.abs(el.scrollTop - before) > 1,
+      before, after: el.scrollTop, target: scrollTarget(el) };
+  }
+  let targetTimer;
+  function showFormTarget(rect) {
+    document.querySelector('[data-sakhi-target]')?.remove();
+    clearTimeout(targetTimer);
+    const mark = document.createElement('div');
+    mark.setAttribute('data-sakhi-target', ''); mark.setAttribute('aria-hidden', 'true');
+    mark.style.cssText = `position:fixed;pointer-events:none;z-index:2147483647;left:${rect.x - 4}px;top:${rect.y - 4}px;width:${rect.w + 8}px;height:${rect.h + 8}px;border:2px solid #8273ff;border-radius:8px;box-shadow:0 0 0 2px #ffffffb0,0 0 18px #7567ffa0;box-sizing:border-box;`;
+    const dot = document.createElement('i');
+    dot.style.cssText = 'position:absolute;left:50%;top:50%;width:8px;height:8px;border-radius:50%;background:#7567ff;box-shadow:0 0 0 3px white;transform:translate(-50%,-50%);';
+    mark.append(dot); document.documentElement.append(mark);
+    targetTimer = setTimeout(() => mark.remove(), 700);
+  }
+  async function form_act(args) {
+    checkCancelled(args);
+    const el = formHandles.get(String(args.id));
+    if (!el?.isConnected || !formShown(el)) return { ok: false, error: 'stale_control' };
+    if (el.disabled || el.readOnly || el.getAttribute('aria-disabled') === 'true') return { ok: false, error: 'control_disabled' };
+    const before = formControl(el);
+    if (args.expected && (before.type !== args.expected.type || before.label !== args.expected.label)) return { ok: false, error: 'control_changed' };
+    const visual = visualControl(el);
+    visual.scrollIntoView({ behavior: 'instant', block: 'center', inline: 'nearest' });
+    await new Promise(resolve => setTimeout(resolve, 40));
+    checkCancelled(args);
+    const bounds = visibleRect(visual);
+    const point = { x: bounds.x + bounds.w / 2, y: bounds.y + bounds.h / 2 };
+    const hit = (visual.getRootNode().elementFromPoint?.(point.x, point.y) || document.elementFromPoint(point.x, point.y));
+    if (bounds.w < 1 || bounds.h < 1 || !(hit === el || el.contains(hit) || hit === visual || visual.contains(hit))) return { ok: false, error: 'control_obscured', point, bounds };
+    try {
+      let view = window, x = point.x, y = point.y;
+      while (view.frameElement) {
+        const frame = view.frameElement, box = frame.getBoundingClientRect();
+        x += box.left + frame.clientLeft; y += box.top + frame.clientTop;
+        const parentHit = view.parent.document.elementFromPoint(x, y);
+        if (parentHit !== frame) return { ok: false, error: 'control_obscured', point, bounds };
+        view = view.parent;
+      }
+    } catch { /* The local DOM target is still checked in cross-origin frames. */ }
+    showFormTarget(bounds);
+    const kind = args.action;
+    if (kind === 'upload') {
+      if (before.type !== 'file' || !Array.isArray(args.files) || !args.files.length || args.files.length > 8 || (!el.multiple && args.files.length > 1)) return { ok: false, error: 'invalid_file_attachment' };
+      const transfer = new DataTransfer();
+      let total = 0;
+      for (const item of args.files) {
+        if (typeof item.name !== 'string' || typeof item.base64 !== 'string') return { ok: false, error: 'invalid_file_attachment' };
+        const bytes = Uint8Array.from(atob(item.base64), c => c.charCodeAt(0));
+        if ((total += bytes.length) > 8 * 1024 * 1024) return { ok: false, error: 'attachment_too_large' };
+        const file = new File([bytes], item.name, { type: item.type || 'application/octet-stream' });
+        const accepted = el.accept.split(',').map(t => t.trim().toLowerCase()).filter(Boolean);
+        if (accepted.length && !accepted.some(t => t.startsWith('.') ? file.name.toLowerCase().endsWith(t) : t.endsWith('/*') ? file.type.startsWith(t.slice(0, -1)) : file.type === t)) return { ok: false, error: 'file_type_not_accepted' };
+        transfer.items.add(file);
+      }
+      el.files = transfer.files;
+      el.dispatchEvent(new Event('input', { bubbles: true }));
+      el.dispatchEvent(new Event('change', { bubbles: true }));
+    } else if (kind === 'fill') {
+      if (['password', 'file', 'checkbox', 'radio', 'submit', 'button', 'reset', 'select-one', 'select-multiple'].includes(before.type)) return { ok: false, error: 'not_text_input' };
+      setValue(el, String(args.value ?? ''));
+    } else if (kind === 'select') {
+      if (el.tagName !== 'SELECT' && before.type !== 'listbox' && before.type !== 'combobox') return { ok: false, error: 'not_native_select' };
+      const values = Array.isArray(args.value) ? args.value : [args.value];
+      if (el.tagName === 'SELECT') {
+        const options = values.map(value => [...el.options].filter(o => !o.disabled && (o.value === String(value) || clean(o.textContent) === clean(value))));
+        if (options.some(matches => matches.length !== 1) || (!el.multiple && options.length !== 1)) return { ok: false, error: 'ambiguous_or_missing_option' };
+        const chosen = new Set(options.map(matches => matches[0]));
+        for (const option of el.options) option.selected = chosen.has(option);
+        el.dispatchEvent(new Event('input', { bubbles: true }));
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+      } else {
+        el.click();
+        await new Promise(resolve => setTimeout(resolve, 300));
+        let clicked = false;
+        const options = [...document.querySelectorAll('[role="option"]')].filter(shown);
+        for (const value of values) {
+          const opt = options.find(o => clean(o.textContent) === clean(value) || o.getAttribute('data-value') === String(value));
+          if (opt && opt.getAttribute('aria-disabled') !== 'true') {
+            opt.click();
+            clicked = true;
+            await new Promise(resolve => setTimeout(resolve, 100));
+          }
+        }
+        if (!clicked) {
+           document.body.click();
+           return { ok: false, error: 'ambiguous_or_missing_option' };
+        }
+      }
+    } else if (kind === 'check') {
+      if (!['checkbox', 'radio', 'switch'].includes(before.type) || typeof args.checked !== 'boolean') return { ok: false, error: 'not_checkable' };
+      if (before.type === 'radio' && !args.checked) return { ok: false, error: 'radio_cannot_uncheck' };
+      if (before.checked !== args.checked) el.click();
+    } else if (kind === 'click') {
+      if (el.type === 'submit' || el.type === 'reset' || (el.tagName === 'BUTTON' && (el.type || 'submit') === 'submit')) {
+        const navigation = /^(?:next|continue|back|previous|review|save draft)(?:\s+(?:section|page|step))?$/i.test(labelOf(el));
+        if (!args.allowSubmit && !navigation) return { ok: false, error: 'submission_not_requested' };
+      }
+      el.click();
+    } else return { ok: false, error: 'unsupported_form_action' };
+    await new Promise(resolve => setTimeout(resolve, 80));
+    const after = el.isConnected ? formControl(el) : null;
+    let verified = false;
+    if (kind === 'upload') verified = !!after?.files && after.files.length === args.files.length && args.files.every(file => after.files.some(actual => actual.name === file.name && actual.size === Math.floor(file.base64.replace(/=+$/, '').length * 3 / 4)));
+    else if (kind === 'fill') verified = !!after && String(after.value ?? '') === String(args.value ?? '');
+    else if (kind === 'check') verified = !!after && after.checked === args.checked;
+    else if (kind === 'select') {
+      const actual = after?.options?.filter(o => o.selected) || [];
+      const wanted = Array.isArray(args.value) ? args.value : [args.value];
+      verified = actual.length === wanted.length && wanted.every(v => actual.some(o => o.value === String(v) || o.label === clean(v)));
+    } else verified = !!after && after.selected || !el.isConnected || before.checked !== after?.checked || before.value !== after?.value;
+    return { ok: kind === 'click' || verified, verified, before, after, point, bounds,
+      error: kind !== 'click' && !verified ? 'value_did_not_stick' : undefined,
+      observation: kind === 'click' && !verified ? 'Click dispatched; inspect the next snapshot to verify its effect.' : undefined };
+  }
+
+  const OPS = { snapshot, form_snapshot, form_scroll, form_act, click, type, search, scroll, media, read };
 
   globalThis.__sakhiPage = {
     version: VERSION,
+    cancel(id) { cancelled.add(id); if (cancelled.size > 200) cancelled.delete(cancelled.values().next().value); },
     run(op, args) {
       const fn = OPS[op];
       if (!fn) return { ok: false, error: `unknown_op:${op}` };
       try {
+        checkCancelled(args);
+        const finish = r => ({ ...r, url: r.url || location.href, title: r.title || document.title });
+        const fail = e => ({ ok: false, error: String((e && e.message) || e) });
         const r = fn(args || {});
-        return { ...r, url: r.url || location.href, title: r.title || document.title };
+        return r && typeof r.then === 'function' ? r.then(finish, fail) : finish(r);
       } catch (e) {
         return { ok: false, error: String((e && e.message) || e) };
       }

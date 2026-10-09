@@ -20,6 +20,17 @@ import { MAIN_CHANNEL, type EventType, type PayloadOf } from '../events/protocol
 export type RequestState = 'running' | 'completed' | 'failed' | 'cancelled';
 
 export interface RequestHandle {
+  /**
+   * Who this request is for, as the Security Supervisor established it. Set
+   * once, before any work starts, and handed to the gateway with every tool
+   * call the request makes. Absent only for callers that predate it, which
+   * the gateway then judges by channel.
+   */
+  security?: import('../trust/context.js').RequestContext;
+  conversationId?: string;
+  /** Selected model for structured control tasks, including text-only models. */
+  reasoner?: { provider: import('../providers/types.js').Provider; model: string; history?: import('../providers/types.js').ChatMessage[];
+    attachments?: import('../tools/formInputs.js').FormAttachment[]; knownData?: string };
   id: string;
   state: RequestState;
   startedAt: number;
@@ -51,6 +62,12 @@ class Orchestrator {
       onFinish?: (h: RequestHandle) => void | Promise<void>;
       /** Defaults to the main conversation. */
       channel?: string;
+      /**
+       * Hard ceiling. Past it the request is cancelled and `onTimeout` runs
+       * first, so the caller can say why instead of reporting a plain cancel.
+       */
+      maxMs?: number;
+      onTimeout?: (h: RequestHandle) => void;
     }
   ): Promise<{ handle: RequestHandle; result?: T; error?: Error }> {
     const abort = new AbortController();
@@ -82,6 +99,14 @@ class Orchestrator {
     let result: T | undefined;
     let error: Error | undefined;
 
+    const ceiling = opts?.maxMs
+      ? setTimeout(() => {
+          if (handle.state !== 'running') return;
+          try { opts.onTimeout?.(handle); } catch { /* the cancel below matters more */ }
+          handle.cancel();
+        }, opts.maxMs)
+      : undefined;
+
     try {
       result = await work(handle);
       if (handle.state === 'running') handle.state = 'completed';
@@ -95,6 +120,7 @@ class Orchestrator {
         error = err;
       }
     } finally {
+      clearTimeout(ceiling);
       handle.durationMs = Date.now() - startedAt;
       this.active.delete(id);
       try {

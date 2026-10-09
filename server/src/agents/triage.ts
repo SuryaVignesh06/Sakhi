@@ -94,6 +94,55 @@ export function isSmallTalk(message: string): boolean {
   return words.every((w) => PLEASANTRY_WORDS.has(w));
 }
 
+/* ── Instant replies ──────────────────────────────────────────────────
+   A greeting answered by a model still pays for a connectivity probe, a
+   provider resolve, a memory load and a cold round trip — seconds at best,
+   and on a local model that is still loading, minutes. None of it changes
+   what "hi" should get back. These are answered on the spot.
+
+   Acknowledgements ("ok", "yes", "no") are left out on purpose: they are
+   often the answer to a question Sakhi just asked, and that has to reach the
+   code that is waiting for it. */
+
+const GREETING_WORDS = ['hi', 'hii', 'hiii', 'hey', 'heyy', 'heya', 'hello', 'helo', 'hiya', 'yo', 'sup', 'howdy', 'hola', 'namaste', 'greetings'];
+const THANKS_WORDS = ['thanks', 'thank', 'thankyou', 'thx', 'tysm', 'ty', 'appreciate', 'appreciated'];
+const FAREWELL_WORDS = ['bye', 'byee', 'goodbye', 'cya', 'goodnight', 'night'];
+
+const pick = (options: string[]) => options[Math.floor(Math.random() * options.length)];
+
+/**
+ * A reply for pure small talk that needs no model at all, or null.
+ *
+ * Only ever answers what `isSmallTalk` already accepts, so it cannot swallow
+ * a request.
+ */
+export function quickReply(message: string): string | null {
+  if (!isSmallTalk(message)) return null;
+  const m = normalise(message);
+  if (!m) return null;
+  const words = new Set(m.split(' '));
+  const has = (list: string[]) => list.some((w) => words.has(w));
+
+  if (/^how (?:are|r) (?:you|u|ya)|^how(?:'?s| is| has) (?:it going|your day|life|everything|things)|^what'?s up$|^what is up$/.test(m)) {
+    return pick(["Doing great, boss, thanks for asking. How about you — what's on your mind today?", "All good here, boss. What are we working on today?"]);
+  }
+  if (/^(?:what(?:'?s| is) your name|who are you|what are you)$/.test(m)) {
+    return "I'm Sakhi, boss — your personal assistant, running right here on your computer. I can answer questions, research the web, open and control apps and your browser, manage your files, notes and calendar, and do scheduled tasks for you even when you're away.";
+  }
+  if (/^what can you do(?: for me)?$/.test(m)) {
+    return 'Quite a lot. I can answer questions and research the web, open apps and websites and work inside them, play music and videos, organise your files, keep notes, tasks and your calendar, and do things at a set time — like "tomorrow at 9am register me for the hackathon" — even if you\'re away. What would you like to do?';
+  }
+  if (has(THANKS_WORDS)) return pick(['Anytime, boss.', 'Happy to help, boss. Anything else?', "You're welcome, boss."]);
+  if (has(FAREWELL_WORDS)) {
+    return words.has('night') || words.has('goodnight') ? "Good night, boss. I'll be right here." : "Bye, boss. Call me when you need me.";
+  }
+  const part = m.match(/\b(morning|afternoon|evening)\b/)?.[1];
+  if (part) return `Good ${part}, boss! What's on your mind today?`;
+  if (/^(?:test|testing|ping)$/.test(m)) return "I'm here and working, boss.";
+  if (has(GREETING_WORDS)) return pick(["Hey boss! What's on your mind today?", 'Hi boss, what can I do for you?', 'Hello boss! What are we doing today?']);
+  return null;
+}
+
 /* ── Conversation ─────────────────────────────────────────────────────
    The broader case: no imperative, no app or system noun, short. Anything
    else goes to the planner, because guessing from keywords is what the old
@@ -134,7 +183,7 @@ const SOFTENERS =
 
 /** The verbs that make a sentence something to DO on this machine. */
 const TASK_OPENER =
-  /^(?:open|launch|start|run|execute|play|put on|listen to|stream|watch|close|quit|exit|kill|stop|pause|resume|mute|unmute|skip|type|write (?:in|into|on|it)|click|press|scroll|switch to|focus|minimi[sz]e|maximi[sz]e|take (?:a )?screen ?shot|screen ?shot|copy|paste|cut|delete|remove|rename|move|save|download|upload|install|uninstall|restart|reboot|shut ?down|sleep|lock|unlock|search(?: for)?|google|look up|find (?:my|the|all|a file|files)|locate|organi[sz]e|clean(?: up)?|tidy(?: up)?|sort (?:my|the|out)|arrange|declutter|analy[sz]e (?:my|the|all|this|these)|scan|check my|show me my|list my|set|turn (?:on|off|up|down)|enable|disable|connect|disconnect|send|email|message|call|remind|schedule|add|create|make (?:a|an|new) (?:note|task|file|folder|document|reminder|event)|go to|navigate|visit|browse|increase|decrease|raise|lower|undo)\b/i;
+  /^(?:open|launch|start|run|execute|play|put on|listen to|stream|watch|close|quit|exit|kill|stop|pause|resume|mute|unmute|skip|type|enter|fill|write (?:in|into|on|it)|click|press|scroll|switch to|focus|minimi[sz]e|maximi[sz]e|take (?:a )?screen ?shot|screen ?shot|copy|paste|cut|delete|remove|rename|move|save|download|upload|install|uninstall|restart|reboot|shut ?down|sleep|lock|unlock|search(?: for)?|google|look up|find (?:my|the|all|a file|files)|locate|organi[sz]e|clean(?: up)?|tidy(?: up)?|sort (?:my|the|out)|arrange|declutter|analy[sz]e (?:my|the|all|this|these)|scan|check my|show me my|list my|set|turn (?:on|off|up|down)|enable|disable|connect|disconnect|send|email|message|call|remind|schedule|add|create|make (?:a|an|new) (?:note|task|file|folder|document|reminder|event)|go to|navigate|visit|browse|increase|decrease|raise|lower|undo)\b/i;
 
 /** The message with its politeness removed — "can you please open x" → "open x". */
 export function stripSofteners(message: string): string {
@@ -176,15 +225,25 @@ export function isTaskRequest(message: string): boolean {
 
 /** The answer changes with time. */
 const RECENCY =
-  /\b(latest|newest|recent|recently|current|currently|today|tonight|yesterday|tomorrow|this (?:week|month|year|morning)|last (?:week|month|year|night)|right now|as of|up to date|updated|nowadays|these days|so far|20[2-9]\d)\b/i;
+  /\b(latest|newest|recent|recently|current|currently|today|tonight|yesterday|tomorrow|this (?:week|month|year|morning)|last (?:week|month|year|night)|right now|as of|up to date|updated|nowadays|these days|so far|till (?:now|date|today)|until now|up (?:un)?til now|to date|20[2-9]\d)\b/i;
 
 /** The answer is a fact about the world that moves. */
 const VOLATILE =
-  /\b(news|headline|price|cost|stock|share price|market|weather|forecast|score|result|standings|fixture|schedule|release|released|launch|launched|version|changelog|update|deadline|election|who won|winner|available|in stock|status|outage|trending|viral|review)\b/i;
+  /\b(news|headline|price|cost|stock|share price|market|weather|forecast|score|result|standings|fixture|schedule|release|released|launch|launched|version|changelog|update|deadline|election|who won|winner|available|in stock|status|outage|trending|viral|review|reviews|box[- ]office|grossed|net worth|ott|imdb|rating|ratings)\b/i;
+
+/* "Paradise movie total collection" — the words are ordinary on their own
+   ("garbage collection", "cast a spell"), so they count only beside a noun
+   that makes them a fact about a film, a show or a business. */
+const WORLD_THING = /\b(movie|film|cinema|series|show|web ?series|album|song|actor|actress|director|team|match|player|company|startup|brand)\b/i;
+const WORLD_FACT = /\b(collections?|gross|earnings?|revenue|budget|profit|cast|crew|verdict|hit or flop|hit|flop|release date|ott|streaming|valuation|funding|ceo|founder)\b/i;
 
 /** The user is explicitly asking for research, or pointing at a source. */
 const WANTS_SOURCES =
   /\b(research|look (?:it |this )?up|find out|dig into|deep dive|sources?|citation|cite|according to|reference|link to|read (?:this|the) (?:page|article|post)|https?:\/\/|www\.)\b/i;
+
+/** "Get me all the details about X" — a request for facts about a named thing. */
+const WANTS_DETAILS =
+  /\b(?:details?|deteils?|info|information|facts|stats|statistics|everything|all about)\s+(?:like\s+)?(?:about|on|of|regarding|for)\b/i;
 
 /**
  * True when answering well needs pages fetched from the live web right now.
@@ -198,7 +257,35 @@ const WANTS_SOURCES =
 export function needsFreshSources(message: string): boolean {
   const m = message.trim();
   if (!m || isSmallTalk(m)) return false;
-  return RECENCY.test(m) || VOLATILE.test(m) || WANTS_SOURCES.test(m);
+  return (
+    RECENCY.test(m) || VOLATILE.test(m) || WANTS_SOURCES.test(m) || WANTS_DETAILS.test(m) ||
+    (WORLD_THING.test(m) && WORLD_FACT.test(m))
+  );
+}
+
+/* ── Punts ────────────────────────────────────────────────────────────
+   A model that answers a factual question with "what kind of details? where
+   should I look? please specify" — or "I don't have real-time access" — has
+   not answered. On a model that cannot call tools that is the ONLY thing it
+   can say, because it has no way to go and look. The planner reads the reply
+   with this and, on a punt, does the looking itself and asks again. */
+
+const PUNT: RegExp[] = [
+  /\bplease (?:specify|clarify|be more specific|provide more (?:details|information|context))\b/i,
+  /\b(?:could|can) you (?:please )?(?:specify|clarify|be more specific|provide more (?:details|context))\b/i,
+  /\bwhat (?:kind|type|sort) of (?:details|information|info)\b/i,
+  /\bwhere (?:are|would) you (?:looking|like me) to (?:find|look|search)\b/i,
+  /\b(?:i|I) (?:don'?t|do not|can'?t|cannot|am unable to|am not able to) (?:have )?(?:access(?: to)?|browse|search|look up|retrieve|provide) (?:the )?(?:real[- ]time|live|current|up[- ]to[- ]date|the internet|the web|recent)\b/i,
+  /\bmy (?:knowledge|training)(?: data)? (?:cut-?off|only goes|is limited|ends)\b/i,
+  /\bas of my (?:last )?(?:knowledge|training)(?: update| cut-?off)?\b/i,
+  /\b(?:i recommend|you (?:can|could|should|may want to)) (?:check(?:ing)?|visit(?:ing)?|look(?:ing)? (?:at|up)) (?:reliable |official )?(?:sources|websites|sites|imdb|wikipedia|box office)\b/i,
+];
+
+/** True when a reply dodges the question instead of answering it. */
+export function isPunt(reply: string): boolean {
+  const t = reply.trim();
+  if (!t || t.length > 1200) return false;
+  return PUNT.some((re) => re.test(t));
 }
 
 export const _internals = { normalise, PLEASANTRY_WORDS, PLEASANTRY_PHRASES };

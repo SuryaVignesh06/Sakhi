@@ -41,6 +41,29 @@ const PICKS: [string, string | null][] = [
 for (const [said, want] of PICKS) {
   test(`pick "${said}" → ${want ?? 'nothing'}`, () => assert.equal(pickChoice(said, CHOICES).hit?.label ?? null, want));
 }
+/* A long list, like fourteen Chrome profiles and Sakhi's browser. */
+const MANY = [
+  ...Array.from({ length: 14 }, (_, i) => ({ id: `chrome:Profile ${i}`, label: `Person ${i + 1}`, badge: i === 4 ? 'Last used' : undefined })),
+  { id: 'sakhi', label: "Sakhi's browser", badge: 'Automated' },
+];
+MANY[2] = { ...MANY[2], label: 'First Year' };
+const MANY_PICKS: [string, string][] = [
+  ['the third one', 'First Year'],
+  ['First Year', 'First Year'],
+  ['the 12th one', 'Person 12'],
+  ['go with the twelfth', 'Person 12'],
+  ['number twelve', 'Person 12'],
+  ['14', 'Person 14'],
+  ['the fifteenth one', "Sakhi's browser"],
+  ['the last one', "Sakhi's browser"],
+  ['the second to last one', 'Person 14'],
+  ['the last used one', 'Person 5'],
+];
+for (const [said, want] of MANY_PICKS) {
+  test(`pick "${said}" from fifteen → ${want}`, () => assert.equal(pickChoice(said, MANY).hit?.label ?? null, want));
+}
+test('a position past the end picks nothing', () => assert.equal(pickChoice('the twentieth one', MANY).hit, undefined));
+
 test('two profiles with the same name are offered back, not guessed', () => {
   const r = pickChoice('vishnu', CHOICES);
   assert.equal(r.hit, undefined);

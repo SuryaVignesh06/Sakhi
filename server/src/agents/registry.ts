@@ -1,6 +1,7 @@
 import { tools } from '../tools/registry.js';
 import type { ToolSchema } from '../providers/types.js';
 import type { AgentDefinition } from './types.js';
+import type { AgentGrant } from '../gateway/types.js';
 
 /**
  * The specialists.
@@ -21,7 +22,7 @@ const AGENTS: AgentDefinition[] = [
     purpose:
       'Anything on the web: opening sites, searching, reading pages, filling forms, ' +
       'clicking through flows, playing videos or music.',
-    tools: ['browser', 'research', 'media'],
+    tools: ['browser', 'desktop', 'research', 'media'],
     keywords: [
       'youtube', 'browser', 'chrome', 'website', 'web page', 'webpage', 'url', 'link',
       'tab', 'google', 'gmail', 'instagram', 'facebook', 'twitter', 'reddit', 'netflix',
@@ -36,32 +37,49 @@ const AGENTS: AgentDefinition[] = [
       '- play a song, track or video -> action "play_youtube", the name as `query`\n' +
       '- open a named site -> action "open", the full https URL as `url`\n' +
       '- find something on the web -> action "search", the terms as `query`\n' +
+      '- fill the form or answer the quiz already on screen -> `desktop` action "screen_task", goal = full user request. It reads screenshots and uses direct screen clicks and keyboard input on Windows, verifies, scrolls and continues. No browser helper is required. Do not open a new browser or merely describe the form.\n' +
       'Issue the tool call itself. Printing the call as text runs nothing.',
   },
   {
     name: 'desktop',
-    title: 'Desktop',
+    title: 'Desktop & Laptop Controller',
     purpose:
-      'The machine itself: launching and fully controlling installed applications — including ' +
-      'playing, pausing, searching, and selecting in Spotify, typing into Notepad or text editors, ' +
-      'calculating in Calculator, switching windows, typing text, keyboard shortcuts, mouse clicks, ' +
-      'opening files, clipboard, and inspecting whatever is currently on the screen.',
-    tools: ['desktop', 'media', 'clipboard', 'terminal', 'apps'],
+      'The machine itself: full hardware and laptop controls (battery health, power efficiency modes, display brightness, Wi-Fi, Bluetooth, volume, disk cleanup, CPU/RAM performance), launching and controlling applications, troubleshooting laptop/system problems step-by-step, and executing resolution fixes automatically when asked.',
+    /* `filesystem` because this agent's keywords — file, folder, document,
+       downloads — send file questions here, and without the tool it could
+       only say it had no way to look. Every write and delete through it is
+       still judged per action by the security gateway. */
+    tools: ['desktop', 'media', 'clipboard', 'terminal', 'apps', 'filesystem'],
     keywords: [
-      'app', 'application', 'launch', 'install', 'installed', 'desktop', 'notepad',
-      'calculator', 'explorer', 'finder', 'file', 'files', 'folder', 'directory',
-      'document', 'downloads', 'clipboard', 'copy', 'paste', 'battery', 'disk',
-      'volume', 'screen', 'window', 'taskbar', 'settings', 'task manager',
-      'web app', 'web application', 'spotify', 'play', 'pause', 'song', 'music',
-      'track', 'switch', 'focus', 'type', 'click', 'scroll', 'close', 'select',
-      'shortcut', 'keys', 'press', 'inspect', 'screen'
+      'app', 'application', 'launch', 'install', 'installed', 'desktop', 'laptop', 'hardware',
+      'notepad', 'calculator', 'explorer', 'finder', 'file', 'files', 'folder', 'directory',
+      'document', 'downloads', 'clipboard', 'copy', 'paste', 'battery', 'battery health', 'battery drain',
+      'power mode', 'efficiency', 'power', 'disk', 'disk cleanup', 'temp files', 'storage sense',
+      'volume', 'audio', 'sound', 'screen', 'brightness', 'night light', 'wifi', 'wi-fi', 'bluetooth',
+      'troubleshoot', 'slow', 'lag', 'lagging', 'freezing', 'overheating', 'resolve', 'fix',
+      'window', 'taskbar', 'settings', 'task manager', 'web app', 'web application', 'spotify',
+      'play', 'pause', 'song', 'music', 'track', 'switch', 'focus', 'type', 'click', 'scroll',
+      'close', 'select', 'shortcut', 'keys', 'press', 'inspect', 'screen', 'fill', 'form', 'field'
     ],
     brief:
-      'You control the local machine and its desktop applications with live control over EVERY app:\n' +
+      'You control the local machine, its laptop hardware, and its desktop applications with live control over EVERY feature:\n' +
+      '- To discover all laptop hardware features & status (battery, brightness, wifi, bluetooth, volume, storage, RAM/CPU) -> call `desktop` action "laptop_status".\n' +
+      '- When the user describes a problem or asks "how can I resolve / fix this" (battery drain, wifi issues, laptop slowness/lag, no sound, low storage, overheating) -> call `desktop` action "troubleshoot_laptop" with `issue: "<problem>"`. Give the live diagnostic and clear, step-by-step guidance ("1. Open this... 2. Click that..."), and ALWAYS proactively offer: "Would you like me to do that for you, boss? Just say \'can you do that for me\' or \'fix it\' and I will take care of it right away!".\n' +
+      '- When the user asks "can you do that for me", "do that for me", "fix it for me", or to carry out a fix -> call `desktop` action "execute_laptop_fix" with `issue: "<problem>"` or the specific actions (set_brightness, open_settings, clean_storage, network_repair), and confirm what was carried out.\n' +
+      '- To set screen brightness (0 to 100%) -> call `desktop` action "set_brightness" with `level`.\n' +
+      '- To open any Windows Settings page -> call `desktop` action "open_settings" with `setting: "battery"|"wifi"|"display"|"sound"|"storage"|"bluetooth"|"nightlight"|"troubleshoot"|"apps"|"windowsupdate"`.\n' +
+      '- To clean temporary files and empty Recycle Bin -> call `desktop` action "clean_storage".\n' +
+      '- To flush DNS and repair internet connectivity -> call `desktop` action "network_repair".\n' +
       '- To play, pause, skip, search, or select songs in Spotify -> call `desktop` action "control_app" with app_name: "spotify" and command ("search_and_play", "play", "pause", "next", "previous", "search", "select"). For playing a specific song, pass command "search_and_play" with query as the song name. To select a track by number from search results, pass command "select" with `index` (e.g. 1, 2, 3).\n' +
       '- To switch or bring any app to front -> call `desktop` action "focus_window" with `app_name`.\n' +
-      '- To see what is open or on screen -> call `desktop` action "list_windows" or "inspect_screen".\n' +
+      '- To LOOK at the screen and read it — "what\'s on my screen", "read this", "get the data from this app", any question about what is visible -> call `desktop` action "read_screen" with `question` set to what the user wants. It sees the pixels; never answer such a request from window titles.\n' +
+      '- To find a file or folder, or say what is in a folder -> call `filesystem` action "find" with `name` set to part of its name (leave `path` empty to search all the user\'s folders), then action "list" with the `location` it returned. Answer with the full locations.\n' +
+      '- To list which windows are open (titles only) -> call `desktop` action "list_windows" or "inspect_screen".\n' +
       '- To type text into any app -> call `desktop` action "type_text" with `text` and `app_name`.\n' +
+      '- To write into a web page or fill form fields -> use `desktop` action "page", command "type", with the exact `field` label and literal `text`. Fill each requested field using its supplied value, preserve case and punctuation, and leave submit false unless the user asked to submit. Use command "scroll" to move the page or its content panel.\n' +
+      '- To fill a form or quiz on screen -> `desktop` action "screen_task", goal = full user request. It reads screenshots, clicks and types directly, verifies changes, scrolls and continues. No browser helper is required. A configured vision model reads the screen; the chosen model reasons about the questions. Ask for missing personal details. Do not substitute read_screen for an action request.\n' +
+      '- To write about a topic into the open Word document -> `desktop` action "write_document", goal = full user request. It generates the content, inserts it at the cursor and verifies the inserted text. Do not create a separate file or type the literal words "about the topic".\n' +
+      '- For other work in an app -> `desktop` action "screen_do", goal = the complete requested outcome. It observes the screen after each click, keypress or scroll. Report an incomplete task accurately.\n' +
       '- To press keys (Enter, Space, Tab, Esc, Up, Down) -> call `desktop` action "press_key" with `key` and `app_name`.\n' +
       '- To use keyboard shortcuts (Ctrl+F, Ctrl+S, Ctrl+L, Ctrl+K, Ctrl+A, Alt+F4) -> call `desktop` action "shortcut" with `shortcut` and `app_name`.\n' +
       '- To click or scroll -> call `desktop` action "click" or "scroll".\n' +
@@ -231,6 +249,24 @@ export function toolsFor(agent: AgentDefinition): ToolSchema[] {
     if (fromConnections.has(name)) return agent.connectionTools === true;
     return allowed.has(name);
   });
+}
+
+/**
+ * What an agent is allowed to call, as the security gateway enforces it.
+ *
+ * `toolsFor` decides which tools a model is SHOWN. That alone is a suggestion:
+ * a model can emit a call to any name it likes. This is the same list handed
+ * to the gateway as a grant, so a Research agent that asks for `filesystem`
+ * is refused by code rather than merely not having been told about it.
+ */
+export function grantFor(agent: AgentDefinition): AgentGrant {
+  const generalist = !agent.tools.length && agent.connectionTools === true;
+  return {
+    id: agent.name,
+    title: agent.title,
+    tools: generalist ? '*' : new Set<string>([...(agent.tools as string[]), 'ask_user']),
+    connectionTools: agent.connectionTools === true,
+  };
 }
 
 /** A compact roster for the Supervisor's routing decision. */

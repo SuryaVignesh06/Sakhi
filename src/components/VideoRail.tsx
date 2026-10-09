@@ -139,6 +139,8 @@ export default function VideoRail({
 
     const ctl = new AbortController();
     abort.current = ctl;
+    /* The previous question's videos go now, not when the next answer lands. */
+    setState(null);
     setLoading(true);
 
     /* Two, not four. A rail of near-duplicates is a wall to scan rather than
@@ -156,25 +158,12 @@ export default function VideoRail({
 
   const has = !dismissed && !!state?.suggestable && state.videos.length > 0;
 
-  /* The host reserves the column, so it has to be told — but only after the
-     render that produced the answer, never during it. */
-  useEffect(() => { onHasVideos?.(has || loading); }, [has, loading, onHasVideos]);
+  /* The host reserves the column only once there is something to put in it.
+     It used to be reserved while looking, with a skeleton — so every question
+     that turned out not to need a video made a rail appear and then vanish. */
+  useEffect(() => { onHasVideos?.(has); }, [has, onHasVideos]);
 
-  if (!has) {
-    /* A skeleton while looking, so the column does not appear with a jolt
-       under an answer the user has already started reading. */
-    if (loading && question.trim()) {
-      return (
-        <aside className="vr-rail is-loading" aria-hidden="true">
-          <div className="vr-head"><Youtube size={14} strokeWidth={1.7} /><span>Looking for a video…</span></div>
-          <div className="vr-skeletons">
-            <div className="vr-skeleton" /><div className="vr-skeleton" />
-          </div>
-        </aside>
-      );
-    }
-    return null;
-  }
+  if (!has || loading) return null;
 
   return (
     <aside className="vr-rail" aria-label="Videos about this question">

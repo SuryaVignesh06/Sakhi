@@ -1,4 +1,5 @@
 import { KokoroTTS, TextSplitterStream } from 'kokoro-js';
+import wakeReplies from './wakeReplies.json' with { type: 'json' };
 
 /**
  * Kokoro-82M speech synthesis, in-process.
@@ -59,6 +60,17 @@ function trimForSpeech(text: string): string {
 export const DEFAULT_VOICE = process.env.KOKORO_VOICE ?? 'af_heart';
 
 let loading: Promise<KokoroTTS> | null = null;
+const wakeAudio = new Map<string, SpeechChunk>();
+let warmingReplies: Promise<void> | undefined;
+
+function warmWakeReplies(tts: KokoroTTS): Promise<void> {
+  return warmingReplies ??= (async () => {
+    for (const text of ['Yes?', ...wakeReplies]) {
+      const audio = await tts.generate(text, { voice: DEFAULT_VOICE as any, speed: 1 });
+      wakeAudio.set(text, { index: 0, text, pcm: audio.audio, sampleRate: audio.sampling_rate });
+    }
+  })().catch(() => { warmingReplies = undefined; });
+}
 
 /**
  * One shared instance, loaded at most once.
@@ -92,7 +104,8 @@ export const ttsDtype = () => DTYPE;
 /** Load the weights ahead of first use. Never throws. */
 export async function warmTts(): Promise<boolean> {
   try {
-    await engine();
+    const tts = await engine();
+    await warmWakeReplies(tts);
     return true;
   } catch {
     return false;
@@ -158,6 +171,9 @@ export async function* speakStream(
 ): AsyncGenerator<SpeechChunk> {
   const clean = text.replace(/\s+/g, ' ').trim().slice(0, STREAM_LIMIT);
   if (!clean) return;
+
+  const cached = (opts.voice ?? DEFAULT_VOICE) === DEFAULT_VOICE && (opts.speed ?? 1) === 1 ? wakeAudio.get(clean) : undefined;
+  if (cached) { if (!signal?.aborted) yield cached; return; }
 
   const tts = await engine();
   if (signal?.aborted) return;

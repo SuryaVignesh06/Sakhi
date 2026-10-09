@@ -181,6 +181,7 @@ export class Connection {
           /* Absent annotations mean unknown, and unknown is treated as
              destructive. A connector that neglects to say gets the prompt. */
           destructive: ann.destructiveHint !== false,
+          declaredDestructive: ann.destructiveHint === true,
         });
       }
       cursor = page.nextCursor;

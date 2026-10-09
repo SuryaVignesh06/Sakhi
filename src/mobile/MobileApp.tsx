@@ -13,10 +13,21 @@ import DeviceCard from './DeviceCard';
 import PairScreen from './PairScreen';
 import FilesTab from './FilesTab';
 import WindowsCard from './WindowsCard';
+import { SecurityCard } from './SecurityCard';
+import { isPackaged, storedPin } from '../connect/host';
+import { installSecureFetch } from '../connect/secure/channel';
+
+/* Before anything is fetched: in the installed app every request to the
+   paired computer goes through the encrypted channel, and a plain-HTTP
+   request to any other machine on the network is refused outright. */
+if (isPackaged()) installSecureFetch(storedPin);
+import { PinHost } from '../security/PinPrompt';
 import ScreenTab from './ScreenTab';
-import MediaBar from './MediaBar';
-import AppLockOverlay from './AppLockOverlay';
+import MobileIsland from './MobileIsland';
+import { allowPhoneFiles, answerFilesRequest } from './phoneFiles';
+import MobileCalendar from './MobileCalendar';
 import { usePhoneMirror } from './usePhoneMirror';
+import logoUrl from '../logo.png';
 import './mobile.css';
 import SpringCheck from '../components/reactbits/SpringCheck';
 
@@ -29,7 +40,7 @@ import SpringCheck from '../components/reactbits/SpringCheck';
  * remains the place you sit down and work.
  */
 
-type Tab = 'home' | 'screen' | 'tasks' | 'projects' | 'notes' | 'files' | 'devices';
+type Tab = 'home' | 'screen' | 'calendar' | 'tasks' | 'projects' | 'notes' | 'files' | 'devices' | 'laptop';
 
 function playRingAudio() {
   try {
@@ -59,8 +70,8 @@ function playRingAudio() {
 
 export function MobileApp() {
   const [paired, setPaired] = useState(isPaired);
+  const [islandActivity, setIslandActivity] = useState<string | null>(null);
   const [tab, setTab] = useState<Tab>('home');
-  const [isLocked, setIsLocked] = useState(false);
   const [ringBanner, setRingBanner] = useState<string | null>(null);
   const [alertBanner, setAlertBanner] = useState<string | null>(null);
   const myIdentity = useMemo(() => storedIdentity(), []);
@@ -84,15 +95,9 @@ export function MobileApp() {
     });
   }, [paired]);
 
-  // Check lock status on load
-  useEffect(() => {
-    if (!paired || !myIdentity?.id) return;
-    connect.getDeviceLockStatus(myIdentity.id)
-      .then((res) => {
-        if (res.locked) setIsLocked(true);
-      })
-      .catch(() => {});
-  }, [paired, myIdentity?.id]);
+  /* The laptop browsing this phone's files: answered here, with the phone's
+     own consent asked once. See phoneFiles.ts. */
+  const [filesAsk, setFilesAsk] = useState(false);
 
   // Listen to remote control commands
   useEffect(() => {
@@ -102,10 +107,8 @@ export function MobileApp() {
       if (!data) return;
       if (data.deviceId && myIdentity?.id && data.deviceId !== myIdentity.id) return;
 
-      if (data.command === 'lock') {
-        setIsLocked(true);
-      } else if (data.command === 'unlock') {
-        setIsLocked(false);
+      if (data.command === 'files.request') {
+        void answerFilesRequest(data.payload, () => setFilesAsk(true));
       } else if (data.command === 'ring') {
         playRingAudio();
         setRingBanner(data.payload?.message || 'Laptop is ringing this device');
@@ -124,6 +127,7 @@ export function MobileApp() {
   if (!paired) {
     return (
       <div className="mb-root">
+        <MobileIsland ws={ws} paired={false} notice={null} dismissNotice={() => {}} activity={null} />
         <PairScreen onPaired={() => { setPaired(true); setTab('home'); }} />
       </div>
     );
@@ -131,29 +135,7 @@ export function MobileApp() {
 
   return (
     <div className="mb-root">
-      {ringBanner && (
-        <div className="mobile-ring-banner" role="alert">
-          <div className="mobile-ring-left">
-            <Bell size={20} />
-            <span>{ringBanner}</span>
-          </div>
-          <button type="button" className="mobile-ring-dismiss" onClick={() => setRingBanner(null)}>
-            Dismiss
-          </button>
-        </div>
-      )}
-      {alertBanner && (
-        <div className="mobile-ring-banner" style={{ background: '#1e293b', border: '1px solid rgba(56, 189, 248, 0.3)' }} role="alert">
-          <div className="mobile-ring-left">
-            <ShieldAlert size={20} color="#38bdf8" />
-            <span>{alertBanner}</span>
-          </div>
-          <button type="button" className="mobile-ring-dismiss" onClick={() => setAlertBanner(null)}>
-            OK
-          </button>
-        </div>
-      )}
-
+      <MobileIsland ws={ws} paired notice={ringBanner || alertBanner} dismissNotice={() => { setRingBanner(null); setAlertBanner(null); }} activity={islandActivity} />
       {/* Never silent. A phone that is being watched says so on its own
           screen, for as long as it is — and the stop is on the phone,
           because the person holding it is the one who consented. */}
@@ -169,21 +151,29 @@ export function MobileApp() {
         </div>
       )}
 
-      {isLocked && myIdentity?.id && (
-        <AppLockOverlay
-          deviceId={myIdentity.id}
-          desktopName={ws.desktop?.name ?? 'Laptop'}
-          onUnlocked={() => setIsLocked(false)}
-        />
-      )}
+      {filesAsk ? (
+        <div className="mobile-ring-banner" role="alert">
+          <div className="mobile-ring-left">
+            <HardDrive size={20} />
+            <span>{ws.desktop?.name ?? 'Your laptop'} wants to browse this phone's files.</span>
+          </div>
+          <button type="button" className="mobile-ring-dismiss" onClick={() => { allowPhoneFiles(); setFilesAsk(false); }}>Allow</button>
+          <button type="button" className="mobile-ring-dismiss" onClick={() => setFilesAsk(false)}>Not now</button>
+        </div>
+      ) : null}
+
+      {/* The PIN is typed into Sakhi's own dialog and sent only to be checked. */}
+      <PinHost />
 
       <main className="mb-main">
-        {tab === 'home' ? <Home ws={ws} go={setTab} />
+        {tab === 'home' ? <Home ws={ws} go={setTab} onActivity={setIslandActivity} />
           : tab === 'screen' ? <ScreenTab desktopName={ws.desktop?.name ?? 'Your computer'} />
+          : tab === 'calendar' ? <MobileCalendar ws={ws} />
           : tab === 'tasks' ? <TaskList ws={ws} />
           : tab === 'projects' ? <ProjectList ws={ws} />
           : tab === 'notes' ? <NoteList ws={ws} />
           : tab === 'files' ? <FilesTab desktopName={ws.desktop?.name ?? 'your computer'} />
+          : tab === 'laptop' ? <LaptopTab ws={ws} go={setTab} onUnpair={() => { clearToken(); setPaired(false); }} />
           : <DevicePanel onUnpair={() => { clearToken(); setPaired(false); }} />}
       </main>
 
@@ -191,10 +181,9 @@ export function MobileApp() {
         {([
           ['home', 'Sakhi', Mic],
           ['screen', 'Screen', MonitorPlay],
-          ['tasks', 'Tasks', Check],
-          ['notes', 'Notes', StickyNote],
           ['files', 'Files', HardDrive],
-          ['devices', 'Devices', Smartphone],
+          ['calendar', 'Calendar', CalendarDays],
+          ['laptop', 'Laptop', Monitor],
         ] as [Tab, string, typeof Mic][]).map(([id, label, Icon]) => (
           <button
             key={id}
@@ -216,9 +205,9 @@ export function MobileApp() {
 
 type Ws = ReturnType<typeof useWorkspace>;
 
-function Home({ ws, go }: { ws: Ws; go: (tab: Tab) => void }) {
+function Home({ ws, go, onActivity }: { ws: Ws; go: (tab: Tab) => void; onActivity: (text: string | null) => void }) {
   const conversationId = useRef<string | undefined>(undefined);
-  const { turns, busy, send } = useCommand(conversationId);
+  const { turns, busy, send, answerPermission } = useCommand(conversationId);
   const [draft, setDraft] = useState('');
   const scroller = useRef<HTMLDivElement>(null);
 
@@ -230,6 +219,12 @@ function Home({ ws, go }: { ws: Ws; go: (tab: Tab) => void }) {
   }, [send]);
 
   const voice = useMobileVoice(useCallback((text: string) => { void submit(text); }, [submit]));
+  useEffect(() => {
+    const latest = turns[turns.length - 1];
+    const running = latest?.steps?.find(step => step.status === 'running');
+    onActivity(voice.state === 'listening' ? 'Listening' : voice.state === 'thinking' ? 'Transcribing audio' : busy ? running?.text || latest?.stage || 'Working on your request' : null);
+  }, [busy, voice.state, turns, onActivity]);
+  useEffect(() => () => onActivity(null), [onActivity]);
   const [voiceNote, setVoiceNote] = useState(false);
 
   /* Follow the conversation — but only once there is one. Running this on the
@@ -247,7 +242,7 @@ function Home({ ws, go }: { ws: Ws; go: (tab: Tab) => void }) {
   return (
     <div className="mb-home">
       <header className="mb-top">
-        <span className="mb-wordmark">SAKHI</span>
+        <span className="mb-brand"><span className="mb-brand-logo" aria-hidden="true"><i style={{ maskImage: `url(${logoUrl})`, WebkitMaskImage: `url(${logoUrl})` }} /></span><span className="mb-wordmark">SAKHI</span></span>
         <span className={`mb-conn mb-conn--${ws.connection}`}>
           <span className="mb-conn-dot" aria-hidden="true" />
           {ws.connection === 'online' ? (ws.desktop?.online ? 'Desktop connected' : 'Desktop offline')
@@ -310,46 +305,26 @@ function Home({ ws, go }: { ws: Ws; go: (tab: Tab) => void }) {
               </section>
             ) : null}
 
-            {/* The computer itself, above the workspace glances: on a phone,
-                "is my laptop alright and can I put it to sleep" is the thing
-                you opened the app for far more often than a task list. */}
-            <MediaBar />
+            {/* What is playing on the laptop, with its controls — only when
+                something is. */}
 
-            <DeviceCard desktopId={ws.desktop?.id ?? 'host'} desktopName={ws.desktop?.name ?? 'Your computer'} onMirror={() => go('screen')} />
 
-            {/* What's open on the laptop, with a close on each — the same place
-                you check "is it on" is where you tidy it up. */}
-            {ws.desktop?.online ? <WindowsCard /> : null}
-
-            {/* One tap for the things people say to Sakhi most. Each chip is a
-                sentence handed to the same planner the microphone feeds, so
-                a chip and a spoken command are one code path with two
-                buttons — and "what else can it do?" has the answer right
-                here: anything you would have typed. */}
-            <div className="mb-glances">
-            <Glance
-              label={overdue.length ? `Today · ${overdue.length} overdue` : 'Today'}
-              empty="Nothing due today."
-              items={[...overdue, ...due].slice(0, 4).map((t) => ({
-                id: t.id,
-                text: t.title,
-                meta: t.dueAt ? shortTime(t.dueAt) : undefined,
-                onTap: () => connect.updateTask(t.id, { status: 'done' }).catch(() => {}),
-              }))}
-            />
-
-            <Glance
-              label="Projects"
-              empty="No projects yet."
-              items={ws.projects.slice(0, 4).map((p) => ({ id: p.id, text: p.name, onTap: () => go('projects') }))}
-            />
-
-            <Glance
-              label="Recent notes"
-              empty="No notes yet."
-              items={ws.notes.slice(0, 3).map((n) => ({ id: n.id, text: n.title, meta: shortDate(n.updatedAt) }))}
-            />
-            </div>
+            {/* Today, only when there is something due. The laptop itself,
+                its windows and power live in the Laptop tab. */}
+            {overdue.length + due.length ? (
+              <div className="mb-glances">
+                <Glance
+                  label={overdue.length ? `Today · ${overdue.length} overdue` : 'Today'}
+                  empty="Nothing due today."
+                  items={[...overdue, ...due].slice(0, 4).map((t) => ({
+                    id: t.id,
+                    text: t.title,
+                    meta: t.dueAt ? shortTime(t.dueAt) : undefined,
+                    onTap: () => connect.updateTask(t.id, { status: 'done' }).catch(() => {}),
+                  }))}
+                />
+              </div>
+            ) : null}
           </>
         ) : (
           <div className="mb-thread">
@@ -378,6 +353,7 @@ function Home({ ws, go }: { ws: Ws; go: (tab: Tab) => void }) {
                 ) : null}
 
                 {t.pending && !t.text ? <span className="mb-typing" aria-label="Thinking"><i /><i /><i /></span> : t.text}
+                {t.permission && <div className="mb-notice"><span>{t.permission.reason}</span><button onClick={() => void answerPermission(t.id, t.permission!, true)}>Allow</button><button onClick={() => void answerPermission(t.id, t.permission!, false)}>Deny</button></div>}
                 {t.actionIds?.length
                   ? ws.actions
                       .filter((a) => t.actionIds!.includes(a.id))
@@ -426,19 +402,13 @@ function Home({ ws, go }: { ws: Ws; go: (tab: Tab) => void }) {
 }
 
 const QUICK_COMMANDS: { label: string; text: string }[] = [
-  { label: 'Open Chrome', text: 'Open Chrome' },
-  { label: 'Open Explorer', text: 'Open File Explorer' },
-  { label: 'Open VS Code', text: 'Open Visual Studio Code' },
-  { label: 'Open Notepad', text: 'Open Notepad' },
-  { label: 'Close window', text: 'Press the shortcut alt+f4' },
-  { label: 'Screenshot', text: 'Take a screenshot' },
-  { label: "What's on screen?", text: "Read what's on my screen and tell me" },
-  { label: 'Copy', text: 'Press the shortcut ctrl+c' },
-  { label: 'Paste', text: 'Press the shortcut ctrl+v' },
-  { label: 'Undo', text: 'Press the shortcut ctrl+z' },
+  { label: "What's on my screen?", text: "What's on my screen?" },
+  { label: 'Continue the video', text: 'Continue the video' },
+  { label: 'Pause', text: 'Pause' },
   { label: 'Show desktop', text: 'Press the shortcut win+d' },
   { label: 'Switch window', text: 'Press the shortcut alt+tab' },
-];
+  { label: 'Screenshot', text: 'Take a screenshot' },
+]
 
 function QuickCommands({ onPick, busy }: { onPick: (text: string) => void; busy: boolean }) {
   return (
@@ -684,9 +654,30 @@ function NoteList({ ws }: { ws: Ws }) {
   );
 }
 
+/* ─── LAPTOP ──────────────────────────────────────────────────────── */
+
+/**
+ * Everything about the computer in one place: is it on, lock / sleep /
+ * restart, what is open (with a close on each), and the paired devices.
+ * It used to sit under the microphone and push the conversation off screen.
+ */
+function LaptopTab({ ws, go, onUnpair }: { ws: Ws; go: (tab: Tab) => void; onUnpair: () => void }) {
+  return (
+    <div className="mb-page mb-laptop">
+      <Header title={ws.desktop?.name ?? 'Laptop'} />
+      <DeviceCard desktopId={ws.desktop?.id ?? 'host'} desktopName={ws.desktop?.name ?? 'Your computer'} onMirror={() => go('screen')} />
+      {ws.desktop?.online ? <WindowsCard /> : null}
+      {/* Sakhi's trust state, guest mode, rules and tasks — for a phone the
+          desktop has allowed to manage security. */}
+      {ws.desktop?.online ? <SecurityCard /> : null}
+      <DevicePanel onUnpair={onUnpair} embedded />
+    </div>
+  );
+}
+
 /* ─── DEVICES ─────────────────────────────────────────────────────── */
 
-function DevicePanel({ onUnpair }: { onUnpair: () => void }) {
+function DevicePanel({ onUnpair, embedded = false }: { onUnpair: () => void; embedded?: boolean }) {
   const [devices, setDevices] = useState<{ id: string; name: string; kind: string; online: boolean; isSelf: boolean; permissions: Record<string, boolean> }[]>([]);
   const me = storedIdentity();
 
@@ -700,8 +691,8 @@ function DevicePanel({ onUnpair }: { onUnpair: () => void }) {
   const self = devices.find((d) => d.isSelf);
 
   return (
-    <div className="mb-page">
-      <Header title="Devices" />
+    <div className={embedded ? 'mb-devices-embed' : 'mb-page'}>
+      {embedded ? <h2 className="mb-block-title">Paired devices</h2> : <Header title="Devices" />}
 
       <ul className="mb-list">
         {devices.map((d) => (

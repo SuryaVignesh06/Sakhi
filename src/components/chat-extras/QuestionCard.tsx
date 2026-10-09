@@ -1,48 +1,30 @@
 import React, { memo, useEffect, useRef, useState } from 'react';
-import { ArrowRight, ArrowUp, Bot, Folder, HelpCircle } from 'lucide-react';
+import { ArrowUp, HelpCircle, X } from 'lucide-react';
 import type { ClarifyChoice } from '../../events';
 import './extras.css';
+import { ChoiceTiles } from './ChoiceTiles';
 
 /**
- * A question back, as a card of one-tap answers.
+ * A question back, as a card of one-tap answers in liquid glass style.
  *
- * Modelled on how Claude asks: the question at the top, each answer a full
- * row with its number (press 1–9 to pick), and a free-text row at the bottom
- * for anything the options missed. Browser profiles get an avatar and the
- * signed-in email instead of a number, because that is how people recognise
- * their own profiles.
- *
- * The label of the chosen option IS the reply that gets sent, exactly as the
- * old chips did, so the backend's answer matching is unchanged.
+ * Placed directly above the chat bar spanning its full width, with the
+ * options side by side (faces for browser profiles). Press 1–9 to pick, say
+ * "the third one", or type a different answer in the input below.
  */
 
-/** A stable, pleasant colour per name, so a profile keeps its avatar colour. */
-function avatarGradient(name: string): string {
-  let h = 0;
-  for (const c of name) h = (h * 31 + c.charCodeAt(0)) >>> 0;
-  const hue = h % 360;
-  return `linear-gradient(135deg, hsl(${hue} 72% 58%), hsl(${(hue + 40) % 360} 70% 46%))`;
-}
-
-function initials(label: string): string {
-  const words = label.replace(/\(.*?\)/g, '').trim().split(/[\s@._-]+/).filter(Boolean);
-  return ((words[0]?.[0] ?? '?') + (words[1]?.[0] ?? '')).toUpperCase();
-}
-
 export const QuestionCard = memo(function QuestionCard({
-  question, choices, onChoose,
+  question, choices, onChoose, onDismiss, docked = true,
 }: {
   question?: string;
   choices: ClarifyChoice[];
   /** Absent once the question has been answered or superseded. */
   onChoose?: (label: string) => void;
+  onDismiss?: () => void;
+  docked?: boolean;
 }) {
   const [other, setOther] = useState('');
   const rootRef = useRef<HTMLDivElement>(null);
   const open = Boolean(onChoose);
-
-  const isProfile = (c: ClarifyChoice) => c.kind === 'profile' || /^(chrome|edge|brave):/.test(c.id) || c.id === 'sakhi';
-  const isFolder = (c: ClarifyChoice) => c.kind === 'folder';
 
   /* 1–9 picks an option while the card is the open question — but never
      while the user is typing somewhere, where a digit is just a digit. */
@@ -70,45 +52,37 @@ export const QuestionCard = memo(function QuestionCard({
   };
 
   return (
-    <div ref={rootRef} className={`qc sk-glass ${open ? '' : 'is-closed'}`} role="group" aria-label={question ?? 'Choose an answer'}>
+    <div
+      ref={rootRef}
+      className={`qc ${docked ? 'qc-docked' : ''} sk-glass ${open ? '' : 'is-closed'}`}
+      role="group"
+      aria-label={question ?? 'Choose an answer'}
+    >
       {question && (
         <div className="qc-head">
-          <span className="qc-head-icon" aria-hidden><HelpCircle size={14} /></span>
-          <div>
-            <p className="qc-question">{question}</p>
-            {open && <div className="qc-sub">Choose an option{choices.length <= 9 ? ' or press its number' : ''}</div>}
+          <div className="qc-head-left">
+            <span className="qc-head-icon" aria-hidden><HelpCircle size={14} /></span>
+            <div>
+              <p className="qc-question">{question}</p>
+              {open && <div className="qc-sub">Tap one, press its number, or say “the first one”</div>}
+            </div>
           </div>
+          {onDismiss && (
+            <button
+              type="button"
+              className="qc-dismiss-btn"
+              onClick={onDismiss}
+              aria-label="Dismiss question"
+              title="Dismiss"
+            >
+              <X size={15} />
+            </button>
+          )}
         </div>
       )}
 
-      <div className="qc-options">
-        {choices.map((c, i) => (
-          <button
-            key={c.id}
-            type="button"
-            className="qc-opt"
-            disabled={!open}
-            onClick={() => onChoose?.(c.label)}
-            title={c.detail ? `${c.label} — ${c.detail}` : c.label}
-          >
-            {c.id === 'sakhi' ? (
-              <span className="qc-avatar" style={{ background: 'linear-gradient(135deg,#3a3a44,#15151b)' }} aria-hidden><Bot size={15} /></span>
-            ) : isProfile(c) ? (
-              <span className="qc-avatar" style={{ background: avatarGradient(c.detail || c.label) }} aria-hidden>{initials(c.label)}</span>
-            ) : isFolder(c) ? (
-              <span className="qc-avatar" style={{ background: 'linear-gradient(135deg,#5ac8fa,#007aff)' }} aria-hidden><Folder size={15} /></span>
-            ) : (
-              <span className="qc-key" aria-hidden>{i + 1}</span>
-            )}
-            <span className="qc-text">
-              <span className="qc-label">{c.label}</span>
-              {c.detail && <span className="qc-detail">{c.detail}</span>}
-            </span>
-            {c.badge && <span className="qc-badge">{c.badge}</span>}
-            <ArrowRight size={15} className="qc-arrow" aria-hidden />
-          </button>
-        ))}
-      </div>
+      {/* Side by side: faces for profiles, numbered pills for anything else. */}
+      <ChoiceTiles choices={choices} onChoose={onChoose} disabled={!open} />
 
       {open && (
         <div className="qc-other">

@@ -24,11 +24,13 @@ const config: CapacitorConfig = {
      * by default, and without this the app installs, opens, and fails every
      * request with an error the user cannot act on.
      *
-     * This is a real reduction in transport security and it is accepted
-     * knowingly: the alternative is a certificate authority for a LAN, and the
-     * traffic never leaves the user's own network. It is the same trade the
-     * browser client already makes. When the transport moves to WebRTC — see
-     * the audit — this comes back out.
+     * What travels over that plain HTTP is no longer readable: every request,
+     * stream and socket to the desktop goes through the Sakhi Secure Channel
+     * (src/connect/secure), which authenticates the desktop against the key
+     * pinned at pairing and encrypts everything after. The app's fetch is
+     * replaced so that nothing else can be sent to a machine on the network.
+     * Cleartext stays allowed here only because the channel's own ciphertext
+     * rides on HTTP framing.
      */
     allowMixedContent: true,
   },

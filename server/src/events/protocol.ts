@@ -40,7 +40,8 @@ export type AgentName =
 export type VoiceState =
   | 'idle' | 'wakeword' | 'recording' | 'transcribing' | 'thinking' | 'speaking' | 'error';
 
-export type AppEvent =
+type ComputerEvents = { [K in import('../computerUse/protocol.js').ComputerEventType]: Envelope<K, import('../computerUse/protocol.js').ComputerEvent> }[import('../computerUse/protocol.js').ComputerEventType];
+export type AppEvent = ComputerEvents
   | Envelope<'conversation.started', { conversationId: string; provider: string; model: string }>
   | Envelope<'planner.stage', { stage: PlannerStage; description?: string }>
   | Envelope<'provider.selected', { provider: string; model: string }>
@@ -66,15 +67,58 @@ export type AppEvent =
   | Envelope<'memory.updated', { memoryId: string }>
   | Envelope<'voice.state', { state: VoiceState }>
   | Envelope<'notification', { level: 'info' | 'warn' | 'error' | 'success'; message: string }>
-  /** `id` is the correlation key POST /api/chat/permission answers with. */
-  | Envelope<'permission.required', { id: string; permission: string; reason: string }>
-  | Envelope<'permission.resolved', { id: string; granted: boolean }>
+  /**
+   * `id` is the correlation key POST /api/chat/permission answers with.
+   *
+   * Everything after `reason` is what the card shows so the answer is an
+   * informed one: who asked, the real operation, what it touches, and why it
+   * is asking. All of it is written by the gateway from the request it is
+   * holding — never by the model — and all of it is redacted.
+   */
+  | Envelope<'permission.required', {
+      id: string; permission: string; reason: string;
+      requestId?: string; agent?: string; tool?: string; operation?: string;
+      effect?: string; risk?: string; resources?: string[]; args?: Record<string, string>;
+      why?: string; expiresAt?: number; rememberable?: boolean;
+      /** Only the verified owner may approve this one: the card asks for the PIN. */
+      ownerAuth?: boolean;
+    }>
+  | Envelope<'permission.resolved', { id: string; granted: boolean; status?: string }>
+  /**
+   * Who Sakhi currently takes the person at the computer to be: unprotected,
+   * locked, an owner session, a guest session, or checking each voice. The
+   * whole public trust status, re-sent whenever any of it changes. It never
+   * carries a PIN, a proof or anything about a voice.
+   */
+  | Envelope<'trust.changed', Record<string, unknown>>
+  /**
+   * A request was held back until the owner verifies. Nothing has been routed
+   * to an agent; `pendingId` is what the PIN prompt releases.
+   */
+  | Envelope<'trust.auth_required', {
+      pendingId: string; reason: string; message: string; expiresAt: number; via: 'keyboard' | 'voice';
+    }>
+  /**
+   * The gateway's verdict on one tool request, and each state it moves
+   * through afterwards. Backend-authored: this is the record of what was
+   * decided and what actually happened, independent of the model's reply.
+   */
+  | Envelope<'security.decision', {
+      requestId: string; tool: string; operation: string;
+      decision: 'ALLOW' | 'REQUIRE_APPROVAL' | 'DENY';
+      reasonCode: string; message: string; risk: string;
+      state: 'ALLOWED' | 'AWAITING_APPROVAL' | 'DENIED' | 'SUCCEEDED' | 'FAILED' | 'CANCELLED' | 'EXPIRED' | 'REQUESTED' | 'VALIDATING' | 'EXECUTING';
+      agent: string | null;
+    }>
   /**
    * The turn ends on a question the user has to answer — "which Chrome
    * profile?". The answer comes back as the next ordinary message; `choices`
    * are offered as one-tap replies whose label IS that message.
    */
   | Envelope<'clarify.required', {
+      setup?: { kind: 'browser-helper'; goal: string };
+      upload?: { label: string; accept?: string };
+      fields?: string[];
       question: string;
       choices: { id: string; label: string; detail?: string; badge?: string; kind?: 'profile' | 'folder' | 'option' }[];
       /** Longer form for text-to-speech, e.g. with the options read out. */

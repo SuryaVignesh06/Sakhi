@@ -243,10 +243,10 @@ export default function FilesTab({ desktopName }: { desktopName: string }) {
             <p className="mb-fine">{sheet.entry.path}</p>
             {sheet.entry.kind === 'file' ? (
               <>
-                <a className="mb-sheet-row" href={connect.fileUrl(sheet.entry.path, true)} download={sheet.entry.name} onClick={() => setSheet(null)}>
+                <a className="mb-sheet-row" href="#" onClick={(e) => { e.preventDefault(); void connect.openFile(sheet.entry.path, sheet.entry.name, true).catch(() => {}); setSheet(null); }}>
                   <Download size={17} strokeWidth={1.5} /> Download to this phone
                 </a>
-                <a className="mb-sheet-row" href={connect.fileUrl(sheet.entry.path)} target="_blank" rel="noreferrer" onClick={() => setSheet(null)}>
+                <a className="mb-sheet-row" href="#" onClick={(e) => { e.preventDefault(); void connect.openFile(sheet.entry.path, sheet.entry.name, false).catch(() => {}); setSheet(null); }}>
                   <ExternalLink size={17} strokeWidth={1.5} /> Open in browser
                 </a>
               </>
@@ -273,7 +273,16 @@ function Viewer({ entry, desktopName, onBack, onOpenDesktop, onCloseDesktop, onD
   entry: FileEntry; desktopName: string; onBack: () => void; onOpenDesktop: () => void; onCloseDesktop: () => void; onDelete: () => void; note: string | null;
 }) {
   const kind = kindOf(entry);
-  const url = connect.fileUrl(entry.path);
+  /* Fetched through the encrypted channel and shown from memory; there is no link to the desktop to leak. */
+  const [url, setUrl] = useState('');
+  useEffect(() => {
+    let made = '';
+    let alive = true;
+    setUrl('');
+    if (kind === 'text') return;
+    connect.fileBlobUrl(entry.path).then((u) => { made = u; if (alive) setUrl(u); else URL.revokeObjectURL(u); }).catch(() => {});
+    return () => { alive = false; if (made) URL.revokeObjectURL(made); };
+  }, [entry.path, kind]);
   const [text, setText] = useState<string | null>(null);
   const [textErr, setTextErr] = useState<string | null>(null);
 
@@ -309,7 +318,7 @@ function Viewer({ entry, desktopName, onBack, onOpenDesktop, onCloseDesktop, onD
       </div>
 
       <div className="mb-viewer-actions">
-        <a className="mb-btn mb-btn--primary" href={connect.fileUrl(entry.path, true)} download={entry.name}><Download size={16} strokeWidth={1.5} /> Download</a>
+        <a className="mb-btn mb-btn--primary" href="#" onClick={(e) => { e.preventDefault(); void connect.openFile(entry.path, entry.name, true).catch(() => {}); }}><Download size={16} strokeWidth={1.5} /> Download</a>
         <button type="button" className="mb-btn" onClick={onOpenDesktop}><ExternalLink size={16} strokeWidth={1.5} /> Open on laptop</button>
         <button type="button" className="mb-btn" onClick={onCloseDesktop}><XCircle size={16} strokeWidth={1.5} /> Close on laptop</button>
         <button type="button" className="mb-btn mb-btn--danger" onClick={onDelete} aria-label="Delete"><Trash2 size={16} strokeWidth={1.5} /></button>

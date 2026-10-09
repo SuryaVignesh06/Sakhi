@@ -1,4 +1,5 @@
 import { API_BASE } from '../api';
+import { persistNativeSession } from '../mobile/nativeSession';
 
 /**
  * The client half of Sakhi Connect.
@@ -11,6 +12,8 @@ import { API_BASE } from '../api';
 
 const TOKEN_KEY = 'sakhi.device.token';
 const DEVICE_KEY = 'sakhi.device.identity';
+import { storedPin } from './host';
+import { channelFor, SecureEventSource } from './secure/channel';
 
 export interface DeviceIdentity {
   id: string;
@@ -23,7 +26,8 @@ export function storedToken(): string | null {
   try { return localStorage.getItem(TOKEN_KEY); } catch { return null; }
 }
 
-export function storeToken(token: string, device: DeviceIdentity) {
+export async function storeToken(token: string, device: DeviceIdentity) {
+  await persistNativeSession({ [TOKEN_KEY]: token, [DEVICE_KEY]: JSON.stringify(device) });
   try {
     localStorage.setItem(TOKEN_KEY, token);
     localStorage.setItem(DEVICE_KEY, JSON.stringify(device));
@@ -38,6 +42,7 @@ export function storedIdentity(): DeviceIdentity | null {
 }
 
 export function clearToken() {
+  void persistNativeSession({ [TOKEN_KEY]: null, [DEVICE_KEY]: null }).catch(() => {});
   try {
     localStorage.removeItem(TOKEN_KEY);
     localStorage.removeItem(DEVICE_KEY);
@@ -53,6 +58,31 @@ export function clearToken() {
  */
 export function apiBase(): string {
   return API_BASE;
+}
+
+const bearer = (): Record<string, string> => {
+  const token = storedToken();
+  return token ? { authorization: `Bearer ${token}` } : {};
+};
+
+export interface EventSourceLike {
+  onopen: ((ev?: unknown) => void) | null;
+  onmessage: ((ev: { data: string }) => void) | null;
+  onerror: ((ev?: unknown) => void) | null;
+  close(): void;
+}
+
+/**
+ * An event stream from the desktop.
+ *
+ * On a paired phone it comes through the encrypted channel, with the device
+ * token in a header inside the ciphertext. On the desktop itself it is an
+ * ordinary EventSource to loopback. Either way no credential is in the URL.
+ */
+export function eventSource(path: string): EventSourceLike {
+  const pin = storedPin();
+  if (pin) return new SecureEventSource(channelFor(pin), path, bearer);
+  return new EventSource(`${apiBase()}${path}`) as unknown as EventSourceLike;
 }
 
 export class ApiError extends Error {
@@ -184,6 +214,9 @@ export interface PairingSession {
   state: 'pending' | 'claimed' | 'confirmed' | 'completed' | 'expired' | 'cancelled';
   expiresAt: string; secondsRemaining: number;
   claim: { name: string; kind: string; platform: string } | null;
+  /** The desktop key's fingerprint and the encrypted listener's port, for a phone that types the address. */
+  fingerprint?: string;
+  port?: number;
   hostConfirmed: boolean; clientConfirmed: boolean;
   url: string | null; addresses: string[];
 }
@@ -287,10 +320,17 @@ export interface FileEntry {
 }
 export interface FileRoot { name: string; path: string; kind: 'drive' | 'folder'; }
 
+/** What has keyboard focus on the laptop after a tap. */
+export interface ScreenFocus { editable: boolean; password?: boolean; name?: string; type?: string }
+
 /** One input event sent to the desktop. x/y are normalised 0..1 of the frame. */
 export type ScreenInput =
   | { type: 'move'; x: number; y: number }
-  | { type: 'click'; x: number; y: number; button?: 'left' | 'right'; count?: 1 | 2 }
+  | { type: 'click'; x?: number; y?: number; button?: 'left' | 'right'; count?: 1 | 2 }
+  /** Trackpad: move the pointer BY dx, dy pixels. */
+  | { type: 'nudge'; dx: number; dy: number }
+  /** Trackpad: hold or release a button (drag). */
+  | { type: 'button'; button?: 'left' | 'right'; down: boolean }
   | { type: 'wheel'; dx?: number; dy?: number }
   | { type: 'text'; text: string }
   | { type: 'key'; key?: string; keys?: string[]; mods?: string[] };
@@ -337,7 +377,7 @@ export type PhoneInput =
 
 export interface NowPlaying {
   active: boolean;
-  title?: string; artist?: string; album?: string; app?: string;
+  title?: string; artist?: string; album?: string; app?: string; artwork?: string; sessionId?: string;
   status?: string; position?: number; duration?: number;
   canNext?: boolean; canPrev?: boolean;
 }
@@ -364,10 +404,29 @@ export const connect = {
     get<{ path: string; parent: string | null; entries: FileEntry[] }>(`/files/list?path=${encodeURIComponent(path)}${hidden ? '&hidden=1' : ''}`),
   searchFiles: (path: string, q: string) =>
     get<{ entries: FileEntry[] }>(`/files/search?path=${encodeURIComponent(path)}&q=${encodeURIComponent(q)}`),
-  /** A URL the browser can open directly — <img>, <video>, or a download link. */
-  fileUrl: (path: string, download = false) => {
-    const token = storedToken();
-    return `${apiBase()}${PREFIX}/files/content?path=${encodeURIComponent(path)}${download ? '&download=1' : ''}${token ? `&token=${encodeURIComponent(token)}` : ''}`;
+  /**
+   * A file's contents as a local object URL — for <img>, <video>, or saving.
+   *
+   * It used to be a link straight to the desktop with the device token in
+   * its query string. Now the bytes are fetched like any other request
+   * (encrypted, token in a header) and handed to the page as a blob; the
+   * caller revokes the URL when it is done with it.
+   */
+  fileBlobUrl: async (path: string, download = false): Promise<string> => {
+    const r = await fetch(`${apiBase()}${PREFIX}/files/content?path=${encodeURIComponent(path)}${download ? '&download=1' : ''}`, { headers: bearer() });
+    if (!r.ok) throw new ApiError(`Could not read the file (${r.status})`, r.status);
+    return URL.createObjectURL(await r.blob());
+  },
+  /** Saves or opens a file from the desktop on this phone. */
+  openFile: async (path: string, name: string, download: boolean): Promise<void> => {
+    const url = await connect.fileBlobUrl(path, download);
+    const a = document.createElement('a');
+    a.href = url;
+    if (download) a.download = name; else { a.target = '_blank'; a.rel = 'noreferrer'; }
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    setTimeout(() => URL.revokeObjectURL(url), 60_000);
   },
   readText: async (path: string, maxBytes = 512 * 1024): Promise<string> => {
     const token = storedToken();
@@ -394,7 +453,46 @@ export const connect = {
   /* screen mirroring & control — the `remote` scope, Windows for now */
   screenFrame: (width: number, quality: number) =>
     get<{ image: string; width: number; height: number }>(`/screen/frame?w=${Math.round(width)}&q=${Math.round(quality)}`),
-  screenInput: (events: ScreenInput[]) => post<{ ok: boolean }>('/screen/input', { events }),
+  /**
+   * One frame as the JPEG itself, returned as an object URL (revoke it once a
+   * newer frame replaces it) with the desktop's real size. Throws ApiError
+   * 404 on a backend too old to have it — the caller then uses screenFrame.
+   */
+  screenFrameJpeg: async (width: number, quality: number): Promise<{ image: string; width: number; height: number }> => {
+    const token = storedToken();
+    let r: Response;
+    try {
+      r = await fetch(`${apiBase()}${PREFIX}/screen/frame.jpg?w=${Math.round(width)}&q=${Math.round(quality)}`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        cache: 'no-store',
+      });
+    } catch (e) {
+      throw new ApiError(`Cannot reach the Sakhi backend at ${apiBase()}. (${(e as Error).message})`, 0);
+    }
+    if (!r.ok) {
+      const body = await r.json().catch(() => ({}));
+      throw new ApiError((body as { error?: string }).error ?? `Request failed (${r.status})`, r.status, body);
+    }
+    const blob = await r.blob();
+    return {
+      image: URL.createObjectURL(blob),
+      width: Number(r.headers.get('X-Screen-Width')) || 0,
+      height: Number(r.headers.get('X-Screen-Height')) || 0,
+    };
+  },
+  /**
+   * The live mirror's socket: frames pushed as the screen changes, input
+   * sent back up the same connection (see server/src/remote/screenStream.ts).
+   */
+  screenSocket: (width: number): WebSocket => {
+    const pin = storedPin();
+    /* On a phone: an encrypted socket, the token inside it. On the desktop: loopback. */
+    if (pin) return channelFor(pin).socket('/screen-stream', { w: String(Math.round(width)) }, bearer()) as unknown as WebSocket;
+    const base = (apiBase() || window.location.origin).replace(/^http/, 'ws');
+    return new WebSocket(`${base}/screen-stream?w=${Math.round(width)}`);
+  },
+  /** `focus` comes back after a tap: whether a text box on the laptop now has the caret. */
+  screenInput: (events: ScreenInput[]) => post<{ ok: boolean; focus?: ScreenFocus }>('/screen/input', { events }),
 
   /* remote unlock — the `power` scope, Windows + helper for now */
   unlockStatus: () => get<{ supported: boolean; helper: boolean; sac: boolean }>('/power/unlock/status'),
@@ -402,14 +500,50 @@ export const connect = {
     post<{ ok: boolean }>('/power/unlock', { method, secret }),
 
   /* media — the `media` scope */
-  mediaNow: () => get<NowPlaying>('/media/now'),
-  media: (op: string, body?: { seconds?: number }) => post<{ ok: boolean; done: boolean }>(`/media/${op}`, body ?? {}),
+  mediaNow: (signal?: AbortSignal) => request<NowPlaying>('/media/now', { signal }),
+  mediaStream: (onMedia: (media: NowPlaying) => void, onError: () => void) => {
+    const source = eventSource(`${PREFIX}/media/stream`);
+    source.onmessage = event => {
+      try {
+        const media = JSON.parse(event.data) as NowPlaying;
+        if (typeof media.active === 'boolean') onMedia(media);
+      } catch { /* Keep the last observed state on malformed frames. */ }
+    };
+    source.onerror = onError;
+    return () => source.close();
+  },
+  media: (op: string, body?: { seconds?: number; sessionId?: string }) => post<{ ok: boolean; done: boolean }>(`/media/${op}`, body ?? {}),
+
+  /* security — for a phone the desktop has allowed to manage it. Anything
+     that widens what Sakhi may do takes a `proof` from `verify` (the owner's
+     PIN, entered on this phone and checked on the desktop). */
+  security: {
+    status: () => get<any>('/security/status'),
+    verify: (pin: string, purpose: string) => post<{ ok: true; proof: string }>('/security/verify', { pin, purpose }),
+    lock: () => post<{ ok: boolean }>('/security/lock'),
+    unlock: (proof: string) => post<{ ok: boolean }>('/security/unlock', { proof }),
+    startGuest: (proof: string, minutes: number, scope: Record<string, unknown>) => post<{ ok: boolean }>('/security/guest/start', { proof, minutes, scope }),
+    endGuest: () => post<{ ok: boolean }>('/security/guest/end'),
+    resumePending: (id: string, proof: string) => post<{ accepted: boolean }>(`/security/pending/${id}/resume`, { proof }),
+    cancelPending: (id: string) => post<{ ok: boolean }>(`/security/pending/${id}/cancel`),
+    answerApproval: (id: string, granted: boolean, proof?: string) => post<{ ok: boolean }>(`/security/approvals/${id}`, { granted, proof }),
+    rules: () => get<{ rules: any[] }>('/security/rules'),
+    approveRule: (id: string, version: number, proof: string) => post<{ rule: any }>(`/security/rules/${id}/approve`, { version, proof }),
+    resumeRule: (id: string, proof: string) => post<{ rule: any }>(`/security/rules/${id}/resume`, { proof }),
+    rejectRule: (id: string) => post<{ rule: any }>(`/security/rules/${id}/reject`),
+    suspendRule: (id: string) => post<{ rule: any }>(`/security/rules/${id}/suspend`),
+    revokeRule: (id: string) => post<{ rule: any }>(`/security/rules/${id}/revoke`),
+    autonomy: () => get<{ jobs: any[] }>('/security/autonomy'),
+    cancelJob: (id: string) => post<{ ok: boolean }>(`/security/autonomy/jobs/${id}/cancel`),
+    events: () => get<{ events: { at: string; tool: string; operation: string; who: string; kind: string; decision: string | null; reasonCode: string | null; state: string; message: string; risk: string }[] }>('/security/events?limit=20'),
+  },
 
   /* devices */
   devices: () => get<{ devices: Device[]; scopes: { id: string; label: string }[] }>('/devices'),
   me: () => get<{ device: DeviceIdentity; desktop: { id: string; name: string; platform: string; online: boolean } }>('/devices/me'),
-  setPermissions: (id: string, patchBody: Record<string, boolean>) =>
-    post<{ permissions: Record<string, boolean> }>(`/devices/${id}/permissions`, patchBody),
+  /** `proof`: from the PIN prompt, when the change is one only the owner may make (handing a phone security controls). */
+  setPermissions: (id: string, patchBody: Record<string, boolean>, proof?: string) =>
+    post<{ permissions: Record<string, boolean> }>(`/devices/${id}/permissions`, proof ? { ...patchBody, proof } : patchBody),
   disconnect: (id: string) => del<{ ok: boolean }>(`/devices/${id}`),
 
   /* mobile device lock & remote control */
@@ -473,6 +607,12 @@ export const connect = {
   pushPhoneScreenStatus: (status: { streaming: boolean; mode: PhoneScreenMode | null; reason: string | null }) =>
     post<{ ok: boolean }>('/device-screen/status', status),
 
+  /* the laptop browsing a phone's files (phone answers via phoneFilesRespond) */
+  phoneFiles: (deviceId: string, op: 'list' | 'read', path = '') =>
+    post<{ ok: boolean; data?: any; error?: string; code?: string }>('/phone-files/request', { deviceId, op, path }),
+  phoneFilesRespond: (requestId: string, body: { ok: boolean; data?: unknown; error?: string; code?: string }) =>
+    post<{ ok: boolean }>('/phone-files/response', { requestId, ...body }),
+
   /* workspace */
   snapshot: () => get<Snapshot>('/workspace'),
   sync: (sinceSeq: number) => get<{ records: SyncRecord[]; head: number }>(`/sync?since=${sinceSeq}`),
@@ -511,8 +651,11 @@ export const connect = {
     if (to) q.set('to', to);
     return get<{ events: CalEvent[] }>(`/events${q.toString() ? `?${q}` : ''}`);
   },
-  createEvent: (body: { title: string; startsAt: string; endsAt?: string; projectId?: string | null }) =>
+  createEvent: (body: { title: string; startsAt: string; endsAt?: string | null; projectId?: string | null; allDay?: boolean; notes?: string | null }) =>
     post<{ event: CalEvent }>('/events', body),
+  updateEvent: (id: string, body: Partial<Pick<CalEvent, 'title' | 'startsAt' | 'endsAt' | 'allDay' | 'notes' | 'projectId'>>) =>
+    patch<{ event: CalEvent }>(`/events/${id}`, body),
+  deleteEvent: (id: string) => del<{ ok: boolean }>(`/events/${id}`),
 
   /* commands and actions */
   command: (body: { message: string; conversationId?: string; projectId?: string | null }) =>
@@ -564,7 +707,7 @@ export type DeviceEvent =
         /* The laptop asking a phone to mirror itself, and driving it once it
            does. The phone is the active side: it answers by posting a status,
            and may answer that it cannot. */
-        | 'screen.start' | 'screen.stop' | 'screen.input';
+        | 'screen.start' | 'screen.stop' | 'screen.input' | 'files.request';
       payload?: any;
     }
   | { type: 'ping' };
@@ -584,17 +727,14 @@ export function openDeviceStream(handlers: {
   onOpen?: () => void;
   onError?: () => void;
 }): () => void {
-  const token = storedToken();
-  const url = `${apiBase()}${PREFIX}/stream${token ? `?token=${encodeURIComponent(token)}` : ''}`;
-
-  let source: EventSource | null = null;
+  let source: EventSourceLike | null = null;
   let closed = false;
   let retry = 1000;
   let timer: ReturnType<typeof setTimeout> | null = null;
 
   const open = () => {
     if (closed) return;
-    source = new EventSource(url);
+    source = eventSource(`${PREFIX}/stream`);
 
     source.onopen = () => {
       retry = 1000;
@@ -621,8 +761,19 @@ export function openDeviceStream(handlers: {
 
   open();
 
+  const resume = () => {
+    if (document.visibilityState !== 'visible' || closed) return;
+    if (timer) clearTimeout(timer);
+    source?.close();
+    open();
+  };
+  document.addEventListener('visibilitychange', resume);
+  window.addEventListener('online', resume);
+
   return () => {
     closed = true;
+    document.removeEventListener('visibilitychange', resume);
+    window.removeEventListener('online', resume);
     if (timer) clearTimeout(timer);
     source?.close();
   };

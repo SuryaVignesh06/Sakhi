@@ -1,0 +1,139 @@
+/* Answers side by side: faces for browser profiles, numbered pills otherwise. */
+
+.ct-faces {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 10px 6px;
+  padding: 4px 2px;
+  max-height: 248px;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+.ct-face {
+  width: 78px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 2px 6px;
+  border: 0;
+  border-radius: 16px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  transition: background 160ms ease, transform 140ms ease;
+}
+.ct-face:hover:not(:disabled), .ct-face:focus-visible { background: rgba(255, 255, 255, 0.07); outline: none; }
+.ct-face:active:not(:disabled) { transform: scale(0.95); }
+.ct-face:disabled { cursor: default; opacity: 0.6; }
+
+.ct-pic {
+  position: relative;
+  width: 50px;
+  height: 50px;
+  border-radius: 50%;
+  box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.1), 0 4px 12px rgba(0, 0, 0, 0.3);
+  transition: box-shadow 180ms ease;
+}
+.ct-face:hover .ct-pic { box-shadow: 0 0 0 2px rgba(255, 255, 255, 0.45), 0 6px 16px rgba(0, 0, 0, 0.35); }
+/* The profile the browser last used: a soft blue → pink ring. */
+.ct-face.is-last .ct-pic { box-shadow: 0 0 0 2px #000, 0 0 0 3.5px #c4b5fd, 0 4px 14px rgba(196, 181, 253, 0.35); }
+.ct-pic img, .ct-initials {
+  width: 100%;
+  height: 100%;
+  border-radius: 50%;
+  object-fit: cover;
+  display: grid;
+  place-items: center;
+}
+.ct-initials { color: #fff; font-size: 16px; font-weight: 700; letter-spacing: 0.02em; }
+.ct-sakhi { background: linear-gradient(135deg, #3a3a44, #15151b); }
+.ct-num {
+  position: absolute;
+  right: -3px;
+  bottom: -3px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 4px;
+  box-sizing: border-box;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  background: #0b0b0f;
+  box-shadow: 0 0 0 1.5px rgba(255, 255, 255, 0.22);
+  color: #f2f2f7;
+  font-size: 10.5px;
+  font-weight: 700;
+}
+.ct-name {
+  max-width: 74px;
+  font-size: 11.5px;
+  font-weight: 500;
+  line-height: 14px;
+  color: rgba(242, 242, 247, 0.55);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ct-face:hover .ct-name { color: rgba(242, 242, 247, 0.85); }
+
+.ct-faces.is-compact { gap: 6px 2px; max-height: 240px; }
+.ct-faces.is-compact .ct-face { width: 66px; padding: 6px 1px 4px; gap: 6px; }
+.ct-faces.is-compact .ct-pic { width: 42px; height: 42px; }
+.ct-faces.is-compact .ct-initials { font-size: 14px; }
+.ct-faces.is-compact .ct-name { max-width: 62px; font-size: 10.5px; }
+
+.ct-pills {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  padding: 2px;
+}
+.ct-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  max-width: 100%;
+  height: 36px;
+  padding: 0 14px 0 7px;
+  border: 0;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1);
+  color: #f2f2f7;
+  font: inherit;
+  font-size: 13.5px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 160ms ease, box-shadow 160ms ease, transform 140ms ease;
+}
+.ct-pill:hover:not(:disabled) { background: rgba(255, 255, 255, 0.13); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.22); }
+.ct-pill:active:not(:disabled) { transform: scale(0.96); }
+.ct-pill-num {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: rgba(255, 255, 255, 0.12);
+  font-size: 11px;
+  font-weight: 700;
+}
+.ct-pill-icon { color: #7dd3fc; margin-left: 4px; }
+.ct-pill-label { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.ct-pills.is-compact .ct-pill { height: 32px; font-size: 12.5px; }
+
+:root[data-theme='light'] .ct-face:hover:not(:disabled) { background: rgba(0, 0, 0, 0.05); }
+:root[data-theme='light'] .ct-name { color: rgba(20, 22, 30, 0.55); }
+:root[data-theme='light'] .ct-face.is-last .ct-pic { box-shadow: 0 0 0 2px #fff, 0 0 0 3.5px #a78bfa, 0 4px 14px rgba(167, 139, 250, 0.3); }
+/* The island is always black, whatever the app's theme. */
+:root[data-theme='light'] .ct-faces.is-compact .ct-face:hover:not(:disabled) { background: rgba(255, 255, 255, 0.07); }
+:root[data-theme='light'] .ct-faces.is-compact .ct-name { color: rgba(242, 242, 247, 0.55); }
+:root[data-theme='light'] .ct-faces.is-compact .ct-face.is-last .ct-pic { box-shadow: 0 0 0 2px #000, 0 0 0 3.5px #c4b5fd, 0 4px 14px rgba(196, 181, 253, 0.35); }
+:root[data-theme='light'] .ct-pills.is-compact .ct-pill { background: rgba(255, 255, 255, 0.07); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1); color: #f2f2f7; }
+:root[data-theme='light'] .ct-pills.is-compact .ct-pill-num { background: rgba(255, 255, 255, 0.12); }
+:root[data-theme='light'] .ct-pill { background: rgba(0, 0, 0, 0.04); box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.08); color: #16181e; }
+:root[data-theme='light'] .ct-pill-num { background: rgba(0, 0, 0, 0.07); }

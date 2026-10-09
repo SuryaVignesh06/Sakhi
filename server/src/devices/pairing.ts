@@ -10,7 +10,7 @@ import { audit } from '../workspace/audit.js';
  *
  * The shape of the flow, and why:
  *
- *   1. Desktop opens a session. It gets an id and six digits, valid 60s.
+ *   1. Desktop opens a session. It gets an id and six digits, valid three minutes.
  *   2. Phone claims the code (by scanning the QR, which is just a URL
  *      carrying the code, or by typing it). Claiming proves possession of
  *      the code but grants nothing.
@@ -20,11 +20,10 @@ import { audit } from '../workspace/audit.js';
  *
  * The QR carries no credential. Someone who photographs the screen over the
  * user's shoulder gets a code that is useless without the user pressing
- * Connect on the desktop, and useless entirely after a minute.
+ * Connect on the desktop, and useless entirely after three minutes.
  */
 
-/** Deliberately short. A pairing code is a thing you use now, not later. */
-const TTL_MS = 60_000;
+const TTL_MS = 300_000;
 
 export type PairingState =
   | 'pending' | 'claimed' | 'confirmed' | 'completed' | 'expired' | 'cancelled';
@@ -39,9 +38,12 @@ export interface PairingView {
   claim: { name: string; kind: string; platform: string } | null;
   hostConfirmed: boolean;
   clientConfirmed: boolean;
-  /** The URL encoded into the QR. */
+  /** What the QR encodes: where the secure listener is, the code, and the desktop's public key. */
   url: string | null;
   addresses: string[];
+  /** The desktop key's fingerprint, shown on screen for a phone that typed the address instead of scanning. */
+  fingerprint?: string;
+  port?: number;
 }
 
 /**
@@ -69,14 +71,20 @@ export function setPairingUiPort(p: number) {
   if (Number.isFinite(p) && p > 0) uiPort = p;
 }
 
+/** Supplied once the secure listener is up: its port and the desktop's key. */
+let secure: { port: number; key: string; fingerprint: string } | null = null;
+export function setPairingIdentity(v: typeof secure) { secure = v; }
+
 function pairingUrl(code: string): string | null {
-  const ip = lanAddresses()[0];
-  if (!ip) return null;
-  /* `m=1` is what makes the phone open the mobile client rather than the
-     desktop dashboard; `pair` pre-fills the code so the user does not retype
-     what they just scanned. */
-  return `http://${ip}:${uiPort}/?m=1&pair=${code}`;
+  const ips = lanAddresses();
+  if (!ips.length || !secure) return null;
+  /* Not a web link on purpose: it is read by the Sakhi app's own scanner, and
+     a phone camera has nothing to open. The key is what lets the app know —
+     before it sends the code or anything else — that it is talking to the
+     computer whose screen it just looked at. */
+  return `sakhi://pair?h=${ips.slice(0, 3).join(',')}&p=${secure.port}&c=${code}&k=${secure.key}`;
 }
+void uiPort;
 
 function view(row: {
   id: string; code: string; state: string; expiresAt: Date;
@@ -98,6 +106,8 @@ function view(row: {
     clientConfirmed: row.clientConfirmed,
     url: pairingUrl(row.code),
     addresses: lanAddresses(),
+    fingerprint: secure?.fingerprint,
+    port: secure?.port,
   };
 }
 
@@ -172,13 +182,14 @@ export async function claimCode(
 /**
  * Grants the desktop chose while confirming, held until the phone confirms
  * too and the device row exists to carry them. In memory on purpose: a
- * session lives a minute, only the loopback-gated host route writes here, and
+ * session lives minutes, only the loopback-gated host route writes here, and
  * a server restart mid-pairing loses the session's usefulness anyway. This is
  * the one way a scope that is off by default (`remote`, `files`) is switched
  * on without a second visit to Manage — still from the desktop, still by a
  * person pressing a control that names what it grants.
  */
 const hostGrants = new Map<string, Partial<ScopeGrants>>();
+const confirmations = new Map<string, Promise<unknown>>();
 
 /** Either side saying yes. The token is minted when the second one does. */
 export async function confirm(
@@ -186,8 +197,19 @@ export async function confirm(
   side: 'host' | 'client',
   grants?: Partial<ScopeGrants>
 ): Promise<PairingView> {
+  // Host and phone often press Connect together. Serialize their updates so
+  // neither overwrites the other's confirmation or mints a second device.
+  const previous = confirmations.get(sessionId) ?? Promise.resolve();
+  const pending = previous.catch(() => {}).then(() => confirmOnce(sessionId, side, grants));
+  confirmations.set(sessionId, pending);
+  try { return await pending; }
+  finally { if (confirmations.get(sessionId) === pending) confirmations.delete(sessionId); }
+}
+
+async function confirmOnce(sessionId: string, side: 'host' | 'client', grants?: Partial<ScopeGrants>): Promise<PairingView> {
   const row = await db.raw.pairingSession.findUnique({ where: { id: sessionId } });
   if (!row) throw new PairingError('That pairing session no longer exists.', 'unknown');
+  if (row.deviceId) return view(row);
   if (row.expiresAt.getTime() < Date.now()) throw new PairingError('That pairing session expired.', 'expired');
   if (row.state === 'cancelled') throw new PairingError('Pairing was cancelled.', 'state');
   if (!row.claimName) throw new PairingError('No device has entered the code yet.', 'state');
@@ -257,10 +279,11 @@ export async function collect(sessionId: string): Promise<{ token: string; devic
   if (!row || !row.issuedToken || !row.deviceId) return null;
   if (row.expiresAt.getTime() < Date.now()) return null;
 
-  await db.raw.pairingSession.update({
-    where: { id: row.id },
+  const claimed = await db.raw.pairingSession.updateMany({
+    where: { id: row.id, issuedToken: row.issuedToken, state: 'confirmed' },
     data: { issuedToken: null, state: 'completed' },
   });
+  if (claimed.count !== 1) return null;
   return { token: row.issuedToken, deviceId: row.deviceId };
 }
 

@@ -24,7 +24,10 @@
 .mb-tabs {
   flex: none;
   display: grid;
-  grid-template-columns: repeat(6, 1fr);
+  /* One equal column per tab, however many there are — a fixed count left
+     the five tabs bunched to the left with an empty slot at the end. */
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
   border-top: 1px solid var(--line, #1F1F1F);
   padding-bottom: env(safe-area-inset-bottom, 0px);
   background: var(--bg-base, #000);
@@ -35,6 +38,8 @@
   flex-direction: column;
   align-items: center;
   gap: 4px;
+  justify-content: center;
+  min-width: 0;
   min-height: 56px;
   padding: 9px 0 7px;
   border: 0;
@@ -63,6 +68,9 @@
 }
 
 .mb-wordmark { font-size: 12px; letter-spacing: 0.32em; color: var(--text-1, #fff); }
+.mb-brand { display: flex; align-items: center; gap: 10px; }
+.mb-brand-logo { display: grid; place-items: center; width: 30px; height: 30px; border-radius: 9px; background: #fff; }
+.mb-brand-logo i { width: 25px; height: 25px; background: #000; mask-size: contain; mask-repeat: no-repeat; mask-position: center; -webkit-mask-size: contain; -webkit-mask-repeat: no-repeat; -webkit-mask-position: center; }
 
 .mb-conn { display: inline-flex; align-items: center; gap: 6px; font-size: 10.5px; color: var(--text-3, #6E6E6E); }
 .mb-conn-dot { width: 6px; height: 6px; border-radius: 50%; border: 1px solid currentColor; }
@@ -1210,6 +1218,7 @@
   touch-action: none; -webkit-user-select: none; user-select: none;
 }
 .mb-screen-frame img { display: block; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
+.mb-screen-canvas { display: block; width: 100%; height: 100%; object-fit: contain; pointer-events: none; }
 .mb-screen-wait { position: absolute; inset: 0; display: grid; place-items: center; font-size: 13px; color: var(--text-3, #6E6E6E); }
 .mb-screen-hint {
   position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%);
@@ -1240,6 +1249,27 @@
 }
 .mb-screen-type:focus { outline: none; border-color: var(--text-3, #6E6E6E); }
 .mb-screen-err { margin: 8px 10px; }
+/* Closed, the keyboard row stays in the page (a tap focuses its box so the
+   keyboard can come up the moment a text box is found) — just out of sight. */
+.mb-screen .mb-screen-kbd.is-hidden, .mb-screen.is-full .mb-screen-kbd.is-hidden {
+  position: absolute; left: 0; right: auto; bottom: 0; width: 1px; height: 1px;
+  padding: 0; border: 0; overflow: hidden; opacity: 0; pointer-events: none;
+}
+.mb-screen-field {
+  display: flex; align-items: center; gap: 7px;
+  padding: 0 2px 8px; font-size: 12px; color: var(--text-2, #C8C8C8);
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+}
+.mb-screen-field b { font-weight: 600; color: var(--text-1, #fff); }
+/* Where the finger landed: a soft dot that fades — the tap reads as taken
+   before the next frame arrives. */
+.mb-tap {
+  position: absolute; width: 28px; height: 28px; margin: -14px 0 0 -14px;
+  border-radius: 50%; pointer-events: none;
+  background: radial-gradient(circle, rgba(255,255,255,0.9) 0%, rgba(255,255,255,0.35) 45%, rgba(255,255,255,0) 72%);
+  animation: mb-tap 500ms ease-out forwards;
+}
+@keyframes mb-tap { from { transform: scale(0.55); opacity: 1; } to { transform: scale(1.6); opacity: 0; } }
 
 .mb-mirror-btn {
   display: flex; align-items: center; justify-content: center; gap: 9px;
@@ -1394,3 +1424,112 @@
   .mb-composer { justify-content: center; }
   .mb-composer .mb-input { max-width: 456px; }
 }
+
+/* ─── SCREEN: mirror on top, typing bar, trackpad ─────────────────────── */
+.mb-screen:not(.is-full) .mb-screen-stage {
+  flex: 0 0 auto;
+  width: 100%;
+  max-height: 46vh;
+  margin: 0 auto;
+  border-bottom: 1px solid var(--line, #1F1F1F);
+}
+.mb-sbar-wrap { flex: none; padding: 10px 12px 0; }
+.mb-sbar-wrap.is-hidden {
+  position: absolute; left: 0; bottom: 0; width: 1px; height: 1px;
+  padding: 0; overflow: hidden; opacity: 0; pointer-events: none;
+}
+.mb-sbar-wrap .mb-screen-keys { padding-bottom: 8px; }
+.mb-sbar {
+  display: flex; align-items: center; gap: 8px;
+  height: 48px; padding: 0 6px 0 14px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.05);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1);
+  transition: box-shadow 180ms ease, background 180ms ease;
+}
+.mb-sbar.has-field, .mb-sbar.is-typing {
+  background: rgba(255, 255, 255, 0.07);
+  box-shadow: inset 0 0 0 1px rgba(125, 211, 252, 0.55), 0 0 18px rgba(125, 211, 252, 0.12);
+}
+.mb-sbar-icon { flex: none; color: var(--text-3, #6E6E6E); }
+.mb-sbar.has-field .mb-sbar-icon { color: #7dd3fc; }
+.mb-sbar-input {
+  flex: 1 1 auto; min-width: 0; height: 40px;
+  border: 0; outline: none; background: transparent;
+  color: var(--text-1, #fff); font: inherit; font-size: 16px;
+}
+.mb-sbar-input::placeholder { color: var(--text-3, #6E6E6E); }
+.mb-sbar.has-field .mb-sbar-input::placeholder { color: rgba(186, 230, 253, 0.85); }
+.mb-sbar-btn {
+  flex: none; width: 36px; height: 36px; display: grid; place-items: center;
+  border: 0; border-radius: 50%; background: rgba(255, 255, 255, 0.08);
+  color: var(--text-1, #fff); cursor: pointer;
+}
+.mb-sbar-enter { background: #ffffff; color: #000; }
+
+/* The trackpad: a laptop's, on the phone. A soft, slightly lit surface
+   with a fine texture, a scroll rail down the right edge (two fingers
+   anywhere scroll too), and the two click buttons under it. */
+.mb-pad-wrap {
+  flex: 1 1 auto;
+  min-height: 170px;
+  display: flex;
+  flex-direction: column;
+  margin: 10px 12px 12px;
+  border-radius: 26px;
+  overflow: hidden;
+  background: linear-gradient(180deg, #121218, #0c0c11);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.09), 0 18px 40px -18px rgba(0, 0, 0, 0.8);
+}
+.mb-pad {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 120px;
+  background:
+    radial-gradient(130% 80% at 50% 0%, rgba(125, 211, 252, 0.06), transparent 60%),
+    radial-gradient(rgba(255, 255, 255, 0.05) 1px, transparent 1.2px) 0 0 / 14px 14px;
+  touch-action: none; -webkit-user-select: none; user-select: none;
+  transition: background-color 160ms ease, box-shadow 160ms ease;
+}
+.mb-pad:active { background-color: rgba(255, 255, 255, 0.025); }
+.mb-pad.is-dragging { box-shadow: inset 0 0 0 1.5px rgba(249, 168, 212, 0.7); }
+.mb-pad-rail {
+  position: absolute; top: 18px; bottom: 18px; right: 10px;
+  width: 4px; border-radius: 2px;
+  background: linear-gradient(180deg, transparent, rgba(255, 255, 255, 0.12) 20%, rgba(255, 255, 255, 0.12) 80%, transparent);
+  pointer-events: none;
+}
+.mb-pad-hint {
+  position: absolute; left: 0; right: 0; top: 50%; transform: translateY(-50%);
+  display: flex; flex-direction: column; align-items: center; gap: 4px;
+  font-size: 12.5px; color: var(--text-3, #6E6E6E); text-align: center; pointer-events: none;
+}
+.mb-pad-hint svg { margin-bottom: 4px; opacity: 0.8; }
+.mb-pad-sub { font-size: 11.5px; opacity: 0.7; }
+.mb-pad-keys {
+  flex: none;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  height: 52px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+.mb-pad-keys button {
+  border: 0;
+  background: rgba(255, 255, 255, 0.025);
+  color: var(--text-2, #A0A0A0);
+  font: inherit;
+  font-size: 12.5px;
+  letter-spacing: 0.02em;
+  touch-action: manipulation;
+  transition: background 120ms ease, color 120ms ease;
+}
+.mb-pad-keys button + button { border-left: 1px solid rgba(255, 255, 255, 0.08); }
+.mb-pad-keys button:active { background: rgba(255, 255, 255, 0.1); color: var(--text-1, #fff); }
+
+/* The page ends above the floating tab bar, so nothing slides under it. */
+.mb-screen:not(.is-full) { padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 84px); }
+
+/* ─── LAPTOP tab: status & power, open windows, paired devices ─── */
+.mb-laptop { display: flex; flex-direction: column; gap: 14px; padding-bottom: 24px; }
+.mb-devices-embed { margin-top: 6px; }
+.mb-devices-embed .mb-block-title { margin: 6px 4px 8px; }

@@ -47,7 +47,14 @@ export type AgentName =
 export type VoiceState =
   | 'idle' | 'wakeword' | 'recording' | 'transcribing' | 'thinking' | 'speaking' | 'error';
 
-export type AppEvent =
+export type ComputerUseEventType = `computer_use.${'started' | 'observing' | 'thinking' | 'action_proposed' | 'action_started' | 'action_completed' | 'verification_started' | 'verification_completed' | 'recovery_started' | 'user_required' | 'completed' | 'failed'}`;
+export interface ComputerUseEvent {
+  taskId: string; state: string; message: string; provider?: string; model?: string;
+  observationId?: string; actionId?: string; actionType?: string; grounding?: string;
+  confidence?: number; verified?: boolean; retryCount: number;
+}
+type ComputerUseEvents = { [K in ComputerUseEventType]: Envelope<K, ComputerUseEvent> }[ComputerUseEventType];
+export type AppEvent = ComputerUseEvents
   | Envelope<'conversation.started', { conversationId: string; provider: string; model: string }>
   | Envelope<'planner.stage', { stage: PlannerStage; description?: string }>
   | Envelope<'provider.selected', { provider: string; model: string }>
@@ -73,16 +80,42 @@ export type AppEvent =
   | Envelope<'memory.updated', { memoryId: string }>
   | Envelope<'voice.state', { state: VoiceState }>
   | Envelope<'notification', { level: 'info' | 'warn' | 'error' | 'success'; message: string }>
-  /** `id` is what POST /api/chat/permission is answered with. */
-  | Envelope<'permission.required', { id: string; permission: string; reason: string }>
-  /** Emitted when anyone answers, so every client clears the same prompt. */
-  | Envelope<'permission.resolved', { id: string; granted: boolean }>
+  /**
+   * `id` is what POST /api/chat/permission is answered with.
+   *
+   * The rest is what the card shows so the answer is an informed one. It is
+   * written by the security gateway from the request it is holding, never by
+   * the model, and it is redacted: targets, not contents.
+   */
+  | Envelope<'permission.required', {
+      id: string; permission: string; reason: string;
+      requestId?: string; agent?: string; tool?: string; operation?: string;
+      effect?: string; risk?: string; resources?: string[]; args?: Record<string, string>;
+      why?: string; expiresAt?: number; rememberable?: boolean;
+      /** Only the verified owner may approve this one: the card asks for the PIN. */
+      ownerAuth?: boolean;
+    }>
+  /** Emitted when anyone answers — or the card expires — so every client clears the same prompt. */
+  | Envelope<'permission.resolved', { id: string; granted: boolean; status?: string }>
+  /** Who Sakhi takes the person at the computer to be. The public trust status; never a secret. */
+  | Envelope<'trust.changed', Record<string, unknown>>
+  /** A request is being held until the owner verifies. Nothing has been routed. */
+  | Envelope<'trust.auth_required', {
+      pendingId: string; reason: string; message: string; expiresAt: number; via: 'keyboard' | 'voice';
+    }>
+  /** The gateway's verdict on one tool request, and each state it moves through. */
+  | Envelope<'security.decision', {
+      requestId: string; tool: string; operation: string;
+      decision: 'ALLOW' | 'REQUIRE_APPROVAL' | 'DENY';
+      reasonCode: string; message: string; risk: string; state: string; agent: string | null;
+    }>
   /**
    * The turn ends on a question the user has to answer — "which Chrome
    * profile?". The answer comes back as the next ordinary message; `choices`
    * are offered as one-tap replies whose label IS that message.
    */
-  | Envelope<'clarify.required', { question: string; choices: ClarifyChoice[]; spoken?: string }>
+  | Envelope<'clarify.required', { question: string; choices: ClarifyChoice[]; spoken?: string;
+      upload?: { label: string; accept?: string }; fields?: string[]; setup?: { kind: 'browser-helper'; goal: string } }>
   | Envelope<'task.started', { taskId: string; title: string }>
   | Envelope<'task.updated', { taskId: string; progress: number }>
   | Envelope<'task.completed', { taskId: string }>
@@ -169,9 +202,28 @@ export interface PermissionAsk {
   id: string;
   permission: string;
   reason: string;
+  /** Who asked: the agent running when the request was made. */
+  agent?: string;
+  tool?: string;
+  operation?: string;
+  /** What will happen, in plain words. */
+  effect?: string;
+  risk?: string;
+  /** Files, sites or apps it touches. */
+  resources?: string[];
+  /** Why it is asking rather than running. */
+  why?: string;
+  /** When the card stops being answerable. Unanswered is a no. */
+  expiresAt?: number;
+  /** Whether "don't ask again this session" applies. Never for high risk. */
+  rememberable?: boolean;
+  /** Only the verified owner may approve: allowing it asks for the PIN. */
+  ownerAuth?: boolean;
 }
 
 export interface SessionState {
+  computerUse?: ComputerUseEvent;
+  computerUseTrace?: { type: ComputerUseEventType; timestamp: number; payload: ComputerUseEvent }[];
   /** True between the first event of a turn and response.completed. */
   active: boolean;
   conversationId?: string;
@@ -193,7 +245,8 @@ export interface SessionState {
   permissions: PermissionAsk[];
   crawl: CrawlState;
   /** The turn ended on a question back ("which Chrome profile?"). */
-  clarify?: { question: string; choices: ClarifyChoice[]; spoken?: string };
+  clarify?: { question: string; choices: ClarifyChoice[]; spoken?: string;
+    upload?: { label: string; accept?: string }; fields?: string[]; setup?: { kind: 'browser-helper'; goal: string } };
   /** The research package this turn was answered from, if any. */
   research?: ResearchPackage;
   /** Files and images made during this turn. */
@@ -209,6 +262,8 @@ export interface ClarifyChoice {
   /** Small tag shown on the option, e.g. "Chrome" or "Last used". */
   badge?: string;
   kind?: 'profile' | 'folder' | 'option';
+  /** A picture for the option — a browser profile's own account photo — as an /api path. */
+  image?: string;
 }
 
 /** A file or image a tool made (server/src/tools/create.ts). */
@@ -298,6 +353,20 @@ export const emptySession = (): SessionState => ({
  */
 export function reduce(s: SessionState, e: AppEvent): SessionState {
   switch (e.type) {
+    case 'computer_use.started':
+    case 'computer_use.observing':
+    case 'computer_use.thinking':
+    case 'computer_use.action_proposed':
+    case 'computer_use.action_started':
+    case 'computer_use.action_completed':
+    case 'computer_use.verification_started':
+    case 'computer_use.verification_completed':
+    case 'computer_use.recovery_started':
+    case 'computer_use.user_required':
+    case 'computer_use.completed':
+    case 'computer_use.failed':
+      return { ...s, computerUse: e.payload, computerUseTrace: [...(e.type === 'computer_use.started' ? [] : s.computerUseTrace || []),
+        { type: e.type, timestamp: e.timestamp, payload: e.payload }].slice(-60) };
     case 'conversation.started':
       return {
         ...emptySession(),
@@ -393,6 +462,16 @@ export function reduce(s: SessionState, e: AppEvent): SessionState {
             id: e.payload.id ?? e.id,
             permission: e.payload.permission,
             reason: e.payload.reason,
+            agent: e.payload.agent,
+            tool: e.payload.tool,
+            operation: e.payload.operation,
+            effect: e.payload.effect,
+            risk: e.payload.risk,
+            resources: e.payload.resources,
+            why: e.payload.why,
+            expiresAt: e.payload.expiresAt,
+            rememberable: e.payload.rememberable,
+            ownerAuth: e.payload.ownerAuth,
           },
         ],
       };
@@ -401,7 +480,8 @@ export function reduce(s: SessionState, e: AppEvent): SessionState {
       return { ...s, notices: s.notices.filter((n) => n.id !== e.payload.id) };
 
     case 'clarify.required':
-      return { ...s, clarify: { question: e.payload.question, choices: e.payload.choices, spoken: e.payload.spoken } };
+      return { ...s, clarify: { question: e.payload.question, choices: e.payload.choices, spoken: e.payload.spoken,
+        upload: e.payload.upload, fields: e.payload.fields, setup: e.payload.setup } };
 
     case 'permission.resolved':
       return { ...s, permissions: s.permissions.filter((p) => p.id !== e.payload.id) };

@@ -1,20 +1,59 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { Monitor, ArrowRight, Camera, Wifi } from 'lucide-react';
+import { Monitor, ArrowRight, Camera, Wifi, ScanLine } from 'lucide-react';
 import { connect, storeToken, type PairingSession } from '../connect/api';
-import { isPackaged, normaliseHost, probeHost, storedHost, storeHost } from '../connect/host';
+import { isPackaged, normaliseHost, probeHost, storedHost, storedPin, storeHost } from '../connect/host';
+import ParticleOrb from '../components/originkit/ParticleOrb';
+import QrScan, { readPairingLink } from './QrScan';
 
 /**
  * Sakhi Connect — the phone side.
  *
- * There is no QR scanner in here, and that is the design rather than an
- * omission. The QR on the desktop encodes a URL; the phone's own camera app
- * opens it, which lands the user on this screen with the code already filled
- * in. A scanner built into a web page would need camera permission, a decoder
- * library, and a secure context the LAN does not have — to arrive at the same
- * place the camera reaches for free.
+ * The QR on the desktop encodes a link with the computer's address and the
+ * code. In the browser, the phone's camera app opens that link and lands here
+ * with the code filled in. The installed app scans it itself (QrScan): the
+ * camera app would open the link in the browser and pair the browser instead
+ * — so one scan in the app sets both the computer and the code.
  *
- * The typed code is the other route, for a phone whose camera is awkward.
+ * Typing is the other route, for a phone whose camera is awkward.
  */
+
+/** A code read by the scanner, carried across the reload that switches computer. */
+const PENDING_CODE = 'sakhi.pair.pending';
+function takePendingCode(): string {
+  try {
+    const c = sessionStorage.getItem(PENDING_CODE) ?? '';
+    sessionStorage.removeItem(PENDING_CODE);
+    return c;
+  } catch { return ''; }
+}
+
+/** A scanned pairing link: remember the computer, then pair with its code. */
+async function applyScannedLink(text: string, onSameHost: (code: string) => void): Promise<string | null> {
+  const link = readPairingLink(text);
+  if (!link) return 'That QR code is not a Sakhi pairing code.';
+  if (!isPackaged()) return 'Pairing needs the Sakhi app: a browser page cannot make a secure connection to the computer.';
+  if (storedPin()?.key === link.key && link.origins.includes(storedHost() ?? '')) { onSameHost(link.code); return null; }
+  /* Whichever of the computer's addresses answers — and answers with the key
+     that was on its screen. A machine that answers with any other key is not
+     the one the camera was pointed at, and is not remembered. */
+  let origin: string | null = null;
+  let wrongKey = false;
+  for (const candidate of link.origins) {
+    const found = await probeHost(candidate, 2500);
+    if (found?.key === link.key) { origin = candidate; break; }
+    if (found) wrongKey = true;
+  }
+  if (!origin) {
+    return wrongKey
+      ? 'A computer answered, but it is not the one that showed this code. Nothing was sent to it. Check the wifi and scan again.'
+      : 'Found the code, but the computer did not answer. Check that this phone is on the same wifi.';
+  }
+  await storeHost(origin, link.key);
+  try { sessionStorage.setItem(PENDING_CODE, link.code); } catch { /* typed again after the reload */ }
+  /* The API address is read once, when the bundle loads. */
+  window.location.reload();
+  return null;
+}
 
 type Stage = 'enter' | 'found' | 'waiting' | 'done';
 
@@ -56,6 +95,15 @@ function HostScreen({ onFound }: { onFound: () => void }) {
   const [value, setValue] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [scanning, setScanning] = useState(false);
+  const [confirmed, setConfirmed] = useState<{ origin: string; key: string; fingerprint: string } | null>(null);
+  const scanned = useCallback(async (text: string) => {
+    setScanning(false);
+    setBusy(true);
+    const problem = await applyScannedLink(text, () => {});
+    setBusy(false);
+    if (problem) setError(problem);
+  }, []);
 
   const submit = async () => {
     const origin = normaliseHost(value);
@@ -68,13 +116,17 @@ function HostScreen({ onFound }: { onFound: () => void }) {
 
     if (!reachable) {
       setError(
-        `Nothing answered at ${origin}. Check that Sakhi is running on that computer ` +
+        `Nothing answered at ${origin}. Check that Sakhi is running on that computer, that "Connect phone" is open there, ` +
         'and that this phone is on the same wifi.'
       );
       return;
     }
 
-    storeHost(origin);
+    /* Typed, not scanned: the key came over the wifi, so it is not trusted
+       yet. The person compares its fingerprint with the computer's screen. */
+    if (!confirmed || confirmed.key !== reachable.key) { setConfirmed({ origin, ...reachable }); return; }
+
+    await storeHost(origin, reachable.key);
     /* Reloaded rather than continued: the API base is read once, when the
        bundle loads, and every module that captured it is holding the old
        value. A reload is two seconds and leaves nothing half-configured. */
@@ -92,9 +144,27 @@ function HostScreen({ onFound }: { onFound: () => void }) {
       <div className="mb-pair-body">
         <h1 className="mb-pair-title">Find your computer</h1>
         <p className="mb-pair-sub">
-          Open Sakhi on your computer and choose <strong>Connect phone</strong>. The address
-          is printed under the QR code.
+          Open Sakhi on your computer and choose <strong>Connect phone</strong>, then scan the
+          QR code it shows.
         </p>
+
+        <button type="button" className="mb-btn mb-btn--primary mb-btn--wide mb-pair-scan-btn" disabled={busy} onClick={() => { setError(null); setScanning(true); }}>
+          <ScanLine size={17} strokeWidth={1.6} /> {busy ? 'Connecting…' : 'Scan the QR code'}
+        </button>
+
+        <div className="mb-pair-or"><span>or type the address under the code</span></div>
+
+        {confirmed ? (
+          <div className="mb-notice" role="alert" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 10 }}>
+            <span>Check this matches the code on your computer's screen, exactly:</span>
+            <strong style={{ fontFamily: 'ui-monospace, monospace', fontSize: 17, letterSpacing: '0.06em', textAlign: 'center' }}>{confirmed.fingerprint}</strong>
+            <span>If it is different, stop — something on this wifi is pretending to be your computer.</span>
+            <div style={{ display: 'flex', gap: 8 }}>
+              <button type="button" className="mb-btn mb-btn--primary" disabled={busy} onClick={() => void submit()}>It matches</button>
+              <button type="button" className="mb-btn" onClick={() => setConfirmed(null)}>It's different</button>
+            </div>
+          </div>
+        ) : null}
 
         <div className="mb-pair-scan">
           <Wifi size={17} strokeWidth={1.5} />
@@ -125,13 +195,14 @@ function HostScreen({ onFound }: { onFound: () => void }) {
 
         <p className="mb-pair-foot">You only do this once. Sakhi remembers the computer.</p>
       </div>
+      {scanning ? <QrScan onResult={(t) => void scanned(t)} onClose={() => setScanning(false)} /> : null}
     </div>
   );
 }
 
 function PairFlow({ onPaired }: { onPaired: () => void }) {
   /* The pairing URL fills this in, so a scan is one tap rather than six. */
-  const prefill = new URLSearchParams(window.location.search).get('pair') ?? '';
+  const [prefill] = useState(() => new URLSearchParams(window.location.search).get('pair') || takePendingCode());
 
   const [digits, setDigits] = useState(prefill.replace(/\D/g, '').slice(0, 6));
   const [stage, setStage] = useState<Stage>('enter');
@@ -140,6 +211,7 @@ function PairFlow({ onPaired }: { onPaired: () => void }) {
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [name, setName] = useState(deviceName());
+  const [scanning, setScanning] = useState(false);
   const pollRef = useRef<ReturnType<typeof setInterval> | null>(null);
 
   const claim = useCallback(async (code: string, asName: string) => {
@@ -167,26 +239,36 @@ function PairFlow({ onPaired }: { onPaired: () => void }) {
     void claim(prefill, deviceName());
   }, [prefill, claim]);
 
+  const scanned = async (text: string) => {
+    setScanning(false);
+    const problem = await applyScannedLink(text, (code) => { setDigits(code); void claim(code, name); });
+    if (problem) setError(problem);
+  };
+
   /* Once this side has confirmed, watch for the desktop to do the same, then
      collect the token. */
   useEffect(() => {
     if (stage !== 'waiting' || !session) return;
-
+    let polling = false;
+    let completed = false;
     const tick = async () => {
+      if (polling || completed) return;
+      polling = true;
       try {
         const { session: s } = await connect.readPairing(session.id);
         setSession(s);
         if (s.state === 'expired') { setError('That code expired. Ask the desktop for a new one.'); setStage('enter'); return; }
         if (s.state === 'cancelled') { setError('Pairing was cancelled on the desktop.'); setStage('enter'); return; }
-        if (s.hostConfirmed && s.clientConfirmed) {
+        if (s.state === 'confirmed') {
           const r = await connect.collect(session.id);
-          storeToken(r.token, r.device);
+          await storeToken(r.token, r.device);
+          completed = true;
           setStage('done');
           setTimeout(onPaired, 1400);
         }
       } catch {
         /* Keep polling; a single failed tick means nothing. */
-      }
+      } finally { polling = false; }
     };
 
     pollRef.current = setInterval(tick, 1000);
@@ -213,10 +295,12 @@ function PairFlow({ onPaired }: { onPaired: () => void }) {
         <span>SAKHI</span>
         <span>CONNECT</span>
       </header>
+      <div className="mb-pair-orb">
+        <ParticleOrb size={132} state={stage === 'done' ? 'done' : stage === 'waiting' || stage === 'found' ? 'active' : 'idle'} />
+      </div>
 
       {stage === 'done' ? (
         <div className="mb-pair-body mb-pair-centred">
-          <div className="mb-pair-ok" />
           <h1 className="mb-pair-title">Connected</h1>
           <p className="mb-pair-sub">
             Your workspace is here. Tasks, projects and notes stay in step on their own.
@@ -224,7 +308,6 @@ function PairFlow({ onPaired }: { onPaired: () => void }) {
         </div>
       ) : stage === 'waiting' ? (
         <div className="mb-pair-body mb-pair-centred">
-          <div className="mb-pair-spin" />
           <h1 className="mb-pair-title">Waiting for the desktop</h1>
           <p className="mb-pair-sub">
             {session?.hostConfirmed
@@ -286,10 +369,16 @@ function PairFlow({ onPaired }: { onPaired: () => void }) {
             On your computer, open Sakhi and choose <strong>Connect phone</strong>.
           </p>
 
-          <div className="mb-pair-scan">
-            <Camera size={17} strokeWidth={1.5} />
-            <span>Point your camera at the QR code on the screen — it opens this page with the code filled in.</span>
-          </div>
+          {isPackaged() || typeof navigator.mediaDevices?.getUserMedia === 'function' ? (
+            <button type="button" className="mb-btn mb-btn--primary mb-btn--wide mb-pair-scan-btn" disabled={busy} onClick={() => { setError(null); setScanning(true); }}>
+              <ScanLine size={17} strokeWidth={1.6} /> Scan the QR code
+            </button>
+          ) : (
+            <div className="mb-pair-scan">
+              <Camera size={17} strokeWidth={1.5} />
+              <span>Point your camera at the QR code on the screen — it opens this page with the code filled in.</span>
+            </div>
+          )}
 
           <div className="mb-pair-or"><span>or enter the code</span></div>
 
@@ -317,6 +406,7 @@ function PairFlow({ onPaired }: { onPaired: () => void }) {
           <p className="mb-pair-foot">Both devices need to be on the same wifi.</p>
         </div>
       )}
+      {scanning ? <QrScan onResult={(t) => void scanned(t)} onClose={() => setScanning(false)} /> : null}
     </div>
   );
 }

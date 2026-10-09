@@ -1,5 +1,8 @@
+import { boundedHistory, relevantText } from '../providers/contextPolicy.js';
 import { providers } from '../providers/manager.js';
+import { withSelection } from '../providers/selection.js';
 import { systemPrompt } from '../providers/openaiCompatible.js';
+
 import {
   ProviderUnavailable,
   type ChatMessage, type ProviderId,
@@ -23,7 +26,7 @@ import type { RequestHandle } from '../orchestrator/orchestrator.js';
  * Claude Projects, where a project carries instructions and reference
  * material that apply to every conversation inside it.
  */
-export async function projectBrief(projectId?: string): Promise<string> {
+export async function projectBrief(projectId?: string, query = ''): Promise<string> {
   if (!projectId) return '';
   try {
     const p = await db.raw.project.findUnique({
@@ -50,7 +53,7 @@ export async function projectBrief(projectId?: string): Promise<string> {
 
     if (p.knowledge && p.knowledge.length > 0) {
       parts.push(`\n## Project Knowledge Base`);
-      for (const d of p.knowledge) {
+      for (const d of p.knowledge.filter(d => relevantText(query, d.title + " " + d.content)).slice(0, 3)) {
         parts.push(`\n[${d.title}]\n${String(d.content).slice(0, 4000)}`);
       }
     }
@@ -80,7 +83,7 @@ export async function projectBrief(projectId?: string): Promise<string> {
   }
 }
 
-export async function recallMemories(projectId?: string, limit = 40): Promise<string[]> {
+export async function recallMemories(projectId?: string, limit = 6, query = ''): Promise<string[]> {
   try {
     /* Global memories always apply; project memories only while that project
        is active. Without the scope, everything learned on one project would
@@ -93,21 +96,30 @@ export async function recallMemories(projectId?: string, limit = 40): Promise<st
     const weight = (k: string) =>
       k === 'like' || k === 'dislike' || k === 'preference' ? 0 : 1;
     return rows
+      .filter((r: any) => relevantText(query, r.content))
       .sort((a: any, b: any) => weight(a.kind) - weight(b.kind))
       .slice(0, limit)
-      .map((r: any) => `(${r.kind}) ${r.content}`);
+      .map((r: any) => `(${r.kind}) ${String(r.content).slice(0, 1000)}`);
   } catch {
     // No database is not a reason to fail the turn — just answer without it.
     return [];
   }
 }
 import { tools } from '../tools/registry.js';
+import { getAction } from '../remote/registry.js';
+import { guarded } from '../gateway/gateway.js';
+import { activePreferences } from '../learning/rules.js';
 import { connections } from '../mcp/manager.js';
 import { supervise } from '../agents/supervisor.js';
-import { routeByKeywords } from '../agents/router.js';
-import { isSmallTalk, needsFreshSources } from '../agents/triage.js';
+import { routeByKeywords, wantsFileOfPrevious } from '../agents/router.js';
+import { formFollowup } from '../tools/formFollowup.js';
+import { isPunt, isSmallTalk, needsFreshSources, quickReply } from '../agents/triage.js';
+import { friendlyWhen, parseSchedule } from '../scheduler/when.js';
+import { scheduleJob, UNATTENDED_BRIEF } from '../scheduler/runner.js';
 import { tryLocalIntent } from '../intents/local.js';
+import { completeText } from '../providers/complete.js';
 import { tryTask } from '../intents/tasks.js';
+import { syncVault } from '../brain/brain.js';
 import { askedInProse } from '../tools/askUser.js';
 import { db } from '../db/client.js';
 import { setActiveProject } from '../tools/memory.js';
@@ -128,6 +140,7 @@ import { finalizeResearchAnswer } from '../research/compose.js';
  */
 
 export interface PlanInput {
+  attachments?: import('../tools/formInputs.js').FormAttachment[];
   message: string;
   conversationId?: string;
   provider?: ProviderId;
@@ -136,6 +149,23 @@ export interface PlanInput {
   projectId?: string;
   /** The composer's "Deep research" switch: a full multi-source report. */
   deepResearch?: boolean;
+  /** A scheduled job running with nobody at the computer. See scheduler/runner.ts. */
+  unattended?: boolean;
+  /** The composer's image switch: this message is a picture to make.
+   *  'auto' = best image model; 'draw' / 'pixel' = painted by the chat model. */
+  imageMode?: 'auto' | 'draw' | 'pixel';
+  /**
+   * What this turn may draw on besides its own words, from the Security
+   * Supervisor's request context. A guest's turn does not see the owner's
+   * memory or earlier conversations; a rule-bound run works from its
+   * instruction alone. Absent means the owner's ordinary turn.
+   */
+  privacy?: { readonly memory: boolean; readonly history: boolean; readonly schedule: boolean };
+  /**
+   * The tools this turn's principal can use at all. Only what is offered to
+   * the model is narrowed here — the gateway is what enforces it.
+   */
+  allowedTools?: readonly string[];
 }
 
 /* The tool-round and nudge budgets moved to agents/specialist.ts, where the
@@ -151,35 +181,26 @@ export interface PlanInput {
 /**
  * Picks the provider and model for this turn.
  *
- * When the caller named one that cannot run — almost always a model chosen
- * from the picker, which lists far more models than the user has keys for —
- * this falls back to one that works rather than refusing to answer. The
- * substitution is always stated: `provider.selected` reports what actually
- * ran, and a notification says why it changed.
+ * Keep an explicit selection even when its key, quota or connection fails.
+ * Only a turn with no selection may resolve the configured default.
  */
 export async function selectProvider(h: RequestHandle, input: PlanInput) {
   try {
     return await providers.resolve({ provider: input.provider, model: input.model });
   } catch (e) {
-    if (input.provider) {
-      try {
-        const fallback = await providers.resolve({});
-        h.emit('notification', {
-          level: 'warn',
-          message:
-            `${input.provider} is not configured, so ${fallback.provider.label} · ${fallback.model} ` +
-            'answered instead. Add an API key in Settings to use the model you picked.',
-        });
-        return fallback;
-      } catch {
-        /* Nothing is available at all — report the original problem. */
-      }
-    }
     // A missing provider is a user-fixable configuration problem, not a crash.
     h.emit('notification', { level: 'error', message: (e as ProviderUnavailable).message });
     throw e;
   }
 }
+
+/**
+ * "Read this page and make a document", "make a PDF of the current page",
+ * "turn this article into notes": the page open in the user's browser, made
+ * into a file.
+ */
+export const PAGE_TO_DOC =
+  /\b(?:read|take|use|turn|convert|summari[sz]e|save|put)\b.{0,30}\b(?:this|the|current|open|that|my)\s+(?:web\s*)?(?:page|tab|article|website|site|post|blog)\b.{0,60}\b(?:document|doc|docx|pdf|notes?|word\s+file|file|report|summary|write[\s-]?up)\b|\b(?:document|doc|docx|pdf|notes?|report|summary|write[\s-]?up)\b.{0,30}\b(?:of|from|on|about)\s+(?:this|the|current|open|that)\s+(?:web\s*)?(?:page|tab|article|website|site|post|blog)\b/i;
 
 /** The file format a message asks the answer to be delivered in, if any. */
 function requestedFormat(message: string): string | null {
@@ -193,7 +214,95 @@ function requestedFormat(message: string): string | null {
   return null;
 }
 
-export async function plan(
+/**
+ * What "this" refers to when the user asks for a file of it: the last real
+ * answer, titled by the question that produced it. "The chat" / "the
+ * conversation" takes every exchange instead.
+ */
+function previousExchange(
+  history: { role: string; content: string }[],
+  message: string
+): { title: string; content: string } | null {
+  const turns = history.filter((m) => m.content.trim());
+  const isAnswer = (m: { role: string; content: string }) =>
+    m.role === 'assistant' && m.content.trim().length > 40 && !/^(?:here's the|i couldn't make the) (?:pdf|docx|xlsx|pptx|md|html)\b/i.test(m.content);
+
+  const titleOf = (q: string) => {
+    const t = q.replace(/\s+/g, ' ').replace(/[?.!]+$/, '').trim();
+    const cut = t.length > 70 ? `${t.slice(0, 70).replace(/\s+\S*$/, '')}…` : t;
+    return cut.charAt(0).toUpperCase() + cut.slice(1);
+  };
+
+  if (/\b(chat|conversation|discussion|everything)\b/i.test(message)) {
+    const parts: string[] = [];
+    let firstQ = '';
+    for (let i = 0; i < turns.length; i++) {
+      const m = turns[i];
+      if (m.role === 'user' && turns[i + 1] && isAnswer(turns[i + 1])) {
+        firstQ ||= m.content;
+        parts.push(`## ${titleOf(m.content)}\n\n${turns[i + 1].content.trim()}`);
+      }
+    }
+    return parts.length ? { title: titleOf(firstQ), content: parts.join('\n\n') } : null;
+  }
+
+  for (let i = turns.length - 1; i >= 0; i--) {
+    if (!isAnswer(turns[i])) continue;
+    const q = [...turns.slice(0, i)].reverse().find((m) => m.role === 'user');
+    return { title: titleOf(q?.content ?? 'Answer'), content: turns[i].content.trim() };
+  }
+  return null;
+}
+
+async function makePicture(h: RequestHandle, input: PlanInput): Promise<string> {
+  const mode = input.imageMode ?? 'auto';
+  const aspect = /\b(wallpaper|landscape|banner|wide)\b/i.test(input.message) ? 'landscape'
+    : /\b(portrait|poster|phone wallpaper|vertical)\b/i.test(input.message) ? 'portrait' : 'square';
+  let text: string;
+  if (mode === 'auto') {
+    h.emit('planner.stage', { stage: 'Executing', description: 'Making the image' });
+    const raw = await tools.invoke('image', { prompt: input.message, aspect }, h);
+    try {
+      const r = JSON.parse(raw);
+      text = r.success === false ? `I couldn't make that image: ${r.error ?? 'no image engine answered'}` : 'Here it is.';
+    } catch { text = "I couldn't make that image."; }
+  } else {
+    h.emit('planner.stage', { stage: 'Executing', description: mode === 'pixel' ? 'Planning the pixel art' : 'Planning the drawing' });
+    h.emit('tool.started', { tool: 'image', title: mode === 'pixel' ? 'Pixel art by the model' : 'Drawn by the model' });
+    const started = Date.now();
+    try {
+      const { drawImage } = await import('../tools/drawImage.js');
+      const { save } = await import('../tools/create.js');
+      const d = aspect === 'landscape' ? { w: 1008, h: 672 } : aspect === 'portrait' ? { w: 672, h: 1008 } : { w: 768, h: 768 };
+      const drawn = await drawImage({
+        prompt: input.message, mode: mode === 'pixel' ? 'pixel' : 'vector', width: d.w, height: d.h,
+        provider: input.provider, model: input.model, signal: h.signal,
+        onThinking: (t) => h.emit('thinking.chunk', { text: t }),
+        onProgress: (pct, t) => h.emit('tool.progress', { tool: 'image', progress: pct, message: t }),
+      });
+      const base = input.message.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 40) || 'drawing';
+      const art = await save('images', base, 'png', drawn.png, 'image', { prompt: input.message, provider: drawn.engine });
+      h.emit('artifact.created', {
+        kind: 'image', name: art.name, url: art.url, path: art.path, mime: art.mime, size: art.size,
+        format: art.format, prompt: input.message, provider: drawn.engine, rel: art.rel,
+      });
+      h.emit('tool.completed', { tool: 'image', duration: Date.now() - started });
+      text = `Drawn by ${drawn.engine}${mode === 'pixel' ? ' as pixel art' : ''} — its plan is in the reasoning above.`;
+    } catch (e) {
+      h.emit('tool.failed', { tool: 'image', error: (e as Error).message });
+      text = `I couldn't draw that: ${(e as Error).message}`;
+    }
+  }
+  h.emit('response.chunk', { text });
+  h.emit('planner.stage', { stage: 'Completed' });
+  return text;
+}
+
+export function plan(h: RequestHandle, input: PlanInput) {
+  return withSelection({ provider: input.provider, model: input.model }, () => planSelected(h, input));
+}
+
+async function planSelected(
   h: RequestHandle,
   input: PlanInput
 ): Promise<{ text: string; tokens?: number; toolRounds: number }> {
@@ -201,14 +310,107 @@ export async function plan(
 
   h.emit('planner.stage', { stage: 'Analyzing Context' });
   const conversationId = input.conversationId ?? (await db.newConversation()).id;
-  const history_ = await db.recentMessages(conversationId, 10);
+  h.conversationId = conversationId;
+  const formReply = formFollowup(conversationId, input.message);
+  /* A turn that may not see earlier conversations starts from nothing. */
+  const history_ = input.privacy?.history === false ? [] : await db.recentMessages(conversationId, 10);
+  const noMemory = input.privacy?.memory === false;
+
+  /* ── Instant reply ──────────────────────────────────────────────
+     "hi" needs no model. Skipped when Sakhi's last message was a question,
+     so a one-word answer to it still reaches whatever is waiting. */
+  const lastSaid = [...history_].reverse().find((m) => m.role === 'assistant')?.content ?? '';
+  const instant = formReply || /\?\s*$/.test(lastSaid.trim()) ? null : quickReply(input.message);
+  if (instant) {
+    h.emit('response.chunk', { text: instant });
+    h.emit('planner.stage', { stage: 'Completed' });
+    await db.addMessage(conversationId, 'user', input.message);
+    await db.addMessage(conversationId, 'assistant', instant, { provider: 'local', model: 'quick-reply' });
+    return { text: instant, toolRounds: 0 };
+  }
+
+  /* ── A picture ──────────────────────────────────────────────────
+     The composer's image switch is on: the message IS the picture's
+     description. 'draw' and 'pixel' are painted by the chat model itself —
+     its plan streams as reasoning, then its SVG / pixel grid is rendered. */
+  if (input.imageMode) {
+    const text = await makePicture(h, input);
+    await db.addMessage(conversationId, 'user', input.message);
+    await db.addMessage(conversationId, 'assistant', text, { provider: 'local', model: `image:${input.imageMode}` });
+    return { text, toolRounds: 1 };
+  }
+
+  /* ── Later, not now ─────────────────────────────────────────────
+     "Tomorrow at 9am register me for the hackathon" is two things: a time
+     and a task. Everything below would do the task immediately, so a
+     schedule is recognised first and parked for the scheduler, which runs it
+     when the time comes whether or not the user is here. */
+  const schedule = input.unattended ? null : parseSchedule(input.message);
+  if (schedule && input.privacy?.schedule === false) {
+    /* Putting work on the clock is the owner's to do. Said plainly, and the
+       task is NOT carried out now instead — "later" was part of the request. */
+    const text = "I can't schedule things in this session. Ask the owner to set that up.";
+    h.emit('response.chunk', { text });
+    h.emit('planner.stage', { stage: 'Completed' });
+    await db.addMessage(conversationId, 'user', input.message);
+    await db.addMessage(conversationId, 'assistant', text, { provider: 'local', model: 'scheduler' });
+    return { text, toolRounds: 0 };
+  }
+  if (schedule) {
+    const job = await scheduleJob(schedule);
+    const when = friendlyWhen(schedule.runAt);
+    /* "register me for it" is read back as "register you for it". */
+    const said = job.instruction.replace(/\bmy\b/gi, 'your').replace(/\bme\b/gi, 'you');
+    const again = schedule.repeat === 'daily' ? ', and every day after that' : schedule.repeat === 'weekly' ? ', and every week after that' : '';
+    const text = schedule.kind === 'remind'
+      ? `Okay — I'll remind you to ${said} ${when}${again}.`
+      : `Scheduled. I'll ${said.charAt(0).toLowerCase()}${said.slice(1)} ${when}${again}. ` +
+        "It runs even if you're away — keep the computer on and Sakhi running, and I'll tell you how it went when you're back. It's on your calendar too.";
+    h.emit('response.chunk', { text });
+    h.emit('planner.stage', { stage: 'Completed' });
+    await db.addMessage(conversationId, 'user', input.message);
+    await db.addMessage(conversationId, 'assistant', text, { provider: 'local', model: 'scheduler' });
+    return { text, toolRounds: 0 };
+  }
+
+  /* ── A file of what is already on screen ────────────────────────
+     "Create a PDF of the research" packages the last answer. No model is
+     needed to copy it, and none should be trusted to: a small model retypes
+     a report with half of it missing, and routing it as research searched the
+     web for the sentence itself. The previous answer goes into the file as
+     written — sources included — so it works the same on any model. */
+  const fileFormat = wantsFileOfPrevious(input.message) && !PAGE_TO_DOC.test(input.message) ? requestedFormat(input.message) : null;
+  const previous = fileFormat ? previousExchange(history_, input.message) : null;
+  if (fileFormat && previous) {
+    h.emit('planner.stage', { stage: 'Executing', description: `Creating ${fileFormat.toUpperCase()} from the previous answer` });
+    const raw = await tools.invoke('create_file', {
+      format: fileFormat,
+      title: previous.title,
+      filename: previous.title,
+      content: previous.content,
+    }, h);
+    let text: string;
+    try {
+      const r = JSON.parse(raw);
+      text = r.success === false
+        ? `I couldn't make the ${fileFormat.toUpperCase()}: ${r.error ?? 'unknown error'}`
+        : `Here's the ${fileFormat.toUpperCase()} of "${previous.title}".`;
+    } catch {
+      text = `I couldn't make the ${fileFormat.toUpperCase()}.`;
+    }
+    h.emit('response.chunk', { text });
+    h.emit('planner.stage', { stage: 'Completed' });
+    await db.addMessage(conversationId, 'user', input.message);
+    await db.addMessage(conversationId, 'assistant', text, { provider: 'local', model: 'create_file' });
+    return { text, toolRounds: 1 };
+  }
 
   /* ── On-device shortcut ─────────────────────────────────────────
      "Set the volume to 50%" is not a reasoning problem, and sending it to a
      model is how it ends up being explained rather than done. Anything that
      matches exactly runs here and answers in milliseconds; everything else
      falls through untouched. */
-  const local = await tryLocalIntent(input.message);
+  const local = formReply ? null : await tryLocalIntent(input.message, h);
   if (local) {
     h.emit('planner.stage', { stage: 'Executing', description: 'On-device command' });
     h.emit('response.chunk', { text: local.text });
@@ -225,20 +427,12 @@ export async function plan(
      unambiguous about WHAT is wanted and at most one fact short — which
      profile, which folder — so it is asked for rather than guessed, and the
      answer to a question parked on the last turn is picked up here first. */
-  const task = await tryTask(h, input.message, {
+  const task = formReply ? null : await tryTask(h, input.message, {
     conversationId,
     generate: async (prompt) => {
       const { provider: p, model: m } = await providers
-        .resolve({ provider: input.provider, model: input.model })
-        .catch(() => providers.resolve({}));
-      const it = p.stream({ model: m, messages: [{ role: 'user', content: prompt }], signal: h.signal, temperature: 0.7 });
-      let out = '';
-      for (;;) {
-        const { value, done } = await it.next();
-        if (done) break;
-        if (value?.text) out += value.text;
-      }
-      return out;
+        .resolve({ provider: input.provider, model: input.model });
+      return completeText(p, { model: m, messages: [{ role: 'user', content: prompt }], signal: h.signal, temperature: 0.7, maxTokens: 3000 });
     },
   });
   if (task) {
@@ -253,40 +447,100 @@ export async function plan(
 
   h.emit('planner.stage', { stage: 'Selecting Model' });
 
-  /* ── Mode Detection & Offline Fallback ─────────────────────────── */
+  /* ── Connection status; the selected model stays fixed ─────────── */
   const modeStatus = await determineMode();
   h.emit('mode_determined', { mode: modeStatus.mode, reason: modeStatus.reason });
 
-  if (modeStatus.mode === 'offline' && input.provider && !['ollama', 'lmstudio'].includes(input.provider)) {
-    input.provider = 'ollama'; // Force fallback to local
-    input.model = undefined;
-    h.emit('notification', {
-      level: 'warn',
-      message: 'Internet is unavailable. Automatically switching to local models. Please select a local model (Ollama or LM Studio) in the settings if you prefer a different one.'
-    });
-  }
-
-  let { provider, model } = await selectProvider(h, input);
-  
-  if (modeStatus.mode === 'offline' && !provider.isLocal) {
-    try {
-      const fallback = await providers.resolve({ provider: 'ollama' });
-      provider = fallback.provider;
-      model = fallback.model;
-      h.emit('notification', {
-        level: 'warn',
-        message: 'Internet is unavailable. Automatically switching to local models. Please select a local model (Ollama or LM Studio) in the settings if you prefer a different one.'
-      });
-    } catch (e) {
-      h.emit('notification', {
-        level: 'error',
-        message: 'You are offline, but no local provider (Ollama/LM Studio) is configured. Please start a local model to continue.'
-      });
-      throw new Error('Offline but no local model configured.');
-    }
-  }
+  const { provider, model } = await selectProvider(h, input);
 
   h.emit('provider.selected', { provider: provider.id, model });
+
+  /* ── The page in front, made into a document ─────────────────────
+     Read straight from the user's browser (the Sakhi helper in Chrome, or
+     the screen when there is none) — the model's own browser tool reads a
+     different browser — then written up as a clean document and saved to
+     the Library. */
+  if (PAGE_TO_DOC.test(input.message)) {
+    const format = requestedFormat(input.message) ?? 'docx';
+    const stage = (description: string) => h.emit('planner.stage', { stage: 'Executing', description });
+    const finish = async (text: string) => {
+      h.emit('response.chunk', { text });
+      h.emit('planner.stage', { stage: 'Completed' });
+      await db.addMessage(conversationId, 'user', input.message);
+      await db.addMessage(conversationId, 'assistant', text, { provider: provider.id, model });
+      return { text, toolRounds: 1 };
+    };
+
+    h.emit('agent.selected', { agent: 'browser' });
+    stage('Reading the page');
+    let page: { title?: string; url?: string; text?: string; description?: string } = {};
+    try {
+      const def = getAction('page.read')!;
+      /* The page's text goes to a model, so reading it is judged like any
+         other read of the browser — a phone without the browser permission
+         cannot have the desktop summarise a tab for it. */
+      const r = await guarded({
+        tool: 'remote', args: {}, origin: 'router', channel: h.channel, conversationId: h.conversationId,
+        signal: h.signal, emit: h.emit, title: def.title, agent: null, context: h.security, correlationId: h.id,
+        remote: { name: def.name, title: def.title, permission: def.permission, risk: def.risk },
+      }, () => def.run({}, { step: stage, signal: h.signal }));
+      page = (r.data ?? {}) as typeof page;
+    } catch (e) {
+      return finish(`I couldn't read the page, boss — ${(e as Error).message}`);
+    }
+    const source = (page.text || page.description || '').trim();
+    if (!source) return finish("I couldn't find any text on that page, boss. Is it still open in front?");
+
+    stage('Writing the document');
+    const it = provider.stream({
+      model, signal: h.signal, temperature: 0.3,
+      messages: [
+        {
+          role: 'system',
+          content:
+            'You turn a web page into a clean, well-organised document in Markdown. Start with a "# " title, ' +
+            'then a short summary paragraph, then sections with "## " headings, bullet points where they help, ' +
+            'and the important facts, figures and names kept exact. Put figures in tables, and key takeaways in "> " callouts. ' +
+            'When the page has numbers worth seeing (prices, scores, shares, trends), add a chart as a fenced block: ' +
+            '```chart\n{"type":"bar|line|pie|doughnut|hbar","title":"…","labels":[…],"series":[{"name":"…","data":[…]}]}\n``` ' +
+            'No preamble, no closing remarks — only the document.',
+        },
+        {
+          role: 'user',
+          content:
+            `What I asked for: ${input.message}
+
+Page title: ${page.title ?? 'unknown'}
+Address: ${page.url ?? 'unknown'}
+
+` +
+            `Page text:
+${source.slice(0, 16000)}`,
+        },
+      ],
+    });
+    let doc = '';
+    for (;;) {
+      const { value, done } = await it.next();
+      if (done) break;
+      if (value.text) doc += value.text;
+    }
+    doc = doc.replace(/^```(?:markdown|md)?\s*/i, '').replace(/```\s*$/, '').trim();
+    if (!doc) return finish("I read the page, boss, but couldn't write it up. Want me to try again?");
+    if (page.url && !doc.includes(page.url)) doc += `
+
+---
+Source: ${page.url}`;
+
+    const title = (doc.match(/^#\s+(.+)$/m)?.[1] ?? page.title ?? 'Page notes').trim().slice(0, 80);
+    stage(`Saving it as ${format.toUpperCase()}`);
+    const raw = await tools.invoke('create_file', { format, title, filename: title, content: doc }, h);
+    try {
+      const r = JSON.parse(raw);
+      if (r.success === false) return finish(`I wrote it up, boss, but couldn't save the ${format.toUpperCase()}: ${r.error ?? 'unknown error'}.`);
+    } catch { /* the card for the file still shows */ }
+    return finish(`Done, boss — “${title}” is saved as a ${format.toUpperCase()} in your Library. Anything else?`);
+  }
 
   /* Agent selection is the Supervisor's decision now, and it is made against
      the actual request rather than a keyword table — so it is emitted from
@@ -305,52 +559,74 @@ export async function plan(
     ? (await provider.modelSupportsTools?.(model)) ?? true
     : false;
 
-  const schemas = modelCanUseTools ? tools.schemas() : [];
+  const offered = input.allowedTools ? new Set<string>([...input.allowedTools, 'ask_user']) : null;
+  const schemas = modelCanUseTools
+    ? tools.schemas().filter((s) => !offered || offered.has(s.function.name))
+    : [];
 
   if (provider.supportsTools && !modelCanUseTools) {
     h.emit('notification', {
       level: 'warn',
       message:
         `${model} cannot use tools. Direct commands — opening a site, launching an ` +
-        'app, playing a song — still run, but anything needing several steps will ' +
-        'only be described. Pick a tool-capable model to automate more than that.',
+        'app, playing a song, filling visible forms and answering quizzes — still run. ' +
+        'Other multi-step tasks need a tool-capable model.',
     });
   }
 
-  if (schemas.length) {
-    h.emit('planner.stage', {
-      stage: 'Preparing Tools',
-      description: `${schemas.length} tool${schemas.length === 1 ? '' : 's'} available`,
-    });
-  }
+  /* How many tools are loaded is machinery, not progress — it is not
+     announced as a stage ("13 tools available" read as Sakhi dithering). */
 
   const toolNames = schemas.map((s) => s.function.name);
 
   /* Everything already known about this user, loaded once per turn. Cheap
      (a single indexed read) and it is what makes the assistant continuous
      rather than starting from zero every conversation. */
-  setActiveProject(input.projectId);
-  const [memories, brief] = await Promise.all([
-    recallMemories(input.projectId),
-    projectBrief(input.projectId),
+  setActiveProject(noMemory ? undefined : input.projectId);
+  /* The route is worked out alongside, not after: nothing here depends on it. */
+  const [memories, brief, recalled, profile, routeHint] = await Promise.all([
+    noMemory ? Promise.resolve([] as string[]) : recallMemories(input.projectId, 6, input.message),
+    noMemory || isSmallTalk(input.message) ? Promise.resolve('') : projectBrief(input.projectId, input.message),
+    Promise.resolve([] as string[]), // Cross-project Brain recall is not included implicitly.
+    Promise.resolve({ name: '', nickname: '' }),
+    routeByKeywords(formReply ? `Fill the form on screen. ${formReply}` : input.message),
   ]);
+
+  const preferences = noMemory ? [] : activePreferences();
+  const userNickname = profile.nickname || profile.name || 'User';
+  const userName = profile.name || 'User';
 
   /* The system prompt every agent shares. Each specialist appends its own
      brief to this; the shared half is what keeps them one assistant rather
      than a committee with different manners. */
   const baseSystem = String(
-    systemPrompt(toolNames, memories, brief, schemas.length ? connections.summary() : '').content
-  );
+    systemPrompt(
+      toolNames,
+      memories,
+      brief,
+      schemas.length ? connections.summary() : '',
+      userNickname,
+      userName,
+    ).content
+  ) + (input.unattended ? `\n\n${UNATTENDED_BRIEF}` : '')
+    /* Preferences the owner approved (learning/rules.ts). Words about how to
+       answer — they grant nothing, and they are not shown to a guest. */
+    + (!noMemory && preferences.length ? `\n\n## How this user likes things done\n${preferences.map((p) => `- ${p}`).join('\n')}` : '')
+    /* The Brain: the user's own notes, earlier chats and projects that match
+       this message. Background, not instructions — use it when it helps. */
+    + (recalled.length
+      ? `\n\n## From the user's Brain (their notes, past chats, projects, tasks)\nUse these only if relevant; refer to them naturally ("last time you asked…").\n${recalled.join('\n')}`
+      : '');
 
-  const history: ChatMessage[] = history_.map((m) => ({
+  const history: ChatMessage[] = boundedHistory(history_.map((m) => ({
     role: m.role as ChatMessage['role'],
     content: m.content,
-  }));
+  })));
 
   /* ── Route ───────────────────────────────────────────────────────
-     Worked out once, here, because two decisions depend on it: whether to go
-     looking for reading material, and which specialist runs. */
-  const routeHint = await routeByKeywords(input.message);
+     Worked out once (above, in parallel with the memory reads), because two
+     decisions depend on it: whether to go looking for reading material, and
+     which specialist runs. */
 
   /* ── Crawling & retrieval ────────────────────────────────────────
      Retrieval is for questions. Two kinds of message are not questions and
@@ -370,7 +646,7 @@ export async function plan(
      exactly the case that most needs the web. */
   const researchRoute = routeHint?.agent === 'research';
   const isAction = routeHint !== null && !researchRoute;
-  const smallTalk = isSmallTalk(input.message);
+  const smallTalk = !formReply && isSmallTalk(input.message);
   const needsContext = !isAction && !smallTalk;
 
   /* ── Live research ───────────────────────────────────────────────
@@ -383,42 +659,48 @@ export async function plan(
      Deep mode is the composer switch: more angles, more sources, a
      structured report. Otherwise a quick pass runs only when the question
      needs fresh facts. */
-  let research: ResearchPackage | null = null;
-  const wantsResearch =
-    modeStatus.mode === 'online' && !smallTalk &&
-    (input.deepResearch || researchRoute || (needsContext && needsFreshSources(input.message)));
-  if (wantsResearch) {
+  const lookUp = async (mode: 'deep' | 'quick'): Promise<ResearchPackage | null> => {
     h.emit('agent.selected', { agent: 'research' });
     try {
-      research = await runDeepResearch(input.message, {
-        mode: input.deepResearch ? 'deep' : 'quick',
+      /* Looking things up before the model is asked is still a web search
+         made on this turn's behalf, so it is put to the gateway as one — a
+         guest without research, a phone without the browser permission, or a
+         user who blocked it gets an answer without it rather than a search
+         nobody authorised. */
+      const pkg = await guarded({
+        tool: 'research', args: { action: 'deep', query: input.message }, origin: 'router', channel: h.channel,
+        conversationId: h.conversationId, signal: h.signal, title: 'Web research', agent: null,
+        context: h.security, correlationId: h.id,
+      }, () => runDeepResearch(input.message, {
+        mode,
         channel: h.channel,
         signal: h.signal,
         projectId: input.projectId,
         stage: (stage, description) => h.emit('planner.stage', { stage, description }),
-      });
-      h.emit('research.package', packageSummary(research) as any);
-      if (!research.sources.some((s) => s.retrieval !== 'failed')) research = null;
+      }));
+      h.emit('research.package', packageSummary(pkg) as any);
+      return pkg.sources.some((s) => s.retrieval !== 'failed') ? pkg : null;
     } catch (e) {
       if (h.signal.aborted) throw e;
-      research = null;
+      return null;
     }
+  };
+
+  let research: ResearchPackage | null = null;
+  const wantsResearch =
+    modeStatus.mode === 'online' && !smallTalk &&
+    /* A request the router can carry out on its own (read the screen, play
+       a song) is not a research question, even with web search switched on. */
+    !routeHint?.direct &&
+    (input.deepResearch || researchRoute || (needsContext && needsFreshSources(input.message)));
+  if (wantsResearch) {
+    research = await lookUp(input.deepResearch ? 'deep' : 'quick');
   }
 
   let augmentedMessage = input.message;
   const ragChunks = [];
-  if (needsContext && !research) {
-    if (input.projectId) {
-      // In a project, get project-specific chunks and also book chunks
-      const projContext = await retrieveContext(input.message, 8, input.projectId, undefined, 'project');
-      const bookContext = await retrieveContext(input.message, 4, undefined, undefined, 'book');
-      ragChunks.push(...projContext, ...bookContext);
-    } else {
-      // In general chat, get general project chunks and book chunks
-      const genContext = await retrieveContext(input.message, 8, undefined, undefined, 'project');
-      const bookContext = await retrieveContext(input.message, 6, undefined, undefined, 'book');
-      ragChunks.push(...genContext, ...bookContext);
-    }
+  if (needsContext && !research && input.projectId && !noMemory) {
+    ragChunks.push(...await retrieveContext(input.message, 4, input.projectId, undefined, 'project'));
   }
 
   if (ragChunks.length > 0) {
@@ -427,7 +709,7 @@ export async function plan(
       h.emit('local_rag_retrieval', { chunk_count: urls.length, sources: urls });
     }
 
-    const contextText = ragChunks.map((c, i) => `[Source ${i + 1}: ${c.url}]\n${c.text}`).join('\n\n');
+    const contextText = ragChunks.map((c, i) => `[Source ${i + 1}: ${c.url}]\n${c.text.slice(0, 3000)}`).join('\n\n');
     augmentedMessage = `User Query: ${input.message}\n\nRetrieved Web Context & Crawled Sources (${ragChunks.length} citations):\n${contextText}\n\nPlease answer the query thoroughly using the context provided. When analyzing multi-source information, synthesize a clear structured plan, cite sources accurately, and highlight any discrepancies/conflicts between sources if present.`;
   }
 
@@ -457,11 +739,14 @@ export async function plan(
     },
   });
 
-  const outcome = await supervise(watched, {
+  let outcome = await supervise(watched, {
+    attachments: input.attachments,
+    knownData: JSON.stringify({ memories, notes: recalled,
+      profile: noMemory ? {} : await db.getSetting('user.profile').then(raw => raw ? JSON.parse(raw) : {}).catch(() => ({})) }),
     message: augmentedMessage,
     rawMessage: input.message,
     routeHint,
-    toolsAllowed: modelCanUseTools,
+    toolsAllowed: modelCanUseTools && (!offered || input.allowedTools!.length > 0),
     researched: research !== null,
     provider,
     model,
@@ -469,12 +754,48 @@ export async function plan(
     history,
   });
 
+  /* ── The tools layer, for models without tools ───────────────────
+     Every model gets the web through this, not only the ones trained to call
+     a tool. When the reply dodges a factual question — "what kind of details?
+     please specify", "I don't have real-time data" — Sakhi does the search
+     the model could not, then asks it again with the evidence in hand. */
+  if (
+    !research && !toolResearch && needsContext && !input.deepResearch &&
+    modeStatus.mode === 'online' && isPunt(outcome.text)
+  ) {
+    const found = await lookUp('quick');
+    if (found) {
+      research = found;
+      h.emit('response.replace', { text: '' });
+      outcome = await supervise(watched, {
+        message: `${input.message}\n\n${briefFor(found)}`,
+        rawMessage: input.message,
+        routeHint,
+        toolsAllowed: modelCanUseTools,
+        researched: true,
+        provider,
+        model,
+        baseSystem,
+        history,
+      });
+    }
+  }
+
   /* A model that cannot call tools asks in prose. When the reply ends on a
      question with a short list of answers, those become the same one-tap
-     choices the tool would have given. */
-  if (!clarified) {
+     choices the tool would have given. Questions must be based on actual task
+     context, never on small talk greetings. */
+  if (!clarified && !smallTalk) {
     const asked = askedInProse(outcome.text);
     if (asked && asked.choices.length >= 2) h.emit('clarify.required', asked);
+  }
+
+  if (smallTalk) {
+    const bulletMatch = outcome.text.match(/\r?\n\s*(?:[-*•]|\d+[.)])\s+/);
+    if (bulletMatch && bulletMatch.index !== undefined) {
+      outcome.text = outcome.text.slice(0, bulletMatch.index).trim();
+      h.emit('response.replace', { text: outcome.text });
+    }
   }
 
   let finalText = outcome.text;
@@ -522,6 +843,10 @@ export async function plan(
     tokens,
   });
   await db.logAgent(conversationId, leadAgent, provider.id, model);
+
+  // Connect completed turn directly to Sakhi Brain and sync to Obsidian.
+  // A turn that may not touch the owner's history is not written into their notes.
+  if (input.privacy?.history !== false) void syncVault().catch(() => {});
 
   return { text: finalText, tokens, toolRounds: rounds };
 }

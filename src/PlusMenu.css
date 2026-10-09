@@ -176,3 +176,11 @@
   .pm-pop, .pm-chip { animation: none; }
   .pm-trigger { transition: none; }
 }
+
+/* Create Image: two-line options, and the chip that says the next message is a picture. */
+.pm-item--tall { align-items: flex-start; padding-top: 9px; padding-bottom: 9px; }
+.pm-item--tall > svg:first-child { margin-top: 2px; }
+.pm-item-text { display: flex; flex-direction: column; gap: 2px; min-width: 0; text-align: left; }
+.pm-item-text b { font-weight: 500; }
+.pm-item-text small { font-size: 11px; line-height: 1.35; opacity: 0.6; white-space: normal; }
+.pm-chip--image { border-color: rgba(176, 124, 255, 0.45); }

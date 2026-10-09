@@ -127,9 +127,10 @@ interface BlobProps {
   /** 0..1 live microphone/output amplitude. */
   level: number;
   isDark: boolean;
+  compact?: boolean;
 }
 
-const Blob: React.FC<BlobProps> = ({ level, isDark }) => {
+const Blob: React.FC<BlobProps> = ({ level, isDark, compact = false }) => {
   const mesh = useRef<THREE.Mesh>(null);
 
   const uniforms = useMemo(
@@ -185,7 +186,7 @@ const Blob: React.FC<BlobProps> = ({ level, isDark }) => {
 
   return (
     <mesh ref={mesh} scale={1.55}>
-      <icosahedronGeometry args={[2, 20]} />
+      <icosahedronGeometry args={[2, compact ? 4 : 20]} />
       <shaderMaterial
         key={isDark ? 'dark' : 'light'}
         vertexShader={vertexShader}
@@ -207,21 +208,22 @@ const Blob: React.FC<BlobProps> = ({ level, isDark }) => {
  * nested inside <Environment> drew them as the white planes that looked like
  * the orb had shattered. All the shading here comes from the fragment shader.
  */
-export const VoiceOrb: React.FC<{ level?: number; isDark?: boolean; className?: string }> = ({
+export const VoiceOrb: React.FC<{ level?: number; isDark?: boolean; className?: string; compact?: boolean }> = ({
   level = 0,
   isDark = true,
   className = '',
+  compact = false,
 }) => (
   <div className={`voice-orb ${className}`} aria-hidden="true">
     <Canvas
       camera={{ position: [0, 0, 8] }}
-      dpr={[1, 2]}
+      dpr={compact ? 1 : [1, 2]}
       gl={{ antialias: true, alpha: true }}
       // Transparent clear colour, so the orb can float over the desktop
       // rather than sitting on an opaque square.
       onCreated={({ gl }) => gl.setClearColor(0x000000, 0)}
     >
-      <Blob level={level} isDark={isDark} />
+      <Blob level={level} isDark={isDark} compact={compact} />
     </Canvas>
     {/* Fine grain over the render, which softens the banding the smooth
         gradient would otherwise show on a large flat surface. */}

@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useOutline } from './settingsStore';
 import { createPortal } from 'react-dom';
 import {
   AlertTriangle, Box, Check, ChevronDown, Eye, Key, Loader2, RefreshCw,
@@ -32,8 +33,10 @@ export default function ModelSelector({
 }: {
   onChange?: (m: ModelInfo) => void;
 }) {
+  /* The outline colours chosen in Settings → Appearance. */
+  const outline = useOutline();
   const [open, setOpen] = useState(false);
-  const [tab, setTab] = useState<ProviderId>('openrouter');
+  const [tab, setTab] = useState<ProviderId>(() => getSelected()?.provider ?? 'local');
   const [current, setCurrent] = useState<ModelInfo | null>(() => getSelected());
   const [query, setQuery] = useState('');
   const [filter, setFilter] = useState<Filter>('all');
@@ -54,6 +57,14 @@ export default function ModelSelector({
 
   const localKeys = getKeys();
 
+  useEffect(() => {
+    const selected = getSelected();
+    if (selected?.provider === 'local') {
+      const backend = selected.description?.startsWith('LM Studio') ? 'lmstudio' : 'ollama';
+      void preloadModel(backend, selected.id);
+    }
+  }, []);
+
   /* A key counts as present if EITHER store has it. The server copy is the
      one the agent loop actually uses, so it is the one that decides. */
   const keys: Partial<Record<ProviderId, string>> = { ...localKeys };
@@ -63,6 +74,8 @@ export default function ModelSelector({
 
   useEffect(() => {
     if (!open) return;
+    const cur = getSelected();
+    if (cur?.provider) setTab(cur.provider);
     void fetchBackendKeys().then(setServerKeys);
   }, [open]);
 
@@ -100,8 +113,9 @@ export default function ModelSelector({
     const q = query.trim().toLowerCase();
     let list = models.filter((m) => {
       if (q && !(`${m.name} ${m.id}`.toLowerCase().includes(q))) return false;
-      if (filter === 'free' && m.pricePer1M !== 0) return false;
-      if (filter === 'paid' && !(m.pricePer1M && m.pricePer1M > 0)) return false;
+      const isFree = m.provider === 'local' || m.pricePer1M === 0;
+      if (filter === 'free' && !isFree) return false;
+      if (filter === 'paid' && (m.provider === 'local' || !(m.pricePer1M && m.pricePer1M > 0))) return false;
       if (filter === 'vision' && !m.supportsVision) return false;
       if (filter === 'tools' && !m.supportsTools) return false;
       if (filter === 'thinking' && !m.supportsThinking) return false;
@@ -175,7 +189,8 @@ export default function ModelSelector({
       >
         <ShineBorder
           className="ms-shine"
-          shineColor={["#F9A8D4", "#FFFFFF", "#7DD3FC"]}
+          shineColor={outline ?? ["#F9A8D4", "#FFFFFF", "#7DD3FC"]}
+        style={outline ? undefined : { display: 'none' }}
           borderRadius={8}
           borderWidth={1}
           duration={12}
@@ -211,7 +226,13 @@ export default function ModelSelector({
             ),
           }))}
           value={tab}
-          onChange={(v) => { setTab(v as ProviderId); setKeyPanel(false); setKeyMsg(null); }}
+          onChange={(v) => {
+            setTab(v as ProviderId);
+            setKeyPanel(false);
+            setKeyMsg(null);
+            setFilter('all');
+            setQuery('');
+          }}
           size="sm"
           gap={4}
           radius={999}
@@ -304,22 +325,23 @@ export default function ModelSelector({
           )}
 
           {/* Mutually exclusive filters. Same control, smaller. */}
-          {tab !== 'local' && (
-            <JellyRadio
-              className="ms-filters jelly-radio--sakhi"
-              ariaLabel="Filter models"
-              items={FILTERS.map((f) => ({ value: f.id, label: f.label }))}
-              value={filter}
-              onChange={(v) => setFilter(v as Filter)}
-              size="sm"
-              gap={4}
-              radius={999}
-              chipColor="var(--bg-active)"
-              activeColor="var(--text-1)"
-              textColor="var(--text-2)"
-              activeTextColor="var(--bg-base)"
-            />
-          )}
+          <JellyRadio
+            className="ms-filters jelly-radio--sakhi"
+            ariaLabel="Filter models"
+            items={(tab === 'local' ? FILTERS.filter((f) => f.id !== 'paid') : FILTERS).map((f) => ({
+              value: f.id,
+              label: f.label,
+            }))}
+            value={filter}
+            onChange={(v) => setFilter(v as Filter)}
+            size="sm"
+            gap={4}
+            radius={999}
+            chipColor="var(--bg-active)"
+            activeColor="var(--text-1)"
+            textColor="var(--text-2)"
+            activeTextColor="var(--bg-base)"
+          />
 
           <div className="ms-list">
             {loading && (

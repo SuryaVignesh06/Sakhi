@@ -1,0 +1,145 @@
+/* The Library: a calm grid of what Sakhi has made, in the app's glass. */
+
+.lv {
+  height: 100%;
+  overflow-y: auto;
+  padding: 28px 32px 48px;
+  box-sizing: border-box;
+  color: var(--text-1, #fff);
+}
+
+.lv-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 20px;
+  flex-wrap: wrap;
+  margin-bottom: 18px;
+}
+.lv-title { margin: 0; font-size: 28px; font-weight: 600; letter-spacing: -0.02em; }
+.lv-sub { margin: 6px 0 0; font-size: 13.5px; color: var(--text-3, #8a8a92); }
+.lv-head-actions { display: flex; align-items: center; gap: 8px; }
+
+.lv-search {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 38px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid var(--wg-edge, rgba(255, 255, 255, 0.1));
+  background: var(--wg-fill, rgba(255, 255, 255, 0.04));
+  color: var(--text-3, #8a8a92);
+}
+.lv-search input { width: 220px; border: 0; outline: none; background: transparent; color: var(--text-1, #fff); font: inherit; font-size: 13.5px; }
+.lv-search:focus-within { border-color: rgba(196, 181, 253, 0.6); }
+
+.lv-icon-btn {
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border-radius: 50%;
+  border: 1px solid var(--wg-edge, rgba(255, 255, 255, 0.1));
+  background: var(--wg-fill, rgba(255, 255, 255, 0.04));
+  color: var(--text-2, #c0c0c8);
+  cursor: pointer;
+}
+.lv-icon-btn:hover { color: var(--text-1, #fff); }
+
+.lv-filters { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 22px; }
+.lv-filter {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 34px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid var(--wg-edge, rgba(255, 255, 255, 0.1));
+  background: transparent;
+  color: var(--text-2, #c0c0c8);
+  font: inherit;
+  font-size: 13px;
+  cursor: pointer;
+}
+.lv-filter span { font-size: 11.5px; color: var(--text-3, #8a8a92); }
+.lv-filter.is-on {
+  border-color: transparent;
+  background:
+    var(--wg-fill-strong, rgba(255, 255, 255, 0.08)) padding-box,
+    linear-gradient(90deg, #7dd3fc, #c4b5fd, #f9a8d4) border-box;
+  color: var(--text-1, #fff);
+}
+
+.lv-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(196px, 1fr));
+  gap: 16px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.lv-card {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: 20px;
+  border: 1px solid var(--wg-edge, rgba(255, 255, 255, 0.1));
+  background: var(--wg-fill, rgba(255, 255, 255, 0.04));
+  box-shadow: var(--wg-shadow, 0 8px 24px rgba(0, 0, 0, 0.25));
+  transition: transform 160ms ease, border-color 160ms ease;
+}
+.lv-card:hover { transform: translateY(-2px); border-color: rgba(196, 181, 253, 0.45); }
+
+.lv-preview {
+  height: 128px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  background: rgba(255, 255, 255, 0.03);
+  cursor: pointer;
+  overflow: hidden;
+}
+.lv-preview img { width: 100%; height: 100%; object-fit: cover; }
+.lv-glyph { display: grid; justify-items: center; gap: 8px; color: var(--text-2, #c0c0c8); }
+.lv-glyph b { font-size: 10.5px; font-weight: 700; letter-spacing: 0.08em; color: var(--text-3, #8a8a92); }
+.lv-card.is-pdf .lv-glyph { color: #f9a8d4; }
+.lv-card.is-document .lv-glyph, .lv-card.is-report .lv-glyph { color: #7dd3fc; }
+.lv-card.is-slides .lv-glyph { color: #fdba74; }
+.lv-card.is-sheet .lv-glyph { color: #86efac; }
+
+.lv-info { display: flex; flex-direction: column; gap: 3px; padding: 12px 14px 6px; min-width: 0; }
+.lv-name { font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.lv-meta { font-size: 12px; color: var(--text-3, #8a8a92); }
+
+.lv-actions { display: flex; gap: 6px; padding: 6px 10px 12px 14px; }
+.lv-actions button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 12px;
+  border-radius: 999px;
+  border: 1px solid var(--wg-edge, rgba(255, 255, 255, 0.1));
+  background: transparent;
+  color: var(--text-2, #c0c0c8);
+  font: inherit;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.lv-actions button:hover { color: var(--text-1, #fff); background: rgba(255, 255, 255, 0.06); }
+.lv-actions button:last-child { padding: 0 10px; margin-left: auto; }
+
+.lv-empty {
+  display: grid;
+  justify-items: center;
+  gap: 8px;
+  margin: 70px auto;
+  max-width: 420px;
+  text-align: center;
+  color: var(--text-3, #8a8a92);
+  font-size: 13.5px;
+  line-height: 1.5;
+}
+.lv-empty p { margin: 0; font-size: 15px; color: var(--text-1, #fff); }

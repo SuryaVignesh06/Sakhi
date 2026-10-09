@@ -70,6 +70,13 @@ export function useAssistantStream(opts?: {
       wsUrl: opts?.wsUrl,
       sseUrl: opts?.sseUrl,
       onEvent: (e) => {
+        /* Trust changes are not part of any one conversation. They are handed
+           to whoever is listening (security/trustApi.ts) from the socket the
+           app already has, so nothing else needs a connection of its own. */
+        if (e.type === 'trust.changed' || e.type === 'trust.auth_required') {
+          window.dispatchEvent(new CustomEvent('sakhi:trust', { detail: { type: e.type, payload: e.payload } }));
+          return;
+        }
         if (channelOf(e) === channelRef.current) dispatch(e);
       },
       onState: setConn,

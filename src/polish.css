@@ -82,7 +82,7 @@
 }
 .sknav-brand-wrap { margin-bottom: 14px !important; }
 
-/* New chat: the one action, drawn as a button rather than a destination. */
+/* New chat: standard subtle action button when inactive; chat box gradient outline only when active */
 .sknav-new {
   display: flex;
   align-items: center;
@@ -91,24 +91,58 @@
   height: 42px;
   padding: 0 14px;
   margin-bottom: 6px;
-  border: 1px solid var(--pl-line-strong);
   border-radius: 999px;
-  background: var(--pl-surface-2);
-  color: var(--pl-text-1);
+  border: 1px solid var(--pl-line-strong) !important;
+  background: var(--pl-surface-2) !important;
+  color: var(--pl-text-1) !important;
   font: inherit;
   font-size: 14px;
-  font-weight: 600;
+  font-weight: 500;
   cursor: pointer;
+  box-shadow: none !important;
   transition: background 150ms var(--ease), border-color 150ms var(--ease), transform 150ms var(--ease);
 }
-.sknav-new:hover { background: var(--pl-surface-3); }
+.sknav-new:hover {
+  background: var(--pl-surface-3) !important;
+  color: var(--pl-text-1) !important;
+}
 .sknav-new:active { transform: scale(0.98); }
+
+/* ONLY when Chat is the current active tab */
 .sknav-new.is-active {
-  background: var(--pl-text-1);
-  border-color: var(--pl-text-1);
-  color: var(--pl-surface-0);
+  background:
+    linear-gradient(var(--bg-base, #0b0b0f), var(--bg-base, #0b0b0f)) padding-box,
+    linear-gradient(135deg, #F9A8D4 0%, #FFFFFF 50%, #7DD3FC 100%) border-box !important;
+  border: 1.5px solid transparent !important;
+  color: #ffffff !important;
+  font-weight: 600;
+  box-shadow: 0 0 16px rgba(249, 168, 212, 0.18) !important;
+}
+.sknav-new.is-active:hover {
+  background:
+    linear-gradient(rgba(26, 26, 34, 0.95), rgba(26, 26, 34, 0.95)) padding-box,
+    linear-gradient(135deg, #F9A8D4 0%, #FFFFFF 50%, #7DD3FC 100%) border-box !important;
 }
 .sknav-new svg { flex: none; }
+
+:root[data-theme='light'] .sknav-new {
+  border: 1px solid var(--pl-line-strong) !important;
+  background: var(--pl-surface-2) !important;
+  color: var(--pl-text-1) !important;
+  box-shadow: none !important;
+}
+:root[data-theme='light'] .sknav-new:hover {
+  background: var(--pl-surface-3) !important;
+}
+:root[data-theme='light'] .sknav-new.is-active {
+  background:
+    linear-gradient(#ffffff, #ffffff) padding-box,
+    linear-gradient(135deg, #ec4899 0%, #a855f7 35%, #6366f1 70%, #0ea5e9 100%) border-box !important;
+  border: 1.5px solid transparent !important;
+  color: #0f172a !important;
+  font-weight: 600;
+  box-shadow: 0 0 12px rgba(99, 102, 241, 0.14) !important;
+}
 
 .sknav-section {
   padding: 14px 14px 6px;
@@ -137,12 +171,26 @@
 .sknav-item:hover { background: var(--pl-surface-2) !important; color: var(--pl-text-1) !important; }
 .sknav-item.is-active,
 .sknav-item.is-active:hover {
-  background: var(--pl-surface-3) !important;
-  color: var(--pl-text-1) !important;
-  box-shadow: inset 0 0 0 1px var(--pl-line);
+  background:
+    linear-gradient(var(--bg-base, #0b0b0f), var(--bg-base, #0b0b0f)) padding-box,
+    linear-gradient(135deg, #F9A8D4 0%, #FFFFFF 50%, #7DD3FC 100%) border-box !important;
+  border: 1.5px solid transparent !important;
+  color: #ffffff !important;
+  box-shadow: 0 0 14px rgba(249, 168, 212, 0.14) !important;
 }
 .sknav-item svg { opacity: 0.9; }
-.sknav-item.is-active svg { opacity: 1; }
+.sknav-item.is-active svg { opacity: 1; color: #ffffff !important; }
+
+:root[data-theme='light'] .sknav-item.is-active,
+:root[data-theme='light'] .sknav-item.is-active:hover {
+  background:
+    linear-gradient(#ffffff, #ffffff) padding-box,
+    linear-gradient(135deg, #ec4899 0%, #a855f7 35%, #6366f1 70%, #0ea5e9 100%) border-box !important;
+  border: 1.5px solid transparent !important;
+  color: #0f172a !important;
+  box-shadow: 0 0 12px rgba(99, 102, 241, 0.14) !important;
+}
+:root[data-theme='light'] .sknav-item.is-active svg { opacity: 1; color: #0f172a !important; }
 
 /* Account: a row of its own, with the menu's direction shown. */
 .sknav-foot { border-top: 1px solid var(--pl-line) !important; padding-top: 10px !important; }
@@ -329,20 +377,28 @@
 }
 
 /* ─── CALENDAR HEADER ─────────────────────────────────────────────────────
-   Tools on top, in the top-right corner — search, the view switch, Add
-   event. The month and its navigation sit on the row beneath, directly
-   above the grid they drive. */
+   One row at the very top: the month and its navigation on the left; the
+   view switch, search and Add event on the right. Two stacked rows left a
+   band of empty space above the grid; the grid takes that height instead.
+   It still wraps when the column is too narrow for one line. */
 
 .cal-head {
   flex-wrap: wrap !important;
-  row-gap: 12px !important;
+  align-items: center !important;
+  row-gap: 10px !important;
 }
+.cal-head-left { order: 0; flex: 0 1 auto; padding-top: 0 !important; }
 .cal-head-right {
-  order: -1;
-  flex: 1 1 100% !important;
+  order: 1;
+  flex: 1 1 auto !important;
+  flex-direction: row !important;
+  flex-wrap: wrap !important;
+  align-items: center !important;
   justify-content: flex-end !important;
+  gap: 10px !important;
 }
-.cal-head-left { order: 0; flex: 1 1 100%; }
+.cal-head-right > .cal-viewseg { order: -1; }
+.cal-root .cal-main { gap: 10px; }
 .cal-range { font-size: 24px !important; }
 .cal-search {
   flex: 0 1 240px !important;

@@ -1,13 +1,17 @@
+import { providerFetch } from './transport.js';
+import { privateBody, rememberSecret } from '../security/secrets.js';
 import {
   errorText, sseLines, ProviderUnavailable,
   type ModelInfo, type Provider, type StreamDelta, type StreamOptions, type StreamResult,
 } from './types.js';
+import { withSystemLayer } from './systemLayer.js';
+import { assertSelection } from './selection.js';
 
 const ROOT = 'https://generativelanguage.googleapis.com/v1beta';
 
 /**
  * Gemini's native API. It differs from OpenAI's in three ways that matter:
- * auth is a query parameter, the system prompt is a separate field rather than
+ * auth uses the x-goog-api-key header, the system prompt is a separate field rather than
  * a message, and roles are "user"/"model" instead of "user"/"assistant".
  */
 /**
@@ -69,6 +73,8 @@ export class GeminiProvider implements Provider {
   readonly isLocal = false;
   readonly supportsTools = true;
 
+  private modelCache?: { key: string; at: number; models: ModelInfo[] };
+
   constructor(private readonly getKey: () => string | undefined) {}
 
   async isConfigured() {
@@ -76,14 +82,15 @@ export class GeminiProvider implements Provider {
   }
 
   async listModels(): Promise<ModelInfo[]> {
-    const key = this.getKey();
+    const key = rememberSecret(this.getKey());
     if (!key) throw new ProviderUnavailable('gemini', 'No API key configured.');
 
-    const r = await fetch(`${ROOT}/models?key=${encodeURIComponent(key)}`);
+    if (this.modelCache?.key === key && Date.now() - this.modelCache.at < 60_000) return this.modelCache.models;
+    const r = await providerFetch(this.id, `${ROOT}/models`, { headers: { 'x-goog-api-key': key } });
     if (!r.ok) throw new ProviderUnavailable('gemini', await errorText(r));
     const j: any = await r.json();
 
-    return (j.models ?? [])
+    const models = (j.models ?? [])
       // The list also carries embedding and TTS models that cannot chat.
       .filter((m: any) => (m.supportedGenerationMethods ?? []).includes('generateContent'))
       .map((m: any): ModelInfo => {
@@ -97,19 +104,33 @@ export class GeminiProvider implements Provider {
           supportsThinking: /2\.5|3\./.test(id),
         };
       });
+    this.modelCache = { key, at: Date.now(), models };
+    return models;
   }
 
   async *stream(opts: StreamOptions): AsyncGenerator<StreamDelta, StreamResult, void> {
-    const key = this.getKey();
+    assertSelection(this.id, opts.model);
+    const key = rememberSecret(this.getKey());
     if (!key) throw new ProviderUnavailable('gemini', 'No API key configured.');
 
-    const system = opts.messages.find((m) => m.role === 'system');
+    const layered = withSystemLayer(opts.messages);
+    const system = layered.find((m) => m.role === 'system');
     
-    const contents = opts.messages
+    type GeminiPart =
+      | { text: string }
+      | { inlineData: { mimeType: string; data: string } }
+      | { functionCall: { name: string; args: Record<string, unknown> } }
+      | { functionResponse: { name: string; response: unknown } };
+    interface GeminiContent {
+      role: 'user' | 'model';
+      parts: GeminiPart[];
+    }
+
+    const rawContents: GeminiContent[] = layered
       .filter((m) => m.role !== 'system')
       .map((m) => {
         if (m.role === 'tool') {
-          let responseObj = { content: m.content };
+          let responseObj: unknown = { content: m.content };
           try { responseObj = JSON.parse(m.content); } catch {}
           return {
             role: 'user',
@@ -126,30 +147,52 @@ export class GeminiProvider implements Provider {
         }
         return {
           role: m.role === 'assistant' ? 'model' : 'user',
-          parts: [{ text: m.content }],
+          parts: [{ text: m.content || ' ' }, ...(m.role === 'user' ? (m.images || []).map(i => ({ inlineData: i })) : [])],
         };
       });
 
+    // Gemini API requires multi-turn requests to strictly alternate between user and model,
+    // and must begin with a user turn. Merge consecutive same-role turns and drop leading model turns.
+    const contents: GeminiContent[] = [];
+    for (const c of rawContents) {
+      if (!contents.length) {
+        if (c.role === 'model') continue;
+        contents.push(c);
+      } else {
+        const prev = contents[contents.length - 1];
+        if (prev.role === c.role) {
+          prev.parts.push(...c.parts);
+        } else {
+          contents.push(c);
+        }
+      }
+    }
+
+    if (!contents.length) {
+      contents.push({ role: 'user', parts: [{ text: 'Hello' }] });
+    }
+
     const url =
       `${ROOT}/models/${encodeURIComponent(opts.model)}:streamGenerateContent` +
-      `?alt=sse&key=${encodeURIComponent(key)}`;
+      `?alt=sse`;
 
-    const res = await fetch(url, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      signal: opts.signal,
-      body: JSON.stringify({
-        contents,
-        ...(system ? { systemInstruction: { parts: [{ text: system.content }] } } : {}),
-        ...(opts.tools?.length
-          ? { tools: [{ functionDeclarations: opts.tools.map((t) => geminiDeclaration(t.function)) }] }
-          : {}),
-        generationConfig: {
-          temperature: opts.temperature ?? 0.7,
-          ...(opts.maxTokens ? { maxOutputTokens: opts.maxTokens } : {}),
-        },
-      }),
-    });
+    let res!: Response;
+      res = await providerFetch(this.id, url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+        signal: opts.signal,
+        body: privateBody({
+          contents,
+          ...(system ? { systemInstruction: { parts: [{ text: system.content }] } } : {}),
+          ...(opts.tools?.length
+            ? { tools: [{ functionDeclarations: opts.tools.map((t) => geminiDeclaration(t.function)) }] }
+            : {}),
+          generationConfig: {
+            temperature: opts.temperature ?? 0.7,
+            maxOutputTokens: opts.maxTokens ?? 8192,
+          },
+        }),
+      });
 
     if (!res.ok) throw new ProviderUnavailable('gemini', await errorText(res));
 

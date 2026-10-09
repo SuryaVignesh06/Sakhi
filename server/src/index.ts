@@ -1,4 +1,6 @@
+import { redactSecrets } from './security/secrets.js';
 import 'dotenv/config';
+import { desktopAuthenticated, desktopLogin, publishDesktopSession, requireDesktop } from './security/localAuth.js';
 import http from 'node:http';
 import express from 'express';
 import cors from 'cors';
@@ -11,29 +13,55 @@ import { connections } from './mcp/manager.js';
 import { orchestrator } from './orchestrator/orchestrator.js';
 import { deviceBus } from './remote/bus.js';
 import { ensureWorkspace, lanAddresses } from './workspace/identity.js';
-import { authenticate } from './devices/registry.js';
+import { authenticate, hasScope } from './devices/registry.js';
+import { screenStream } from './remote/screenStream.js';
+import { screenAgent } from './remote/agent.js';
 import { drainQueue } from './remote/queue.js';
 import { broadcastPresence } from './routes/connect.js';
 import { dropLegacyActionRecords, head, prune } from './sync/log.js';
 import { browserBridge } from './browser/bridge.js';
+import { announceUnseen, startScheduler } from './scheduler/runner.js';
+
+import { screenActivityStream } from './remote/screenActivity.js';
+import { keepFullSpeed } from './system/fullSpeed.js';
+import { stopMediaMonitor } from './remote/media.js';
+import { startBrainSync } from './brain/brain.js';
+import { closeStaleGuest } from './trust/guest.js';
+import { errorHandler, guardRouter, processGuards } from './security/safeRoutes.js';
+import { trustedOrigin } from './security/localAuth.js';
+import { startLanIfPaired } from './connect/channel/service.js';
+import { tokenFrom } from './devices/registry.js';
+/* The Learning Agent registers itself as an observer of finished turns. */
+import './learning/learner.js';
 
 const PORT = Number(process.env.PORT ?? 3007);
 
 const app = express();
-/* `origin: true` reflects whatever Origin the request carried, which is what
-   lets the phone — served from http://192.168.x.x:5173 — call this API at all.
-   The server binds to the LAN by design; see the listen call below. */
-app.use(cors({ origin: true, credentials: true }));
+publishDesktopSession();
+/* A guest session belongs to the people who were in the room when the owner
+   started it. Sakhi coming back up is not the owner saying so again. */
+try { closeStaleGuest(); } catch (e) { console.warn('[trust] could not close a stale guest session:', (e as Error).message); }
+/* The API listens on this computer only — always. A paired phone does not
+   reach it directly: it goes through the encrypted channel on its own port
+   (connect/channel/lan.ts), which forwards here over loopback. So there is no
+   plaintext Sakhi API on the network, whatever is configured. */
+const BIND_HOST = '127.0.0.1';
+/* CORS is not authentication, and is no longer permissive either: only the
+   desktop's own window may read responses cross-origin. */
+app.use(cors({ origin: (origin, done) => done(null, trustedOrigin(origin)), credentials: true }));
 // Screenshots come back as data URLs, which are ~1.4x the PNG.
 app.use(express.json({ limit: '24mb' }));
+app.all('/desktop-login', express.urlencoded({ extended: false, limit: '2kb' }), desktopLogin);
 
+/* The desktop shell's feed for the screen-edge glow (electron/main.cjs). */
+app.get('/api/screen/activity', requireDesktop, screenActivityStream);
+/* Every handler's rejection goes to the error handler below rather than
+   becoming an unhandled rejection — which, in this process, ended it. */
+guardRouter(api as never);
 app.use('/api', api);
-
-// eslint-disable-next-line @typescript-eslint/no-unused-vars
-app.use((err: Error, _req: express.Request, res: express.Response, _next: express.NextFunction) => {
-  console.error('[http] unhandled:', err.message);
-  res.status(500).json({ error: err.message });
-});
+/* A controlled answer and a correlation id; the detail stays in the log. */
+app.use(errorHandler);
+void redactSecrets;
 
 const server = http.createServer(app);
 
@@ -48,7 +76,11 @@ const server = http.createServer(app);
 const wss = new WebSocketServer({ noServer: true });
 wss.on('connection', (socket) => {
   const id = hub.addWebSocket(socket);
-  hub.replayTo(id, 0);
+  /* Only a turn still in flight. Replaying the whole buffer re-rendered the
+     last finished turn on every page load — the SSE path already did this. */
+  hub.replayActiveTurn(id);
+  /* Scheduled jobs that finished while no window was open. */
+  void announceUnseen().catch(() => {});
 });
 
 /* The device channel. Separate from `hub`: that one streams one
@@ -59,6 +91,7 @@ const deviceWss = new WebSocketServer({ noServer: true });
 server.on('upgrade', async (req, socket, headSpace) => {
   const pathname = (req.url ?? '').split('?')[0];
   if (pathname === '/events') {
+    if (!desktopAuthenticated(req)) { socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n'); socket.destroy(); return; }
     wss.handleUpgrade(req, socket, headSpace, (ws) => wss.emit('connection', ws, req));
     return;
   }
@@ -67,19 +100,43 @@ server.on('upgrade', async (req, socket, headSpace) => {
     browserBridge.upgrade(req, socket, headSpace);
     return;
   }
+  /* The phone's live screen mirror — see remote/screenStream.ts. Same token
+     as the device channel, and only for a device allowed to see the screen. */
+  if (pathname === '/screen-stream') {
+    try {
+      /* The token comes from the Authorization header — set by the encrypted
+         channel when it bridges a phone's socket — and never from the URL. */
+      const token = tokenFrom(req as never);
+      const device = token
+        ? await authenticate(token)
+        : desktopAuthenticated(req)
+        ? await (await import('./devices/registry.js')).hostAsDevice()
+        : null;
+      const refuse = (status: string) => { socket.write(`HTTP/1.1 ${status}
+
+`); socket.destroy(); };
+      if (!device) return refuse('401 Unauthorized');
+      if (!hasScope(device, 'remote')) return refuse('403 Forbidden');
+      if (!screenAgent.available()) return refuse('501 Not Implemented');
+      screenStream.upgrade(req, socket, headSpace, async () => {
+        if (!token) return desktopAuthenticated(req);
+        return hasScope(await authenticate(token) ?? undefined, 'remote');
+      });
+    } catch {
+      socket.destroy();
+    }
+    return;
+  }
   if (pathname !== '/device-events') {
     socket.destroy();
     return;
   }
   try {
-    const url = new URL(req.url ?? '/', 'http://localhost');
-    const token = url.searchParams.get('token') ?? undefined;
-    const remote = req.socket.remoteAddress ?? '';
-    const loopback = remote === '::1' || remote === '127.0.0.1' || remote === '::ffff:127.0.0.1';
+    const token = tokenFrom(req as never);
 
     const device = token
       ? await authenticate(token)
-      : loopback
+      : desktopAuthenticated(req)
       ? await (await import('./devices/registry.js')).hostAsDevice()
       : null;
 
@@ -123,12 +180,15 @@ server.on('error', (err: NodeJS.ErrnoException) => {
       'Retrying every 2s; stop the other one or run `npm run dev` from the project root, which clears it.'
     );
   }
-  setTimeout(() => server.listen(PORT, '0.0.0.0'), 2000);
+  setTimeout(() => server.listen(PORT, BIND_HOST), 2000);
 });
 
-server.listen(PORT, '0.0.0.0', () => {
+server.listen(PORT, BIND_HOST, () => {
   console.log(`Sakhi backend :${PORT}`);
-  for (const ip of lanAddresses()) console.log(`  phone   http://${ip}:${PORT}`);
+  /* Out of Windows' efficiency mode: a voice turn is waiting on this process. */
+  keepFullSpeed(process.pid);
+  /* Not reachable from the network: phones use the encrypted channel, logged when it starts. */
+  void lanAddresses;
   console.log(`  events  ws://localhost:${PORT}/events`);
   console.log(`  events  http://localhost:${PORT}/api/events  (SSE)`);
   console.log(`  health  http://localhost:${PORT}/api/health`);
@@ -162,6 +222,13 @@ server.listen(PORT, '0.0.0.0', () => {
       if (dropped) console.log(`  sync    ${dropped} stale action record(s) removed from the log`);
       await prune();
       await broadcastPresence();
+      /* The network listener, only if there is a phone to listen for. */
+      await startLanIfPaired();
+      /* Needs the workspace: scheduled jobs live on its calendar. */
+      await startScheduler();
+      /* Mirrors chats, projects, notes and memories into the chosen Obsidian vault. */
+      startBrainSync();
+      console.log('  jobs    scheduler running');
     })
     .catch((e) => console.warn('[workspace] could not initialise:', (e as Error).message));
 });
@@ -169,6 +236,7 @@ server.listen(PORT, '0.0.0.0', () => {
 /* Shut down cleanly: cancel in-flight work so upstream fetches abort rather
    than being left dangling, then close the DB. */
 async function shutdown(signal: string) {
+  stopMediaMonitor();
   console.log(`\n[${signal}] shutting downâ€¦`);
   stopHeartbeat();
   stopDeviceHeartbeat();
@@ -184,8 +252,17 @@ async function shutdown(signal: string) {
   // npx-spawned server on every restart until the machine is rebooted.
   await connections.shutdown();
   await db.disconnect();
-  process.exit(0);
+  process.exit(signal === 'FAULT' ? 1 : 0);
 }
+
+/* Anything that still escapes: survive a stray rejection, shut down cleanly on
+   a real crash or a storm of failures. Exit code 1 so the shell restarts it. */
+processGuards((why) => {
+  console.error(`[process] controlled shutdown: ${why}`);
+  const force = setTimeout(() => process.exit(1), 4000);
+  force.unref?.();
+  void shutdown('FAULT').catch(() => process.exit(1));
+});
 
 process.on('SIGINT', () => void shutdown('SIGINT'));
 process.on('SIGTERM', () => void shutdown('SIGTERM'));

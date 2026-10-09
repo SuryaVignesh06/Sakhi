@@ -71,9 +71,15 @@ export interface SendResult {
   ok: boolean;
   requestId?: string;
   error?: string;
+  /**
+   * The request was not started: Sakhi needs the owner to verify first. It is
+   * being held on the backend under `pendingId`; nothing has run.
+   */
+  authRequired?: { pendingId: string; reason: string; message: string; expiresAt: number };
 }
 
 export async function sendChat(body: {
+  attachments?: { id: string; name: string; path?: string; text?: string; size?: number }[];
   message: string;
   conversationId?: string;
   provider?: string;
@@ -82,6 +88,12 @@ export async function sendChat(body: {
   projectId?: string;
   /** The composer's Deep research switch. */
   deepResearch?: boolean;
+  /** The composer's image switch: this message is a picture to make. */
+  imageMode?: 'auto' | 'draw' | 'pixel';
+  /** How the words arrived. Spoken requests are checked against the owner when Owner-only voice is on. */
+  via?: 'keyboard' | 'voice';
+  /** Spoken requests: the id the speech route returned for this utterance. */
+  utteranceId?: string;
 }): Promise<SendResult> {
   try {
     const r = await fetch(`${API_BASE}/api/chat`, {
@@ -91,6 +103,9 @@ export async function sendChat(body: {
     });
     const j = await r.json().catch(() => ({}));
     if (!r.ok) return { ok: false, error: j.error ?? `Backend returned ${r.status}.` };
+    if (j.authRequired) {
+      return { ok: true, authRequired: { pendingId: j.pendingId, reason: j.reason, message: j.message, expiresAt: j.expiresAt } };
+    }
     return { ok: true, requestId: j.requestId };
   } catch (e) {
     return {
@@ -124,17 +139,29 @@ export async function cancelChat(requestId?: string): Promise<void> {
   }).catch(() => {});
 }
 
-/** Answers a permission prompt. The loop is genuinely blocked until this lands. */
-export async function answerPermission(id: string, granted: boolean, remember = false): Promise<boolean> {
+/**
+ * Answers a permission prompt. The loop is genuinely blocked until this lands.
+ *
+ * `how` says how the answer arrived. A spoken "yes" is only taken when the
+ * backend itself can tie that voice to the owner; a card marked owner-only
+ * needs a `proof` from the PIN prompt. When the backend will not take the
+ * answer the card stays up, and `needsOwner` says why.
+ */
+export async function answerPermission(
+  id: string, granted: boolean, remember = false,
+  how: { via?: 'click' | 'voice'; utteranceId?: string; said?: string; proof?: string } = {}
+): Promise<{ ok: boolean; needsOwner?: boolean; error?: string }> {
   try {
     const r = await fetch(`${API_BASE}/api/chat/permission`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id, granted, remember }),
+      body: JSON.stringify({ id, granted, remember, ...how }),
     });
-    return r.ok;
+    if (r.ok) return { ok: true };
+    const j = await r.json().catch(() => ({}));
+    return { ok: false, needsOwner: j.needsOwner === true, error: j.error };
   } catch {
-    return false;
+    return { ok: false };
   }
 }
 
@@ -188,6 +215,7 @@ export async function preloadModel(provider: string, model: string): Promise<voi
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ model }),
+      signal: AbortSignal.timeout(4000),
     });
   } catch {
     /* Backend down or provider unknown — the turn will just load on demand. */
@@ -647,7 +675,7 @@ export interface ProjectAnalytics {
     archived: number;
     /** Null when there is no prior window to compare against. */
     delta: number | null;
-    /** Always null: Project carries no status field. See FINDINGS.md OBS-1. */
+    /** Always null: Project carries no status field. See docs/notes/FINDINGS.md OBS-1. */
     pending: null;
   };
   tasks: {
@@ -775,7 +803,8 @@ export async function fetchVideoSuggestions(
     for (const m of prior) qs.append('ctx', m);
 
     const r = await fetch(`${API_BASE}/api/videos/suggest?${qs}`, {
-      signal: signal ?? AbortSignal.timeout(9000),
+      /* The backend may ask a model first (up to 8s) before searching. */
+      signal: signal ?? AbortSignal.timeout(16000),
     });
     if (!r.ok) return NO_VIDEOS;
     return (await r.json()) as VideoSuggestion;
@@ -1007,3 +1036,112 @@ export async function deleteProjectMemory(projectId: string, memoryId: string): 
     return false;
   }
 }
+
+/* ─── SECURE GATEWAY ──────────────────────────────────────────────────
+   The security log, the policy and the PS-54 demonstration. The backend
+   answers these only to this computer; nothing here leaves it. */
+
+export interface SecurityEntry {
+  requestId: string;
+  at: string;
+  lastAt: string;
+  principal: { kind: string; id: string; label: string };
+  agent: string | null;
+  origin: string;
+  surface: string;
+  tool: string;
+  operation: string;
+  resources: string[];
+  args: Record<string, string>;
+  risk: string;
+  effect: string;
+  decision: string | null;
+  reasonCode: string | null;
+  message: string;
+  ruleId: string | null;
+  policyVersion: number;
+  approval: string;
+  state: string;
+  durationMs?: number;
+  errorCategory?: string;
+  timeline: { at: string; state: string; message: string; approval: string; decision: string | null; reasonCode: string | null }[];
+}
+
+export interface SecurityCounts { total: number; allowed: number; denied: number; approval: number; failed: number }
+
+export interface SecurityStatus {
+  enforcing: boolean;
+  policyVersion: number;
+  policyUpdatedAt: string;
+  autonomy: string;
+  autoApproveMediumRisk: boolean;
+  counts: SecurityCounts;
+  pendingApprovals: number;
+  sessionGrants: { key: string; label: string; since: number }[];
+  audit: { directory: string; storageError: string | null; localOnly: boolean };
+}
+
+export interface SecurityPolicy {
+  version: number;
+  updatedAt: string;
+  outsideScope: 'ask' | 'deny';
+  approvedRoots: string[];
+  restrictedPaths: string[];
+  overrides: Record<string, 'ask' | 'deny' | 'allow'>;
+  agents: Record<string, { denyTools: string[] }>;
+  connectors: Record<string, { mode: 'ask' | 'trust-reads' | 'blocked' }>;
+  scheduled: { allowControl: boolean; allowWrites: boolean; allowCommit: boolean };
+  approvalTtlSeconds: number;
+}
+
+export interface SecurityPolicyView {
+  policy: SecurityPolicy;
+  operations: { key: string; tool: string; operation: string; effect: string; risk: string; does: string; loosenable: boolean }[];
+  agents: { id: string; title: string; tools: string[] | '*'; connectionTools: boolean }[];
+  connectedTools: { name: string; title: string; connectionId: string }[];
+}
+
+export interface DemoStep {
+  label: string; tool: string; operation: string; target: string;
+  decision: string; reasonCode: string; message: string; risk: string; requestId: string;
+  executorRan: boolean; output?: string; fixtureUnchanged?: boolean;
+}
+
+export interface DemoState {
+  root: string;
+  scenarios: { id: string; title: string; expects: string }[];
+  fixtures: { path: string; present: boolean }[];
+  pendingApproval: { id: string; startedAt: number } | null;
+  awaiting: boolean;
+  lastApprovalResult: DemoStep[] | null;
+}
+
+async function sec<T>(path: string, init?: RequestInit): Promise<T> {
+  const r = await fetch(`${API_BASE}/api/security${path}`, {
+    ...init,
+    headers: { 'Content-Type': 'application/json', ...(init?.headers ?? {}) },
+  });
+  const body = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error((body as { error?: string }).error ?? `Request failed (${r.status})`);
+  return body as T;
+}
+
+export const security = {
+  status: () => sec<SecurityStatus>('/status'),
+  audit: (query: Record<string, string | number | undefined> = {}) => {
+    const qs = Object.entries(query).filter(([, v]) => v !== undefined && v !== '')
+      .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`).join('&');
+    return sec<{ entries: SecurityEntry[]; total: number; facets: { agents: string[]; tools: string[]; total: number }; counts: SecurityCounts }>(
+      `/audit${qs ? `?${qs}` : ''}`);
+  },
+  verify: () => sec<{ ok: boolean; checked: number; brokenAt?: { file: string; seq: number } }>('/audit/verify'),
+  policy: () => sec<SecurityPolicyView>('/policy'),
+  updatePolicy: (patch: Record<string, unknown>) =>
+    sec<{ policy: SecurityPolicy; changes: string[] }>('/policy', { method: 'POST', body: JSON.stringify(patch) }),
+  revokeGrant: (key: string) =>
+    sec<{ ok: boolean; grants: SecurityStatus['sessionGrants'] }>('/grants/revoke', { method: 'POST', body: JSON.stringify({ key }) }),
+  demo: () => sec<DemoState>('/demo'),
+  demoRun: (scenario: string) =>
+    sec<{ id: string; steps: DemoStep[]; awaitingApproval?: boolean; state: DemoState }>('/demo/run', { method: 'POST', body: JSON.stringify({ scenario }) }),
+  demoReset: () => sec<{ root: string; files: string[]; state: DemoState }>('/demo/reset', { method: 'POST' }),
+};

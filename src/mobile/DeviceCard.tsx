@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import {
   Monitor, Lock, Unlock, Moon, RotateCcw, Power, Cpu, HardDrive,
   BatteryCharging, Battery, RefreshCw, X, AlertTriangle, MonitorPlay,
-  Fingerprint, KeyRound, Hash,
+  Fingerprint, Hash, ScanFace,
 } from 'lucide-react';
 import { connect, ApiError, type PowerOperation, type RemoteAction, type UnlockMethod } from '../connect/api';
 import { biometric } from './biometric';
@@ -71,15 +71,18 @@ const ACTION_FOR: Record<PowerOperation, string> = {
 };
 
 /**
- * How the phone can sign the laptop in.
+ * How the phone can sign the laptop in: face, fingerprint or PIN — the same
+ * three Windows Hello offers at the keyboard.
  *
- * The laptop has three: fingerprint, PIN, password. The phone offers the same
- * three. PIN and password are typed here and sent once. Fingerprint is the
- * phone's own sensor releasing a PIN or password it keeps in its secure store
- * — the laptop's reader cannot be pressed from a distance, so the phone's
- * stands in for it. The first fingerprint use asks which credential to keep.
+ * The PIN is typed here and sent once. It may hold letters and symbols
+ * (Windows' "Include letters and symbols"), so the field is a full keyboard.
+ * Face and fingerprint are the phone's own biometric releasing the PIN it
+ * keeps in its secure store — the laptop's camera and reader cannot be used
+ * from a distance, so the phone's stand in for them. The first use asks for
+ * the PIN once to keep behind the biometric.
  */
-type UnlockWay = 'fingerprint' | 'pin' | 'password';
+type UnlockWay = 'face' | 'fingerprint' | 'pin';
+const isBio = (w: UnlockWay | null) => w === 'face' || w === 'fingerprint';
 
 export function DeviceCard({ desktopId, desktopName, onMirror }: { desktopId: string; desktopName: string; onMirror?: () => void }) {
   const { status, state, inferredFrom, reachable, loading, refresh } = useDeviceStatus(true);
@@ -131,8 +134,8 @@ export function DeviceCard({ desktopId, desktopName, onMirror }: { desktopId: st
     }
   };
 
-  /* Fingerprint: release what the phone keeps, or — the first time — keep it. */
-  const fingerprintUnlock = async () => {
+  /* Face / fingerprint: release what the phone keeps, or — the first time — keep it. */
+  const fingerprintUnlock = async (way: UnlockWay = 'fingerprint') => {
     if (unlocking) return;
     setUnlockErr(null);
     try {
@@ -144,7 +147,8 @@ export function DeviceCard({ desktopId, desktopName, onMirror }: { desktopId: st
            the next fingerprint tap re-asks rather than failing forever. */
         if (!r.ok && r.code === 'rejected') { await biometric.forget(desktopId); setBio((b) => (b ? { ...b, saved: false } : b)); }
       } else {
-        setUnlockWay('fingerprint');
+        setUnlockWay(way);
+        setEnrolling('pin');
       }
     } catch (e) {
       setUnlockErr({ message: (e as Error).message || 'Fingerprint check was cancelled.' });
@@ -171,7 +175,7 @@ export function DeviceCard({ desktopId, desktopName, onMirror }: { desktopId: st
   };
 
   useEffect(() => {
-    if (showUnlock && unlockWay === 'fingerprint' && bio?.saved) void fingerprintUnlock();
+    if (showUnlock && isBio(unlockWay) && bio?.saved) void fingerprintUnlock(unlockWay!);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [showUnlock, unlockWay]);
 
@@ -183,8 +187,8 @@ export function DeviceCard({ desktopId, desktopName, onMirror }: { desktopId: st
 
   const doUnlock = async () => {
     if (!unlockPw || unlocking) return;
-    if (unlockWay === 'fingerprint') return enrollAndUnlock();
-    await submit(unlockWay === 'pin' ? 'pin' : 'password', unlockPw);
+    if (isBio(unlockWay)) return enrollAndUnlock();
+    await submit('pin', unlockPw);
   };
 
   const capabilities = status?.power?.capabilities ?? [];
@@ -387,7 +391,7 @@ export function DeviceCard({ desktopId, desktopName, onMirror }: { desktopId: st
               without locking it. */}
           <p className="mb-device-fine">
             {state === 'locked'
-              ? 'Your computer is locked. Unlock it here with your fingerprint, PIN or password (needs the one-time unlock helper installed on the computer), or use Mirror & control.'
+              ? 'Your computer is locked. Unlock it here with your face, fingerprint or PIN (needs the one-time unlock helper installed on the computer), or use Mirror & control.'
               : 'Sleep is one-way from here — Windows only wakes at the machine. Locking can be undone with Unlock if the unlock helper is installed; otherwise use Mirror & control to keep working remotely.'}
           </p>
         </>
@@ -445,30 +449,32 @@ export function DeviceCard({ desktopId, desktopName, onMirror }: { desktopId: st
                 <h3>Unlock {desktopName}</h3>
                 <p>Sign in the same three ways as at the keyboard.</p>
                 <div className="mb-unlock-ways">
-                  <button
-                    type="button"
-                    className="mb-unlock-way"
-                    onClick={() => { if (bio?.available) { setUnlockWay('fingerprint'); void fingerprintUnlock(); } }}
-                    disabled={!bio?.available || unlocking}
-                    aria-disabled={!bio?.available}
-                  >
-                    <Fingerprint size={20} strokeWidth={1.5} />
-                    <span>Fingerprint</span>
-                    <small>
-                      {bio === null ? 'Checking…'
-                        : !bio.available ? (bio.reason ?? 'Not available on this phone')
-                        : bio.saved ? 'Touch the sensor to sign in' : 'Set up once with your PIN or password'}
-                    </small>
-                  </button>
+                  {([
+                    ['face', ScanFace, 'Face'],
+                    ['fingerprint', Fingerprint, 'Fingerprint'],
+                  ] as const).map(([way, Icon, label]) => (
+                    <button
+                      key={way}
+                      type="button"
+                      className="mb-unlock-way"
+                      onClick={() => { if (bio?.available) { setUnlockWay(way); void fingerprintUnlock(way); } }}
+                      disabled={!bio?.available || unlocking}
+                      aria-disabled={!bio?.available}
+                    >
+                      <Icon size={20} strokeWidth={1.5} />
+                      <span>{label}</span>
+                      <small>
+                        {bio === null ? 'Checking…'
+                          : !bio.available ? (bio.reason ?? 'Not available on this phone')
+                          : bio.saved ? (way === 'face' ? 'Look at your phone to sign in' : 'Touch the sensor to sign in')
+                          : 'Set up once with your PIN'}
+                      </small>
+                    </button>
+                  ))}
                   <button type="button" className="mb-unlock-way" onClick={() => { setUnlockPw(''); setUnlockErr(null); setUnlockWay('pin'); }} disabled={unlocking}>
                     <Hash size={20} strokeWidth={1.5} />
                     <span>PIN</span>
-                    <small>Your Windows Hello PIN</small>
-                  </button>
-                  <button type="button" className="mb-unlock-way" onClick={() => { setUnlockPw(''); setUnlockErr(null); setUnlockWay('password'); }} disabled={unlocking}>
-                    <KeyRound size={20} strokeWidth={1.5} />
-                    <span>Password</span>
-                    <small>Your account password</small>
+                    <small>Letters, numbers and symbols</small>
                   </button>
                 </div>
                 {unlockErr && unlockErr.code !== 'needs_helper' ? (
@@ -481,58 +487,39 @@ export function DeviceCard({ desktopId, desktopName, onMirror }: { desktopId: st
                   ) : null}
                 </div>
               </>
-            ) : unlockWay === 'fingerprint' && bio?.saved ? (
+            ) : isBio(unlockWay) && bio?.saved ? (
               <>
                 <h3>Unlock {desktopName}</h3>
-                <p>{unlocking ? 'Signing in on your computer…' : 'Confirm your fingerprint on this phone.'}</p>
+                <p>{unlocking ? 'Signing in on your computer…' : unlockWay === 'face' ? 'Look at this phone to confirm it is you.' : 'Confirm your fingerprint on this phone.'}</p>
                 {unlockErr && unlockErr.code !== 'needs_helper' ? (
                   <p className="mb-device-why" style={{ color: 'var(--danger, #ff6b6b)' }}>{unlockErr.message}</p>
                 ) : null}
                 <div className="mb-sheet-actions">
                   <button type="button" onClick={() => setUnlockWay(null)} disabled={unlocking}>Back</button>
-                  <button type="button" className="is-danger" onClick={() => void fingerprintUnlock()} disabled={unlocking}>Try again</button>
-                </div>
-              </>
-            ) : unlockWay === 'fingerprint' && !enrolling ? (
-              <>
-                <h3>Set up fingerprint unlock</h3>
-                <p>
-                  Your phone will keep one credential behind its fingerprint and
-                  type it on the computer for you. It stays in this phone’s secure
-                  storage — it is never saved on the computer or on Sakhi.
-                </p>
-                <div className="mb-unlock-ways is-two">
-                  <button type="button" className="mb-unlock-way" onClick={() => { setUnlockPw(''); setEnrolling('pin'); }}>
-                    <Hash size={20} strokeWidth={1.5} /><span>Keep my PIN</span>
-                  </button>
-                  <button type="button" className="mb-unlock-way" onClick={() => { setUnlockPw(''); setEnrolling('password'); }}>
-                    <KeyRound size={20} strokeWidth={1.5} /><span>Keep my password</span>
-                  </button>
-                </div>
-                <div className="mb-sheet-actions">
-                  <button type="button" onClick={() => setUnlockWay(null)}>Back</button>
+                  <button type="button" className="is-danger" onClick={() => void fingerprintUnlock(unlockWay!)} disabled={unlocking}>Try again</button>
                 </div>
               </>
             ) : (
               <>
-                <h3>{unlockWay === 'fingerprint' ? 'Set up fingerprint unlock' : `Unlock ${desktopName}`}</h3>
+                <h3>{isBio(unlockWay) ? `Set up ${unlockWay === 'face' ? 'face' : 'fingerprint'} unlock` : `Unlock ${desktopName}`}</h3>
                 <p>
-                  {(unlockWay === 'fingerprint' ? enrolling : unlockWay) === 'pin'
-                    ? 'Enter your Windows Hello PIN.'
-                    : 'Enter your Windows sign-in password.'}{' '}
-                  {unlockWay === 'fingerprint'
-                    ? 'You’ll confirm your fingerprint, then it signs you in and is kept for next time.'
+                  Enter your Windows Hello PIN — letters, numbers and symbols all work.{' '}
+                  {isBio(unlockWay)
+                    ? 'You’ll confirm it is you on this phone, then it signs you in and is kept for next time.'
                     : 'It’s sent straight to your computer to sign in and is never saved.'}
                 </p>
                 <input
                   className="mb-screen-type"
                   type="password"
-                  inputMode={(unlockWay === 'fingerprint' ? enrolling : unlockWay) === 'pin' ? 'numeric' : 'text'}
+                  inputMode="text"
+                  autoCapitalize="off"
+                  autoCorrect="off"
+                  spellCheck={false}
                   value={unlockPw}
                   onChange={(e) => setUnlockPw(e.currentTarget.value)}
                   onKeyDown={(e) => { if (e.key === 'Enter') void doUnlock(); }}
-                  placeholder={(unlockWay === 'fingerprint' ? enrolling : unlockWay) === 'pin' ? 'PIN' : 'Sign-in password'}
-                  autoComplete={(unlockWay === 'fingerprint' ? enrolling : unlockWay) === 'pin' ? 'one-time-code' : 'current-password'}
+                  placeholder="PIN"
+                  autoComplete="current-password"
                   autoFocus
                   disabled={unlocking}
                 />
@@ -547,7 +534,7 @@ export function DeviceCard({ desktopId, desktopName, onMirror }: { desktopId: st
                     onClick={() => void doUnlock()}
                     disabled={!unlockPw || unlocking}
                   >
-                    {unlocking ? 'Unlocking…' : unlockWay === 'fingerprint' ? 'Save & unlock' : 'Unlock'}
+                    {unlocking ? 'Unlocking…' : isBio(unlockWay) ? 'Save & unlock' : 'Unlock'}
                   </button>
                 </div>
               </>

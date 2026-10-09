@@ -1,7 +1,11 @@
+import { providerFetch } from './transport.js';
+import { privateBody, rememberSecret } from '../security/secrets.js';
 import {
   errorText, sseLines, ProviderUnavailable,
   type ModelInfo, type Provider, type StreamDelta, type StreamOptions, type StreamResult,
 } from './types.js';
+import { withSystemLayer } from './systemLayer.js';
+import { assertSelection } from './selection.js';
 
 const ROOT = 'https://api.anthropic.com/v1';
 const VERSION = '2023-06-01';
@@ -26,7 +30,7 @@ export class AnthropicProvider implements Provider {
   private headers(): Record<string, string> {
     return {
       'Content-Type': 'application/json',
-      'x-api-key': this.getKey() ?? '',
+      'x-api-key': rememberSecret(this.getKey()) ?? '',
       'anthropic-version': VERSION,
     };
   }
@@ -34,7 +38,7 @@ export class AnthropicProvider implements Provider {
   async listModels(): Promise<ModelInfo[]> {
     if (!this.getKey()) throw new ProviderUnavailable('anthropic', 'No API key configured.');
 
-    const r = await fetch(`${ROOT}/models?limit=100`, { headers: this.headers() });
+    const r = await providerFetch(this.id, `${ROOT}/models?limit=100`, { headers: this.headers() });
     if (!r.ok) throw new ProviderUnavailable('anthropic', await errorText(r));
     const j: any = await r.json();
 
@@ -50,18 +54,44 @@ export class AnthropicProvider implements Provider {
   }
 
   async *stream(opts: StreamOptions): AsyncGenerator<StreamDelta, StreamResult, void> {
+    assertSelection(this.id, opts.model);
     if (!this.getKey()) throw new ProviderUnavailable('anthropic', 'No API key configured.');
 
-    const system = opts.messages.find((m) => m.role === 'system');
-    const messages = opts.messages
+    const layered = withSystemLayer(opts.messages);
+    const system = layered.find((m) => m.role === 'system');
+    type Block = { type: 'text'; text: string } | { type: 'image'; source: { type: 'base64'; media_type: string; data: string } };
+    const blocks = (content: string | Block[]): Block[] => typeof content === 'string' ? [{ type: 'text', text: content }] : content;
+    const rawMessages = layered
       .filter((m) => m.role !== 'system')
-      .map((m) => ({ role: m.role, content: m.content }));
+      .map((m): { role: 'assistant' | 'user'; content: string | Block[] } => ({ role: m.role === 'assistant' ? 'assistant' : 'user',
+        content: m.role === 'user' && m.images?.length ? [...m.images.map(i => ({ type: 'image' as const, source: { type: 'base64' as const, media_type: i.mimeType, data: i.data } })), { type: 'text', text: m.content || ' ' }] : m.content || ' ' }));
 
-    const res = await fetch(`${ROOT}/messages`, {
+    // Anthropic API requires messages to strictly alternate roles and start with user
+    const messages: typeof rawMessages = [];
+    for (const m of rawMessages) {
+      if (!messages.length) {
+        if (m.role === 'assistant') continue;
+        messages.push({ ...m });
+      } else {
+        const prev = messages[messages.length - 1];
+        if (prev.role === m.role) {
+          prev.content = typeof prev.content === 'string' && typeof m.content === 'string'
+            ? `${prev.content}\n\n${m.content}`.trim() : [...blocks(prev.content), ...blocks(m.content)];
+        } else {
+          messages.push({ ...m });
+        }
+      }
+    }
+
+    if (!messages.length) {
+      messages.push({ role: 'user', content: 'Hello' });
+    }
+
+    const res = await providerFetch(this.id, `${ROOT}/messages`, {
       method: 'POST',
       headers: this.headers(),
       signal: opts.signal,
-      body: JSON.stringify({
+      body: privateBody({
         model: opts.model,
         messages,
         ...(system ? { system: system.content } : {}),

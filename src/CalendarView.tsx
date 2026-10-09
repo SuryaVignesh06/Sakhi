@@ -5,6 +5,10 @@ import {
 } from 'lucide-react';
 
 import JellyRadio from './components/ui/JellyRadio';
+import { useSharedWorkspace } from './connect/WorkspaceContext';
+import {
+  calItemsFromWorkspace, migrateLocalCalendar, removeCalItem, saveCalItem, useWorkspaceMeta,
+} from './workspaceBridge';
 import './CalendarView.css';
 import SpringCheck from './components/reactbits/SpringCheck';
 
@@ -52,12 +56,14 @@ export interface CategoryDef {
 }
 
 const CATEGORIES: CategoryDef[] = [
-  { id: 'coding',   label: 'Coding',     edge: '#888888', tint: 'rgba(136, 136, 136, 0.16)' },
-  { id: 'study',    label: 'Study',      edge: '#828282', tint: 'rgba(130, 130, 130, 0.16)' },
-  { id: 'meetings', label: 'Meetings',   edge: '#ADADAD', tint: 'rgba(173, 173, 173, 0.15)' },
-  { id: 'personal', label: 'Personal',   edge: '#A2A2A2', tint: 'rgba(162, 162, 162, 0.15)' },
-  { id: 'health',   label: 'Health',     edge: '#8E8E8E', tint: 'rgba(142, 142, 142, 0.15)' },
-  { id: 'admin',    label: 'Admin',      edge: '#A5A5A5', tint: 'rgba(165, 165, 165, 0.15)' },
+  /* A colour per category, so a glance at the week says what kind of week
+     it is. Tints stay light enough that the title reads in both themes. */
+  { id: 'coding',   label: 'Coding',     edge: '#3B82F6', tint: 'rgba(59, 130, 246, 0.18)' },
+  { id: 'study',    label: 'Study',      edge: '#8B5CF6', tint: 'rgba(139, 92, 246, 0.18)' },
+  { id: 'meetings', label: 'Meetings',   edge: '#F59E0B', tint: 'rgba(245, 158, 11, 0.20)' },
+  { id: 'personal', label: 'Personal',   edge: '#EC4899', tint: 'rgba(236, 72, 153, 0.17)' },
+  { id: 'health',   label: 'Health',     edge: '#10B981', tint: 'rgba(16, 185, 129, 0.18)' },
+  { id: 'admin',    label: 'Admin',      edge: '#64748B', tint: 'rgba(100, 116, 139, 0.18)' },
 ];
 
 const catOf = (id: string) => CATEGORIES.find(c => c.id === id) ?? CATEGORIES[CATEGORIES.length - 1];
@@ -78,7 +84,6 @@ const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
 const HOUR_H = 62;
 const OPEN_AT_HOUR = 8;
 
-const STORE_KEY = 'sakhi.calendar.v2';
 
 /* ─── DATE HELPERS ────────────────────────────────────────────────── */
 
@@ -154,45 +159,6 @@ const clockLabel = (mins: number) => {
 };
 
 const hoursLabel = (mins: number) => `${Math.floor(mins / 60)}h${pad(mins % 60)}`;
-
-/* ─── SEED ────────────────────────────────────────────────────────────
-   Anchored to the running week rather than to a fixed month, so the page
-   is never a museum of somebody else's January. */
-
-function seed(): CalItem[] {
-  const mon = startOfWeek(new Date());
-  const on = (offset: number) => iso(addDays(mon, offset));
-  const base = { allDay: false, status: 'Upcoming' as Status, subtasks: [] as Subtask[] };
-
-  return [
-    { ...base, id: 's1', title: 'Morning standup', date: on(0), start: 9 * 60 + 30, duration: 30, kind: 'Meeting', category: 'meetings', priority: 'Medium' },
-    { ...base, id: 's2', title: 'Ship calendar rewrite', date: on(0), start: 11 * 60, duration: 150, kind: 'Task', category: 'coding', priority: 'Urgent', notes: 'Week / month / year views, then the task drawer.' ,
-      subtasks: [
-        { id: 's2a', title: 'Week grid with overlap layout', done: true },
-        { id: 's2b', title: 'Month + year views', done: false },
-      ] },
-    { ...base, id: 's3', title: 'Product design course', date: on(1), start: 9 * 60 + 30, duration: 150, kind: 'Event', category: 'study', priority: 'Low' },
-    { ...base, id: 's4', title: 'Conversational interview', date: on(1), start: 12 * 60 + 30, duration: 90, kind: 'Meeting', category: 'personal', priority: 'Medium', location: 'Room 2' },
-    { ...base, id: 's5', title: 'Usability testing', date: on(3), start: 9 * 60, duration: 120, kind: 'Meeting', category: 'study', priority: 'High', location: 'Lab' },
-    { ...base, id: 's6', title: 'App design review', date: on(2), start: 13 * 60, duration: 150, kind: 'Event', category: 'meetings', priority: 'Medium' },
-    { ...base, id: 's7', title: 'Frontend development', date: on(4), start: 10 * 60, duration: 180, kind: 'Task', category: 'coding', priority: 'High' },
-    { ...base, id: 's8', title: 'Pay the internet bill', date: on(2), start: 0, duration: 30, kind: 'Reminder', category: 'admin', priority: 'Low', allDay: true },
-    { ...base, id: 's9', title: 'Gym — legs', date: on(5), start: 8 * 60, duration: 60, kind: 'Event', category: 'health', priority: 'Low' },
-    { ...base, id: 's10', title: 'Submit the report', date: on(4), start: 17 * 60, duration: 30, kind: 'Deadline', category: 'admin', priority: 'Urgent' },
-  ];
-}
-
-function load(): CalItem[] {
-  try {
-    const raw = localStorage.getItem(STORE_KEY);
-    if (!raw) return seed();
-    const parsed = JSON.parse(raw);
-    if (Array.isArray(parsed) && parsed.length) {
-      return parsed.map((p: CalItem) => ({ ...p, subtasks: p.subtasks ?? [] }));
-    }
-  } catch { /* fall through to the seed */ }
-  return seed();
-}
 
 /* ─── OVERLAP LAYOUT ──────────────────────────────────────────────────
    Events that share a slot split the column between them. Without this,
@@ -304,7 +270,13 @@ function MiniMonth({
 /* ─── COMPONENT ───────────────────────────────────────────────────── */
 
 export default function CalendarView({ initialView }: { initialView?: ViewMode } = {}) {
-  const [items, setItems] = useState<CalItem[]>(load);
+  /* The calendar is the shared workspace: tasks with a time and events, the
+     same rows the Planner, the chat and the phone read and write. */
+  const ws = useSharedWorkspace();
+  const meta = useWorkspaceMeta();
+  const items = useMemo(() => calItemsFromWorkspace(ws, meta), [ws?.tasks, ws?.events, meta]);
+  const [syncError, setSyncError] = useState<string | null>(null);
+  useEffect(() => { void migrateLocalCalendar(ws); }, [ws?.ready]);
   const [view, setView] = useState<ViewMode>(initialView ?? 'Week');
   const [anchor, setAnchor] = useState<Date>(() => new Date());
   const [query, setQuery] = useState('');
@@ -323,9 +295,6 @@ export default function CalendarView({ initialView }: { initialView?: ViewMode }
 
   useEffect(() => { if (initialView) setView(initialView); }, [initialView]);
 
-  useEffect(() => {
-    try { localStorage.setItem(STORE_KEY, JSON.stringify(items)); } catch { /* quota — the page still works */ }
-  }, [items]);
 
   /* Minute resolution is all the "now" line needs, and it avoids a 1s timer. */
   const [now, setNow] = useState(() => new Date());
@@ -404,22 +373,24 @@ export default function CalendarView({ initialView }: { initialView?: ViewMode }
   }, [view, anchor, weekDays]);
 
   /* ── mutation ── */
+  const fail = (e: unknown) => setSyncError((e as Error)?.message ?? 'Could not save to your workspace.');
+
   const upsert = useCallback((next: CalItem) => {
-    setItems(prev => (prev.some(p => p.id === next.id)
-      ? prev.map(p => (p.id === next.id ? next : p))
-      : [...prev, next]));
-  }, []);
+    setSyncError(null);
+    saveCalItem(ws, next).catch(fail);
+  }, [ws]);
 
   const remove = useCallback((id: string) => {
-    setItems(prev => prev.filter(p => p.id !== id));
+    setSyncError(null);
+    removeCalItem(ws, { id }).catch(fail);
     setEditing(cur => (cur && cur.id === id ? null : cur));
-  }, []);
+  }, [ws]);
 
   const toggleDone = useCallback((id: string) => {
-    setItems(prev => prev.map(p => (
-      p.id === id ? { ...p, status: p.status === 'Completed' ? 'Upcoming' : 'Completed' } : p
-    )));
-  }, []);
+    const it = items.find(p => p.id === id);
+    if (!it) return;
+    upsert({ ...it, status: it.status === 'Completed' ? 'Upcoming' : 'Completed' });
+  }, [items, upsert]);
 
   const draft = useCallback((date: Date, start: number, kind: Kind = 'Task'): CalItem => ({
     id: `c${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
@@ -552,7 +523,7 @@ export default function CalendarView({ initialView }: { initialView?: ViewMode }
       <button
         key={it.id}
         className={`cal-ev ${done ? 'cal-ev--done' : ''}`}
-        style={{ top, height, width, left, background: c.tint, borderLeftColor: c.edge }}
+        style={{ top, height, width, left, background: c.tint, borderColor: c.edge }}
         onClick={e => { e.stopPropagation(); openExisting(it); }}
         title={`${it.title} · ${clockLabel(it.start)}–${clockLabel(it.start + it.duration)}`}
       >
@@ -587,6 +558,12 @@ export default function CalendarView({ initialView }: { initialView?: ViewMode }
 
   return (
     <div className="cal-root">
+      {syncError ? (
+        <div className="cal-sync-error" role="alert">
+          <AlertTriangle size={14} /> {syncError}
+          <button type="button" onClick={() => setSyncError(null)} aria-label="Dismiss"><X size={13} /></button>
+        </div>
+      ) : null}
       {/* ── LEFT RAIL ── */}
       <aside className="cal-rail">
         <MiniMonth anchor={anchor} selected={anchor} itemsByDate={byDate} onPick={d => setAnchor(d)} />
@@ -712,30 +689,12 @@ export default function CalendarView({ initialView }: { initialView?: ViewMode }
 
       {/* ── MAIN ── */}
       <main className="cal-main">
-        <header className="cal-head">
-          <div className="cal-head-left">
+        {/* Two rows. The month with search and Add event; beneath it, the
+            navigation on the left and the view switch on the right. */}
+        <header className="cal-head cal-head--rows">
+          <div className="cal-head-row">
             <h1 className="cal-range">{MONTHS[anchor.getMonth()]} {anchor.getFullYear()}</h1>
 
-            <button className="cal-todaybtn" onClick={() => setAnchor(new Date())} title="Jump to today (T)">
-              Today
-            </button>
-
-            <div className="cal-arrows">
-              <button onClick={() => step(-1)} aria-label="Previous" title="Previous (←)">
-                <ChevronLeft size={18} strokeWidth={2.2} />
-              </button>
-              <button onClick={() => step(1)} aria-label="Next" title="Next (→)">
-                <ChevronRight size={18} strokeWidth={2.2} />
-              </button>
-            </div>
-
-            {(view === 'Week' || view === 'Day' || view === 'Agenda') && (
-              <span className="cal-weekpill">Week {isoWeek(view === 'Day' ? anchor : weekStart)}</span>
-            )}
-          </div>
-
-          <div className="cal-head-right">
-            {/* Search beside Add event; the view switcher sits under them. */}
             <div className="cal-head-actions">
               <div className="cal-search">
                 <Search size={15} strokeWidth={1.9} />
@@ -752,19 +711,28 @@ export default function CalendarView({ initialView }: { initialView?: ViewMode }
                 <Plus size={16} strokeWidth={2} /> Add event
               </button>
             </div>
+          </div>
 
-            {/* Day / week / month / year / agenda.
+          <div className="cal-head-row">
+            <div className="cal-head-nav">
+              <button className="cal-todaybtn" onClick={() => setAnchor(new Date())} title="Jump to today (T)">
+                Today
+              </button>
 
-                Was five buttons in a segmented pill. JellyRadio is the same
-                control with the selection given weight: the chosen chip
-                swells, its neighbours barge out of the way, and the springs
-                settle with a stagger that runs outwards from whatever was
-                picked.
+              <div className="cal-arrows">
+                <button onClick={() => step(-1)} aria-label="Previous" title="Previous (←)">
+                  <ChevronLeft size={18} strokeWidth={2.2} />
+                </button>
+                <button onClick={() => step(1)} aria-label="Next" title="Next (→)">
+                  <ChevronRight size={18} strokeWidth={2.2} />
+                </button>
+              </div>
 
-                Driven rather than uncontrolled — `view` is also set by the
-                1-5 number keys, by double-clicking a day, and by the section
-                the page was opened at, so the chip has to follow state it
-                does not own. */}
+              {(view === 'Week' || view === 'Day' || view === 'Agenda') && (
+                <span className="cal-weekpill">Week {isoWeek(view === 'Day' ? anchor : weekStart)}</span>
+              )}
+            </div>
+
             <JellyRadio
               className="cal-viewseg jelly-radio--sakhi"
               ariaLabel="Calendar view"
@@ -791,7 +759,6 @@ export default function CalendarView({ initialView }: { initialView?: ViewMode }
               textColor="var(--text-2)"
               activeTextColor="var(--bg-base)"
             />
-
           </div>
         </header>
 
@@ -841,7 +808,7 @@ export default function CalendarView({ initialView }: { initialView?: ViewMode }
                         <button
                           key={it.id}
                           className={`cal-chip ${done ? 'is-done' : ''}`}
-                          style={{ background: c.tint, borderLeftColor: c.edge }}
+                          style={{ background: c.tint, borderColor: c.edge }}
                           onClick={() => openExisting(it)}
                         >
                           {it.kind === 'Task' && (
@@ -955,7 +922,7 @@ export default function CalendarView({ initialView }: { initialView?: ViewMode }
                           <button
                             key={it.id}
                             className={`cal-month-ev ${done ? 'is-done' : ''}`}
-                            style={{ background: c.tint, borderLeftColor: c.edge }}
+                            style={{ background: c.tint, borderColor: c.edge }}
                             onClick={() => openExisting(it)}
                           >
                             {!it.allDay && <span className="cal-month-ev-t">{hhmm(it.start)}</span>}

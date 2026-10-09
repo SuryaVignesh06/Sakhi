@@ -216,8 +216,9 @@ foreach ($e in $all) {
   try {
     $t = $e.Current.ControlType
     if ($t -ne $CT::Edit -and $t -ne $CT::Document) { continue }
-    if ($e.Current.IsOffscreen -or -not $e.Current.IsEnabled -or -not $e.Current.IsKeyboardFocusable) { continue }
+    if ($e.Current.IsOffscreen -or -not $e.Current.IsEnabled -or -not $e.Current.IsKeyboardFocusable -or $e.Current.IsPassword) { continue }
     $label = ($e.Current.Name + ' ' + $e.Current.HelpText + ' ' + $e.Current.AutomationId).ToLower()
+    if ($field -and -not $label.Contains($field)) { continue }
     $r = $e.Current.BoundingRectangle
     if ($r.Width -lt 40) { continue }
     $score = [int]($r.Y / 10)
@@ -236,11 +237,7 @@ try { $best.SetFocus() } catch {
 `;
   const found = await runPs(script);
   if (!found.ok) {
-    /* No accessible text box: type into whatever has focus after bringing the
-       app forward — right for most editors, and better than doing nothing. */
-    await typeTextIntoApp(text, app);
-    if (opts.submit) await sendKey('enter');
-    return { ok: true, field: 'focused element' };
+    return { ok: false, error: found.error || 'no text box found' };
   }
   await new Promise((r) => setTimeout(r, 150));
   await typeTextIntoApp(text);

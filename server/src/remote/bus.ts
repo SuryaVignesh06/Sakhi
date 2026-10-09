@@ -30,7 +30,7 @@ export type DeviceEvent =
       /* The laptop asking a phone to mirror itself, and driving it once it
          does. See remote/deviceScreen.ts for why the phone is the active
          side of that exchange. */
-      | 'screen.start' | 'screen.stop' | 'screen.input';
+      | 'screen.start' | 'screen.stop' | 'screen.input' | 'files.request';
       payload?: unknown }
   | { type: 'ping' };
 
@@ -88,6 +88,16 @@ class DeviceBus {
     res.on('close', () => { this.clients.delete(id); this.refreshPresence(); });
     this.refreshPresence();
     return id;
+  }
+
+  /** Ends every live connection a device holds. For revocation and permission changes. */
+  disconnect(deviceId: string) {
+    for (const c of [...this.clients.values()]) {
+      if (c.deviceId !== deviceId) continue;
+      this.clients.delete(c.id);
+      try { if (c.kind === 'ws') c.socket.close(4401, 'revoked'); else c.res.end(); } catch { /* already gone */ }
+    }
+    this.refreshPresence();
   }
 
   private markOnline(deviceId: string) {

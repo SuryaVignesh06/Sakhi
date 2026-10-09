@@ -86,6 +86,12 @@ export function askedInProse(text: string): AskedQuestion | null {
     if (/\?\s*$/.test(line)) question = line.replace(/\*\*/g, '');
   }
   if (!question || items.length < 2 || items.length > 4) return null;
+
+  /* Greetings and general conversational pleasantries are not task questions.
+     Clarification choices must be based on actual task context. */
+  const GREETING_RE = /^(?:hi\b|hello\b|hey\b|how\s+can\s+i\s+help|what\s+can\s+i\s+do|how\s+may\s+i\s+assist|what\s+would\s+you\s+like\s+to\s+do|good\s+(?:morning|afternoon|evening))/i;
+  if (GREETING_RE.test(question.trim())) return null;
+
   /* The question has to be where a question-back sits: at the end, or right
      before the list of answers. */
   const qi = lines.findIndex((l) => l.replace(/\*\*/g, '') === question);

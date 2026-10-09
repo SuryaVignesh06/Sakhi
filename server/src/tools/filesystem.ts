@@ -1,11 +1,17 @@
 import {
-  readFile, writeFile, appendFile, readdir, mkdir, stat, rename, copyFile, rm, cp,
+  readFile, writeFile, appendFile, readdir, mkdir, stat, rename, copyFile, cp,
 } from 'node:fs/promises';
 import { homedir, platform } from 'node:os';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import type { ToolContext } from './registry.js';
+import { restrictedMatcher } from '../gateway/scope.js';
+import { getPolicy } from '../gateway/policy.js';
+import { isEverywhere, mapKnownFolder, searchRoots } from '../gateway/catalog.js';
+import { extractDocument, parsePages, toReadResult } from './extract.js';
+import { visionOcr } from './documentOcr.js';
+import { standardFolders } from '../gateway/gateway.js';
 
 const run = promisify(execFile);
 
@@ -32,6 +38,8 @@ const run = promisify(execFile);
  */
 
 const HOME = path.resolve(homedir());
+/** The Sakhi workspace folder, searched alongside the standard folders. */
+const FILES_ROOT_DIR = path.resolve(process.env.FF_FILES_ROOT ?? path.join(homedir(), 'Sakhi'));
 const IS_WIN = platform() === 'win32';
 
 /**
@@ -135,7 +143,7 @@ async function recycle(target: string): Promise<{ recycled: boolean; note?: stri
       // The VB shell namespace is the only scriptable route to the Recycle Bin.
       const ps =
         `Add-Type -AssemblyName Microsoft.VisualBasic; ` +
-        `$p = ${JSON.stringify(target)}; ` +
+        `$p = '${target.replace(/'/g, "''")}'; ` +
         `if (Test-Path -LiteralPath $p -PathType Container) { ` +
         `[Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory($p,'OnlyErrorDialogs','SendToRecycleBin') } ` +
         `else { [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile($p,'OnlyErrorDialogs','SendToRecycleBin') }`;
@@ -150,11 +158,7 @@ async function recycle(target: string): Promise<{ recycled: boolean; note?: stri
     await run('gio', ['trash', target], { timeout: 20_000 });
     return { recycled: true };
   } catch {
-    await rm(target, { recursive: true, force: true });
-    return {
-      recycled: false,
-      note: 'The Recycle Bin was unavailable, so this was deleted permanently.',
-    };
+    throw new Error('The Recycle Bin is unavailable. Nothing was permanently deleted.');
   }
 }
 
@@ -171,6 +175,12 @@ export interface FsArgs {
   dry_run?: boolean;
   to?: string;
   content?: string;
+  /** For read: pages of a PDF to read, e.g. "1-3" or "2,5". Default: all. */
+  pages?: string | number;
+  /** For find: part of a file or folder name, e.g. "resume". */
+  name?: string;
+  /** For find: what to look for. Defaults to both. */
+  kind?: 'file' | 'folder' | 'any';
   /** For find: a glob-ish name pattern, e.g. "*.pdf". */
   pattern?: string;
   /** For find: also match file contents. */
@@ -193,10 +203,22 @@ const SKIP_DIRS = new Set([
   '__pycache__', 'dist', 'build', '.next', 'target',
 ]);
 
+/**
+ * `skip` keeps a search out of protected locations.
+ *
+ * The gateway judges the folder a search starts in; it cannot judge every
+ * folder the search will wander into. So the walk itself asks, for each
+ * directory, whether it is one the security policy fences off — a folder the
+ * user restricted inside Documents is not searched just because Documents is
+ * approved, and a link pointing into one is not followed there.
+ */
 async function walk(
   dir: string,
   depth: number,
-  onFile: (full: string, name: string) => Promise<void> | void
+  onFile: (full: string, name: string) => Promise<void> | void,
+  skip: (dir: string) => boolean = restrictedMatcher(getPolicy().restrictedPaths).is,
+  /** Called for each folder met, before it is entered. */
+  onDir?: (full: string, name: string) => void
 ): Promise<void> {
   if (depth < 0) return;
   let entries;
@@ -209,8 +231,15 @@ async function walk(
     if (e.name.startsWith('.') && e.isDirectory()) continue;
     if (SKIP_DIRS.has(e.name)) continue;
     const full = path.join(dir, e.name);
-    if (e.isDirectory()) await walk(full, depth - 1, onFile);
-    else await onFile(full, e.name);
+    if (e.isDirectory() || e.isSymbolicLink()) {
+      if (skip(full)) continue;
+      if (e.isDirectory()) {
+        onDir?.(full, e.name);
+        await walk(full, depth - 1, onFile, skip, onDir);
+      }
+      continue;
+    }
+    await onFile(full, e.name);
   }
 }
 
@@ -269,9 +298,93 @@ export async function runFs(args: FsArgs, ctx: ToolContext): Promise<string> {
   }
 
   try {
+    const known = (await standardFolders()) as Record<string, string>;
+
+    /* ── find ──────────────────────────────────────────────────────
+       The one action people phrase a dozen ways and models call a dozen
+       ways, so it is forgiving about both. No folder named means the
+       standard folders — Desktop, Documents, Downloads and so on, wherever
+       OneDrive has put them — rather than an error or the whole home
+       directory. Folders match as well as files, on any part of the name,
+       and every hit comes back with its full location. */
+    if (args.action === 'find') {
+      const everywhere = isEverywhere(args.path);
+      const roots: string[] = [];
+      if (everywhere) {
+        roots.push(...searchRoots({ filesRoot: FILES_ROOT_DIR, knownFolders: known }));
+      } else {
+        const one = resolvePath(mapKnownFolder(args.path ?? '', known), false);
+        if (!one.ok) return fail(one.error);
+        roots.push(one.path);
+      }
+
+      const loose = args as FsArgs & { query?: string; filename?: string; term?: string };
+      const nameRe = args.pattern ? globToRe(args.pattern) : null;
+      const part = String(args.name ?? loose.query ?? loose.filename ?? loose.term ?? '').trim().toLowerCase();
+      const needle = String(args.contains ?? '').trim().toLowerCase();
+      if (!nameRe && !part && !needle) return fail('find needs a "name" (part of a file or folder name), a "pattern" such as "*.pdf", or "contains".');
+
+      const wantFiles = args.kind !== 'folder';
+      const wantFolders = args.kind !== 'file' && !nameRe?.source.includes('\\.');
+      const recursive = !(args.recursive === false || String(args.recursive).toLowerCase() === 'false');
+      /* A name can be asked for through `name` or — because that is what a
+         model reaches for — through `contains`. A hit on either the name or
+         the text inside counts; the name is checked first, without opening
+         the file. */
+      const nameHit = (n: string) => {
+        const lower = n.toLowerCase();
+        if (nameRe && !nameRe.test(n)) return false;
+        if (part && !lower.includes(part)) return false;
+        return Boolean(nameRe || part) || (needle ? lower.includes(needle) : false);
+      };
+
+      const hits: { name: string; path: string; location: string; folder?: true; bytes?: number }[] = [];
+      const seen = new Set<string>();
+      const add = (full: string, name: string, extra: { folder?: true; bytes?: number }) => {
+        const key = full.toLowerCase();
+        if (seen.has(key) || hits.length >= MAX_HITS) return;
+        seen.add(key);
+        hits.push({ name, path: path.relative(HOME, full) || full, location: full, ...extra });
+      };
+
+      ctx.progress(30, everywhere ? 'Searching your folders…' : `Searching ${path.relative(HOME, roots[0]) || roots[0]}…`);
+      for (const root of roots) {
+        if (hits.length >= MAX_HITS || ctx.signal.aborted) break;
+        await walk(root, recursive ? 6 : 0, async (full, name) => {
+          if (!wantFiles || hits.length >= MAX_HITS) return;
+          if (nameHit(name)) {
+            add(full, name, { bytes: await stat(full).then((s) => s.size).catch(() => undefined) });
+            return;
+          }
+          /* Not in the name: look inside, but only when text was asked for
+             and the name filters, if any, did not already rule the file out. */
+          if (!needle || (nameRe && !nameRe.test(name)) || (part && !name.toLowerCase().includes(part))) return;
+          try {
+            const st = await stat(full);
+            // Reading every large binary to grep it would take forever.
+            if (st.size > 2_000_000) return;
+            const body = await readFile(full, 'utf8');
+            if (body.toLowerCase().includes(needle)) add(full, name, { bytes: st.size });
+          } catch { /* binary or unreadable */ }
+        }, undefined, (full, name) => {
+          if (wantFolders && nameHit(name)) add(full, name, { folder: true });
+        });
+      }
+
+      ctx.progress(100, `${hits.length} found.`);
+      return JSON.stringify({
+        success: true,
+        searched: everywhere ? roots.map((r) => path.relative(HOME, r) || r) : path.relative(HOME, roots[0]) || roots[0],
+        matches: hits,
+        truncated: hits.length >= MAX_HITS,
+        ...(hits.length ? {} : { message: 'Nothing matched in the folders searched.' }),
+      });
+    }
+
     const writes = ['write', 'append', 'move', 'copy', 'delete', 'mkdir'].includes(args.action);
-    const src = resolvePath(args.path ?? '', writes);
+    const src = resolvePath(mapKnownFolder(args.path ?? '', known), writes);
     if (!src.ok) return fail(src.error);
+    if (args.to) args = { ...args, to: mapKnownFolder(args.to, known) };
 
     const shown = path.relative(HOME, src.path) || src.path;
 
@@ -285,13 +398,17 @@ export async function runFs(args: FsArgs, ctx: ToolContext): Promise<string> {
       }
 
       case 'read': {
-        ctx.progress(50, `Reading ${shown}…`);
-        const body = await readFile(src.path, 'utf8');
-        return JSON.stringify({
-          success: true, path: shown,
-          content: body.slice(0, MAX_READ),
-          truncated: body.length > MAX_READ,
+        /* Read as what the file is. A PDF's bytes decoded as text are not
+           its text, and a model given them will describe a document it has
+           not seen — so PDFs, Word and Excel files go through a parser, and
+           the result says how much was really extracted. This code runs only
+           after the security gateway allowed this exact read. */
+        ctx.progress(40, `Reading ${shown}…`);
+        const doc = await extractDocument(src.path, {
+          signal: ctx.signal, maxChars: MAX_READ, pages: parsePages(args.pages), ocr: visionOcr(ctx),
         });
+        ctx.progress(100, doc.ok ? 'Read.' : 'Could not be read.');
+        return JSON.stringify(toReadResult(doc, shown, src.path));
       }
 
       case 'list': {
@@ -304,7 +421,7 @@ export async function runFs(args: FsArgs, ctx: ToolContext): Promise<string> {
             return { name: e.name, directory: e.isDirectory(), bytes };
           })
         );
-        return JSON.stringify({ success: true, path: shown, entries: out });
+        return JSON.stringify({ success: true, path: shown, location: src.path, entries: out });
       }
 
       case 'write':
@@ -363,40 +480,6 @@ export async function runFs(args: FsArgs, ctx: ToolContext): Promise<string> {
         });
       }
 
-      case 'find': {
-        const nameRe = args.pattern ? globToRe(args.pattern) : null;
-        const needle = args.contains?.toLowerCase();
-        if (!nameRe && !needle) return fail('find needs a "pattern" or "contains".');
-
-        const hits: { path: string; bytes: number }[] = [];
-        ctx.progress(30, `Searching ${shown}…`);
-
-        await walk(src.path, args.recursive === false ? 0 : 6, async (full, name) => {
-          if (hits.length >= MAX_HITS) return;
-          if (nameRe && !nameRe.test(name)) return;
-
-          if (needle) {
-            try {
-              const st = await stat(full);
-              // Reading every large binary to grep it would take forever.
-              if (st.size > 2_000_000) return;
-              const body = await readFile(full, 'utf8');
-              if (!body.toLowerCase().includes(needle)) return;
-              hits.push({ path: path.relative(HOME, full), bytes: st.size });
-            } catch { /* binary or unreadable */ }
-            return;
-          }
-
-          try { hits.push({ path: path.relative(HOME, full), bytes: (await stat(full)).size }); }
-          catch { /* vanished */ }
-        });
-
-        return JSON.stringify({
-          success: true, searched: shown, matches: hits,
-          truncated: hits.length >= MAX_HITS,
-        });
-      }
-
       default:
         return fail(`Unsupported action "${args.action}".`);
     }
@@ -417,7 +500,14 @@ export const FS_SCHEMA = {
       description:
         'Manage the user\'s own files anywhere under their home folder. move/copy accept a ' +
         'destination folder and will place the item inside it. delete goes to the Recycle Bin. ' +
-        'find searches by name pattern and/or file contents. analyze reports why a folder is ' +
+        'read returns the TEXT of a document: PDFs, Word (.docx) and Excel (.xlsx) files are parsed, not ' +
+        'dumped as bytes, and the result says how many pages had text. If it reports that a file could ' +
+        'not be read (password-protected, scanned with no OCR, damaged), say so — never guess its contents. ' +
+        'find locates files AND folders: set name to any part of the name (e.g. "resume"), or pattern to ' +
+        'a glob such as "*.pdf", or contains for text inside files. Leave path empty to search all of the ' +
+        'user\'s folders (Desktop, Documents, Downloads, Pictures, Videos, Music); every match comes back ' +
+        'with its full location. To answer "what is in the X folder", find the folder with name "X" and ' +
+        'kind "folder", then list its location. analyze reports why a folder is ' +
         'messy (loose files, duplicates, installers, stale files). organize sorts a folder\'s ' +
         'loose files into category and topic subfolders (duplicates go to "Duplicates", nothing ' +
         'is deleted); undo_organize reverses the last organize. For these three, path may be a ' +
@@ -426,8 +516,12 @@ export const FS_SCHEMA = {
     path: {
       type: 'string',
       description:
-        'File or folder. Relative paths are taken from the home folder, so "Downloads/a.pdf" works.',
+        'File or folder. Relative paths are taken from the home folder, so "Downloads/a.pdf" works. ' +
+        'For find, leave it empty to search every standard folder.',
     },
+    pages: { type: 'string', description: 'For read on a PDF: which pages, e.g. "1-3" or "2,5". Leave empty for the whole document.' },
+    name: { type: 'string', description: 'For find: any part of the file or folder name, e.g. "resume". Not case-sensitive.' },
+    kind: { type: 'string', enum: ['file', 'folder', 'any'], description: 'For find: look for files, folders, or both (default).' },
     to: { type: 'string', description: 'Destination for move and copy.' },
     content: { type: 'string', description: 'Text for write and append.' },
     pattern: { type: 'string', description: 'For find: a name glob such as "*.pdf".' },

@@ -1,4 +1,5 @@
 import type { AgentName } from '../events/protocol.js';
+import { stripCourtesy } from '../intents/music.js';
 import type { ToolName } from '../tools/registry.js';
 import { findInstalledApp } from '../tools/installed.js';
 import { listAgents, listCustomAgents } from './registry.js';
@@ -117,6 +118,7 @@ export function matchInAppCommand(raw: string):
   const typed = t.match(new RegExp(`^(?:type|write|enter|put)\\s+(?:out\\s+)?["“]?(.+?)["”]?\\s+(?:in|on|into)\\s+(?:the\\s+)?${APP_WORD}(?:'s)?(?:\\s+(?:app|chat ?box|chat|message box|text box|search box|window|input))?(\\s+and\\s+(?:send|submit|enter|press enter)(?:\\s+it)?)?$`, 'i'));
   /* "write an email in Word" asks for writing, not for these exact words. */
   const generative = /^(?:write|put)\b/i.test(t) && /^(?:a|an|me|some|my|the)\b/i.test(typed?.[1] ?? '');
+  if (typed && /\b(?:field|box|editor)$/.test(typed[2].trim())) return null;
   if (typed && !generative && !BROWSERS.test(typed[2].trim())) {
     return { kind: 'type', text: typed[1].trim(), app: typed[2].trim().toLowerCase(), submit: Boolean(typed[3]) };
   }
@@ -144,6 +146,30 @@ const FILE_FORMAT =
   /\b(pdf|docx|word (?:doc|document|file)|ms word|excel|xlsx|spreadsheet|pptx|powerpoint|slide ?deck|presentation|csv|markdown file|\.md\b|html (?:file|page)|json file)\b/i;
 const FILE_VERB =
   /\b(create|make|generate|write|export|save|convert|give me|prepare|build|draft|produce|turn .+ into)\b/i;
+
+/** "This", "the research", "the above" — the content already on screen. */
+const REFERS_BACK =
+  /\b(this|that|it|above|previous|last (?:answer|reply|response|one)|(?:the|your|our|this)\s+(?:whole\s+|entire\s+|full\s+|above\s+)?(?:research|answer|reply|response|report|result|results|summary|findings|info|information|details|chat|conversation|discussion|above|output|table|list))\b/i;
+
+/** Wording that brings its own subject: "a pdf about solar panels". */
+const NEW_SUBJECT =
+  /\b(?:about|on|regarding|explaining|covering|for)\s+(?!(?:this|that|it|the above|above|the (?:research|answer|report|results?|summary|findings|chat|conversation)|me|us)\b)\w/i;
+
+/**
+ * "Make a PDF of the research", "export this to Word" — a request to package
+ * what the conversation already produced, not to go and find something new.
+ *
+ * Sending these anywhere near the research agent searched the web for the
+ * literal words "create a pdf of the research" and filled the file with
+ * whatever PubMed returned for them.
+ */
+export function wantsFileOfPrevious(message: string): boolean {
+  const t = message.trim();
+  if (!t || t.length > 160) return false;
+  if (!FILE_FORMAT.test(t) && !/\b(?:pdf|docx|word|excel|ppt|pptx|slides|markdown|md)\b/i.test(t)) return false;
+  if (!FILE_VERB.test(t) && !/\b(?:into|to|as) (?:a |an )?(?:pdf|word|docx|excel|xlsx|pptx|slides|markdown)\b/i.test(t)) return false;
+  return REFERS_BACK.test(t) && !NEW_SUBJECT.test(t);
+}
 
 /** A question about a thing, not an instruction to open it. */
 const IS_QUESTION = /^(?:what|who|when|where|why|how|which|is|are|was|were|can|could|should|does|do|did)\b/i;
@@ -250,12 +276,12 @@ function filename(match: string): string {
 const PATH_LIKE = /(?:^|\s)(?:[a-z]:[\\/]|~[\\/]|\.{1,2}[\\/]|\/[a-z])/i;
 
 const USER_FOLDERS =
-  /\b(downloads?|documents?|desktop|pictures?|videos?|music|home ?folder|my (?:files|folder|documents|downloads))\b/i;
+  /\b(downloads?|documents?|desktop|pictures?|videos?|music|screenshots?|home ?folder|my (?:files|folder|documents|downloads))\b/i;
 
 /* ── Coding ───────────────────────────────────────────────────────────── */
 
 const CODING =
-  /\b(repo|repository|git|commit|branch|merge|pull request|refactor|compile|build the|npm|yarn|pnpm|package\.json|typescript|eslint|unit test|stack trace|debug this|codebase|source code|code for|write code|prime number)\b/i;
+  /\b(repo|repository|git|commit|branch|merge|pull request|refactor|compile|build the|npm|yarn|pnpm|package\.json|typescript|eslint|unit test|stack trace|debug this|codebase|source code|code for|write code|prime number|vs code|vscode|html|css|javascript|react)\b/i;
 
 /* ── Memory ───────────────────────────────────────────────────────────── */
 
@@ -428,6 +454,80 @@ export function routeToCustomAgent(
   return null;
 }
 
+/* ── Asking Sakhi to look at the screen ──────────────────────────────
+   A request about what is VISIBLE: the screen as a whole, or the app, page,
+   sheet or chat in front. A message carrying an attachment is about the
+   attachment ("read this" + a PDF), never the screen. */
+const LEAD = String.raw`^(?:(?:please|hey|ok(?:ay)?|sakhi|so|now|just|can\s+you|could\s+you|would\s+you|will\s+you)[\s,]+)*`;
+const SCREEN_THING = String.raw`(?:screen|display|monitor|desktop|window|app|application|page|tab|website|site|sheet|spreadsheet|excel|table|chart|graph|dashboard|form|chat|conversation|email|mail|inbox|document|doc|slide|video)`;
+const READ_SCREEN: RegExp[] = [
+  // what's on my screen / what is in this app / what's on the page
+  new RegExp(LEAD + String.raw`(?:what(?:'s|’s|\s+is|s)|whats)\s+(?:on|in)\s+(?:my|the|this|that)\s+` + SCREEN_THING + String.raw`\b`, 'i'),
+  // what do you see / what can you see on my screen
+  new RegExp(LEAD + String.raw`what\s+(?:do|can)\s+you\s+see\b`, 'i'),
+  // what am I looking at
+  new RegExp(LEAD + String.raw`what\s+am\s+i\s+(?:looking\s+at|seeing|watching|reading)\b`, 'i'),
+  // can you see my screen
+  new RegExp(LEAD + String.raw`(?:can|do)\s+you\s+see\s+(?:my|the|this|that)\s+` + SCREEN_THING + String.raw`\b`, 'i'),
+  // read / look at / check / describe / summarise my screen, this app, that page…
+  new RegExp(LEAD + String.raw`(?:read|see|look\s+at|look\s+into|check|scan|describe|summari[sz]e|analy[sz]e|explain|go\s+through)\s+(?:out\s+)?(?:my|the|this|that|what(?:'s|\s+is)\s+on\s+(?:my|the))\s+` + SCREEN_THING + String.raw`\b`, 'i'),
+  // read this / read that out
+  new RegExp(LEAD + String.raw`read\s+(?:this|that|it)(?:\s+(?:out|for\s+me|aloud|to\s+me))?[.?!]*$`, 'i'),
+  // get / extract / copy the data, table, numbers… from this app / my screen
+  new RegExp(LEAD + String.raw`(?:get|extract|copy|grab|pull|take|fetch|scrape|collect|list)\s+(?:out\s+)?(?:all\s+)?(?:of\s+)?(?:the\s+|this\s+|that\s+)?(?:data|text|table|tables|numbers|figures|details|info(?:rmation)?|content|contents|values|rows|columns|messages|emails?|names|prices|items|entries)\b.{0,60}?\b(?:from|on|in|off|of)\s+(?:my|the|this|that)\s+` + SCREEN_THING + String.raw`\b`, 'i'),
+];
+/* Any request or question ABOUT the screen ("can you tell me what is on my
+   screen?", "anything interesting on my screen?") — not the screen as a
+   setting or a recording. */
+const SCREEN_REF = /\b(?:(?:my|the|this|that)\s+(?:screen|display|monitor)|on[\s-]screen|on\s+(?:my|the)\s+(?:screen|display|monitor))\b/i;
+const NOT_THE_PICTURE = /\b(?:screen\s?shots?|screen\s?record\w*|share\s+(?:my\s+)?screen|lock\s?screen|screen\s?saver|screen\s?time|full\s?screen|split\s?screen|brightness|resolution|turn\s+(?:on|off)|wallpaper)\b/i;
+const ABOUT_IT = /\b(?:what|which|who|read|see|look|tell|describe|explain|summari[sz]e|check|anything|say|says|written|showing|shown|happening|going\s+on|understand)\b/i;
+const OPENER = /^(?:(?:tell|show)\s+me|let\s+me\s+know)\s+/i;
+
+export function asksToReadScreen(text: string): boolean {
+  const raw = text.trim();
+  if (!raw || raw.length > 240 || /\bAttached by the user\b/i.test(raw)) return false;
+  if (asksToPointOnScreen(raw)) return false;
+  if (asksToManipulateScreen(raw)) return false;
+  const t = stripCourtesy(raw).replace(OPENER, '');
+  if (READ_SCREEN.some((re) => re.test(raw) || re.test(t))) return true;
+  return SCREEN_REF.test(t) && ABOUT_IT.test(t) && !NOT_THE_PICTURE.test(t);
+}
+
+export function asksToManipulateScreen(text: string): boolean {
+  const t = stripCourtesy(text.trim());
+  if (!t || /\bAttached by the user\b/i.test(t)) return false;
+  // Descriptions and instructions about building a form stay conversational.
+  if (/^(?:how\b|what\b|why\b|explain\b|describe\b|tell\s+me\s+how\b)/i.test(t)) return false;
+  const subject = /\b(?:forms?|quiz(?:zes)?|questionnaire|survey|mcqs?|multiple[ -]choice|application\s+fields?|questions?|problems?|tests?|exams?)\b/i;
+  const verb = /\b(?:fill(?:\s+(?:in|out|up))?|complete|answer|solve|attempt|take|write|do|select|check|choose|tick|enter|click)\b/i;
+  if (subject.test(t) && verb.test(t) && !/\b(?:create|build|design|generate)\b.{0,20}\b(?:form|quiz)\b/i.test(t)) return true;
+  return /\b(?:fill|type|enter|select|check|uncheck|tick|untick|choose|answer|solve|click)\b/i.test(t) &&
+    /\b(?:on[ -]screen|on\s+(?:my|the|this)\s+screen|this\s+(?:field|checkbox|dropdown|input|option)|the\s+(?:checkbox|radio\s+button|dropdown))\b/i.test(t);
+}
+
+/* ── Pointing at something on the screen ─────────────────────────────
+   "Where is the save button?", "find the login box on my screen", "point to
+   the settings icon", "where do I click to share?" — Sakhi looks, and marks
+   the spot on the screen itself. Returns what to look for, or null. */
+const UI_NOUN = String.raw`(?:button|icon|link|option|menu|tab|setting|settings|field|box|bar|toggle|switch|checkbox|dropdown|search\s+bar|logo|image|picture|row|column|cell|entry|item|message|notification)`;
+export function asksToPointOnScreen(text: string): string | null {
+  const raw = text.trim();
+  if (!raw || raw.length > 240 || /\bAttached by the user\b/i.test(raw)) return null;
+  const t = stripCourtesy(raw).replace(OPENER, '').replace(/[?.!]+$/, '').trim();
+  const pats: RegExp[] = [
+    /^(?:point(?:\s+(?:to|at|out))?|highlight|pinpoint|mark|circle)\s+(?:me\s+)?(?:to\s+|at\s+)?(.+)$/i,
+    /^(?:show\s+me\s+where|where(?:'s|\s+is|\s+are|\s+can\s+i\s+find|\s+do\s+i\s+find|\s+would\s+i\s+find)|help\s+me\s+find|find|locate|show\s+me|spot)\s+(?:the\s+|a\s+|an\s+|my\s+)?(.+?)(?:\s+(?:is|are))?\s+(?:on|in)\s+(?:my|the|this)\s+(?:screen|page|window|app|display|monitor)$/i,
+    /^where\s+(?:do|should|can|would)\s+i\s+(?:click|tap|press|go|look)(?:\s+(?:to|for|on))?\s+(.+)$/i,
+    new RegExp(String.raw`^(?:show\s+me\s+where(?:\s+is|\s+are)?|where(?:'s|\s+is|\s+are)|help\s+me\s+find|find|locate|show\s+me)\s+(?:the\s+|a\s+|an\s+|my\s+)?(.{1,60}?\b${UI_NOUN})(?:\s+(?:is|are))?$`, 'i'),
+  ];
+  for (const re of pats) {
+    const m = t.match(re);
+    if (m && m[1] && m[1].trim().length >= 2) return m[1].trim().replace(/\s+(?:on|in)\s+(?:my|the|this)\s+screen$/i, '');
+  }
+  return null;
+}
+
 export async function routeByKeywords(message: string): Promise<RouteHint | null> {
   const text = message.trim();
 
@@ -441,6 +541,51 @@ export async function routeByKeywords(message: string): Promise<RouteHint | null
     const builtIn = listAgents().filter((a) => !a.name.startsWith('custom-'));
     const hit = routeToCustomAgent(text, builtIn.map((a) => ({ id: a.name, title: a.title })));
     if (hit && /^@/.test(text)) return hit;
+  }
+
+  if (asksToManipulateScreen(text)) {
+    return {
+      agent: 'desktop', objective: `Act on the form or quiz on screen: ${text}`,
+      why: 'Filling the form on your screen', direct: true,
+      fallback: { tool: 'desktop', args: { action: 'screen_task', goal: text } },
+    };
+  }
+
+  // Compose into an existing Word document, rather than typing "about ..."
+  // literally or creating a separate downloadable file.
+  if (/\b(?:write|draft|compose)\b/i.test(text) && /\b(?:in|into|on|inside)\s+(?:the\s+|my\s+|this\s+|open\s+)?(?:microsoft\s+)?word(?:\s+document)?\b/i.test(text)
+    && /\b(?:about|on|topic|essay|article|report|letter|poem|story|paragraph|notes?|summary)\b/i.test(text)) {
+    return { agent: 'desktop', objective: text, why: 'Writing into your Word document', direct: true,
+      fallback: { tool: 'desktop', args: { action: 'write_document', goal: text } } };
+  }
+  if (/\b(?:write|draft|compose)\b/i.test(text) && /\b(?:in|into|on)\s+(?:this|the\s+open|the\s+current|my\s+open)\s+(?:document|page|editor)\b/i.test(text)) {
+    return { agent: 'desktop', objective: text, why: 'Writing in the editor on your screen', direct: true,
+      fallback: { tool: 'desktop', args: { action: 'screen_do', goal: `${text}\nGenerate the requested content, locate and click the visible document editor, then type the content there. Preserve existing content unless the user asked to replace it. Verify that the text appeared; do not create a separate file or merely answer in chat.` } } };
+  }
+
+  /* ── The screen: point at something, or read it ─────────────────
+     First, so "find the save button on my screen" is never taken for a file
+     search and "can you tell me what's on my screen" never for research. */
+  {
+    const target = asksToPointOnScreen(text);
+    if (target) {
+      return {
+        agent: 'desktop',
+        objective: `Find "${target}" on the screen and show the user where it is.`,
+        why: 'Finding it on your screen',
+        fallback: { tool: 'desktop', args: { action: 'point_screen', target, question: text } },
+        direct: true,
+      };
+    }
+    if (asksToReadScreen(text)) {
+      return {
+        agent: 'desktop',
+        objective: `Look at the screen and do what the user asked: "${text}"`,
+        why: 'Reading your screen',
+        fallback: { tool: 'desktop', args: { action: 'read_screen', question: text } },
+        direct: true,
+      };
+    }
   }
 
   /* ── Images ─────────────────────────────────────────────────────
@@ -474,17 +619,22 @@ export async function routeByKeywords(message: string): Promise<RouteHint | null
      named explicitly ("click Projects in Claude") is left to the in-app
      route below. */
   if (!inApp?.app) {
-    const plan = quickClassify(text, { site: currentSite() });
+    const onPageMatch = text.match(/^(?:in|on)\s+(?:the\s+)?(?:current\s+)?([a-z0-9 .+#-]+?)\s+(?:page|tab|window|site)\s*(?:,\s*|\s+)?(.+)$/i);
+    const siteHint = onPageMatch ? onPageMatch[1].trim() : currentSite();
+    const commandText = onPageMatch ? onPageMatch[2].trim() : text;
+
+    const plan = quickClassify(commandText, { site: siteHint }) ?? quickClassify(text, { site: currentSite() });
     const step = plan?.steps.length === 1 ? plan.steps[0] : null;
     const action = typeof step?.fields.action === 'string' ? step.fields.action : '';
     /* Play / pause / next stay with the transport route below: the media
        keys reach whatever is playing, in a page or not. */
-    if (step && /^(page\.|screen\.click$)/.test(action) && action !== 'page.media') {
+    if (step && /^(page\.|screen\.(?:click|type)$)/.test(action) && action !== 'page.media') {
       const f = step.fields as Record<string, unknown>;
       const op = action.slice(5);
       const args: Record<string, unknown> = action === 'screen.click'
         ? { action: 'screen_click', target: f.target }
-        : { action: 'page', command: op, index: f.nth, kind: f.kind, target: f.target, text: f.text, submit: f.submit, query: f.query, direction: f.direction };
+        : action === 'screen.type' ? { action: 'screen_type', target: f.target, text: f.text, submit: f.submit }
+        : { action: 'page', command: op, index: f.nth, kind: f.kind, target: f.target, field: f.field, text: f.text, submit: f.submit, append: f.append, query: f.query, direction: f.direction, steps: f.amount, url: f.url };
       for (const k of Object.keys(args)) if (args[k] === undefined) delete args[k];
       return {
         agent: 'desktop',
@@ -525,7 +675,7 @@ export async function routeByKeywords(message: string): Promise<RouteHint | null
   if (
     FILE_FORMAT.test(text) && FILE_VERB.test(text) &&
     !/^(?:what|how|why|which|where|when|is|are|does|do)\b/i.test(text) &&
-    !/\b(research|latest|news)\b/i.test(text)
+    (!/\b(research|latest|news)\b/i.test(text) || wantsFileOfPrevious(text))
   ) {
     return {
       agent: 'planner',
@@ -533,6 +683,36 @@ export async function routeByKeywords(message: string): Promise<RouteHint | null
         `${text}\n\nDeliver this as a real file using the create_file tool, with complete, polished content ` +
         '(no placeholders). Then reply with one short line about what was created.',
       why: 'Creating a file',
+    };
+  }
+
+  /* ── Laptop features & status ─────────────────────────────────── */
+  if (/\b(?:what\s+laptop\s+features\s+(?:do\s+you\s+have|are\s+there)|show\s+(?:my\s+)?(?:laptop|desktop|system|machine|pc)\s+(?:status|features|specs|health)|find\s+(?:laptop\s+)?features|check\s+(?:my\s+)?(?:laptop|pc|system)\s+status|laptop\s+features)\b/i.test(text)) {
+    return {
+      agent: 'desktop',
+      objective: 'Inspect and report all laptop hardware and OS features (battery, display brightness, wifi, bluetooth, volume, storage, performance).',
+      why: 'Inspecting laptop features',
+      fallback: { tool: 'desktop', args: { action: 'laptop_status' } },
+    };
+  }
+
+  /* ── Laptop problem troubleshooting ───────────────────────────── */
+  if (/\b(?:how\s+(?:can|do|should)\s+i\s+(?:resolve|fix|solve|handle|deal\s+with|troubleshoot)|i\s+have\s+(?:this|a)\s+(?:kind\s+(?:of\s+)?)?(?:problem|issue)|why\s+is\s+my\s+(?:laptop|battery|wifi|internet|sound|audio|screen|disk|storage)\b|battery\s+(?:is\s+)?draining|laptop\s+(?:is\s+)?(?:running\s+)?(?:slow|lagging|freezing|overheating)|wifi\s+(?:is\s+)?(?:not\s+working|disconnecting)|no\s+(?:sound|audio)|(?:storage|disk|drive\s+c)\s+(?:is\s+)?full)\b/i.test(text)) {
+    return {
+      agent: 'desktop',
+      objective: `Diagnose the laptop issue ("${text}"), provide live diagnostic checks, clear step-by-step resolution guidance, and proactively offer to carry out the fix for the user.`,
+      why: 'Troubleshooting laptop issue',
+      fallback: { tool: 'desktop', args: { action: 'troubleshoot_laptop', issue: text } },
+    };
+  }
+
+  /* ── Execute fix: "can you do that for me" ────────────────────── */
+  if (/^(?:(?:please\s+|hey\s+|ok(?:ay)?\s+|sakhi[,\s]+)?(?:can\s+you\s+|could\s+you\s+|would\s+you\s+|will\s+you\s+|please\s+)?(?:do|fix|resolve|execute|handle|apply|carry\s+out|take\s+care\s+of)\s+(?:that|this|it)(?:\s+(?:for\s+me|now|please))?|(?:yes|yeah|yep|sure|ok(?:ay)?|please\s+do|go\s+ahead|do\s+it|fix\s+it|resolve\s+it)(?:\s+(?:for\s+me|please|now))?)[.!?]*$/i.test(text)) {
+    return {
+      agent: 'desktop',
+      objective: 'Execute the recommended laptop fixes immediately and confirm the outcome to the user.',
+      why: 'Executing requested laptop fixes',
+      fallback: { tool: 'desktop', args: { action: 'execute_laptop_fix' } },
     };
   }
 
@@ -615,12 +795,37 @@ export async function routeByKeywords(message: string): Promise<RouteHint | null
     }
   }
 
-  /* ── Screen Inspection ────────────────────────────────────────── */
-  if (/^(?:please\s+|hey\s+|ok(?:ay)?\s+)?(?:what(?:'s| is)?\s+(?:on\s+)?(?:my\s+)?(?:screen|desktop)|read\s+(?:the\s+)?screen|what\s+apps?\s+are\s+open)[.?!]?$/i.test(text)) {
+  /* ── Reading the screen ──────────────────────────────────────────
+     "What's on my screen", "read this", "get the data from this app": a photo
+     of the screen and the request itself go to the vision model, which writes
+     the answer. Direct, because the wording already says what to do. This used
+     to list window titles, which is not reading anything. */
+  const pointAt = asksToPointOnScreen(text);
+  if (pointAt) {
     return {
       agent: 'desktop',
-      objective: 'Inspect what windows and applications are currently visible on the screen.',
-      why: 'Inspecting screen',
+      objective: `Find "${pointAt}" on the screen and show the user where it is.`,
+      why: 'Finding it on your screen',
+      fallback: { tool: 'desktop', args: { action: 'point_screen', target: pointAt, question: text } },
+      direct: true,
+    };
+  }
+  if (asksToReadScreen(text)) {
+    return {
+      agent: 'desktop',
+      objective: `Look at the screen and do what the user asked: "${text}"`,
+      why: 'Reading your screen',
+      fallback: { tool: 'desktop', args: { action: 'read_screen', question: text } },
+      direct: true,
+    };
+  }
+
+  /* ── Which windows are open ───────────────────────────────────── */
+  if (/^(?:please\s+|hey\s+|ok(?:ay)?\s+)?what\s+(?:apps?|applications?|windows?|programs?)\s+(?:are\s+)?(?:open|running)(?:\s+(?:right\s+)?now)?[.?!]?$/i.test(text)) {
+    return {
+      agent: 'desktop',
+      objective: 'List the windows and applications that are open on the desktop.',
+      why: 'Checking what is open',
       fallback: { tool: 'desktop', args: { action: 'inspect_screen' } },
     };
   }
@@ -628,17 +833,19 @@ export async function routeByKeywords(message: string): Promise<RouteHint | null
   /* ── Play a song or video ───────────────────────────────────────
      Checked before the service rule, because "open youtube and play perfect"
      names YouTube but is not a request to look at YouTube's home page. */
-  if (PLAY_VERB.test(text) && !IS_QUESTION.test(text) && !NOT_MEDIA.test(text)) {
-    const query = songQuery(text);
+  /* "Can you play..." / "Hey Sakhi, play..." is a request, not a question. */
+  const asked = stripCourtesy(text);
+  if (PLAY_VERB.test(asked) && !IS_QUESTION.test(asked) && !NOT_MEDIA.test(asked)) {
+    const query = songQuery(asked);
     /* Either the sentence names the medium, or it opens with the verb —
        "play perfect by ed sheeran" says neither "song" nor "youtube", and it
        is still unmistakably a request to play a song. */
-    const namesSpotify = /\b(spotify)\b/i.test(text);
+    const namesSpotify = /\b(spotify)\b/i.test(asked);
     const namesMedia =
-      MEDIA_NOUN.test(text) ||
-      /\b(youtube|yt)\b/i.test(text) ||
+      MEDIA_NOUN.test(asked) ||
+      /\b(youtube|yt)\b/i.test(asked) ||
       namesSpotify ||
-      /^\s*(?:please\s+|hey\s+|ok(?:ay)?\s+)?(?:play|put on|listen to|stream)\b/i.test(text);
+      /^\s*(?:please\s+|hey\s+|ok(?:ay)?\s+)?(?:play|put on|listen to|stream)\b/i.test(asked);
 
     if (query.length >= 3 && namesMedia) {
       if (namesSpotify) {
@@ -706,7 +913,8 @@ export async function routeByKeywords(message: string): Promise<RouteHint | null
      This is the branch the user asked for. A name like Spotify or WhatsApp is
      both a site and an app; which one it means is a fact about this machine,
      so we ask the machine rather than deciding in advance. */
-  const service = findService(text);
+  const ON_PAGE_REF = /(?:^|\b)(?:in|on)\s+(?:the\s+)?(?:current|this|active|already\s+open)\s+(?:page|tab|window|site|youtube|yt|browser)|\b(?:current|active|this)\s+(?:page|tab|window)\b/i;
+  const service = ON_PAGE_REF.test(text) ? null : findService(text);
   if (service && imperative) {
     const forcedWeb = WEB_OVERRIDE.test(text);
     const forcedApp = APP_OVERRIDE.test(text);
@@ -730,6 +938,13 @@ export async function routeByKeywords(message: string): Promise<RouteHint | null
       why: `Opening ${service.key}`,
       fallback: { tool: 'browser', args: { action: 'open', url: service.url } },
     };
+  }
+
+  /* ── Code ────────────────────────────────────────────────────────
+     Code work has its own verbs — "commit", "refactor", "rebase" — none of
+     which appear in IMPERATIVE, so this asks for either. */
+  if (CODING.test(text) && (imperative || /\b(commit|refactor|rebase|merge|push|pull|stage|lint|compile|build|test|write|create|provide|code)\b/i.test(text))) {
+    return { agent: 'coding', objective: text, why: 'Working on code' };
   }
 
   /* ── A local application by name ─────────────────────────────────── */
@@ -762,12 +977,7 @@ export async function routeByKeywords(message: string): Promise<RouteHint | null
     return { agent: 'research', objective: text, why: 'Researching this' };
   }
 
-  /* ── Code ────────────────────────────────────────────────────────
-     Code work has its own verbs — "commit", "refactor", "rebase" — none of
-     which appear in IMPERATIVE, so this asks for either. */
-  if (CODING.test(text) && (imperative || /\b(commit|refactor|rebase|merge|push|pull|stage|lint|compile|build|test|write|create|provide|code)\b/i.test(text))) {
-    return { agent: 'coding', objective: text, why: 'Working on code' };
-  }
+
 
   /* ── The loose pass ──────────────────────────────────────────────── */
   if (imperative) {

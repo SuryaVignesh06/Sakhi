@@ -1,5 +1,5 @@
 import { embedText } from './Embedder.js';
-import { search, Chunk } from './LocalVectorStore.js';
+import { search, getTotalChunks, Chunk } from './LocalVectorStore.js';
 
 /**
  * Chunks from the local store that are actually about `query`.
@@ -17,6 +17,7 @@ export async function retrieveContext(
   namespace?: 'project' | 'book',
   bookId?: string
 ): Promise<Chunk[]> {
+  if (!await getTotalChunks()) return [];
   const vector = await embedText(query);
   return await search(vector, limit, projectId, minScore, namespace, bookId);
 }

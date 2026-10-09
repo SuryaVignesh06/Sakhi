@@ -17,13 +17,15 @@ import type { ConnectionConfig, ConnectionStatus } from './types.js';
  * that route to a dead process.
  */
 
-const FILE = path.join(process.cwd(), '.data', 'connections.json');
+const FILE = path.join(process.env.SAKHI_DATA_DIR ?? path.join(process.cwd(), '.data'), 'connections.json');
 
 /**
- * Tools a connector marks read-only skip the consent prompt; everything else
- * gets one. The asymmetry is deliberate: reading a GitHub issue is not the
- * same act as closing one, and prompting for both trains people to click
- * Allow without looking.
+ * Whether a connector's tool is listed as one that can stop to ask.
+ *
+ * Informational only — it feeds the Tools page. The decision is made per call
+ * by the security gateway, which does not take a connector's word for what
+ * its own tool does: a read-only annotation counts only when the tool's name
+ * is a plain read as well (gateway/catalog.ts).
  */
 function needsPermission(readOnly: boolean, destructive: boolean): boolean {
   if (readOnly) return false;
@@ -200,6 +202,7 @@ class ConnectionManager {
         requiresPermission: needsPermission(t.readOnly, t.destructive),
         schema: t.inputSchema,
         source: { kind: 'connection', connectionId: conn.id },
+        hints: { readOnly: t.readOnly, destructive: t.declaredDestructive === true },
         run: (args, ctx) => {
           ctx.progress(30, `${conn.config.label}…`);
           return conn.call(t.name, (args ?? {}) as Record<string, unknown>, ctx.signal);

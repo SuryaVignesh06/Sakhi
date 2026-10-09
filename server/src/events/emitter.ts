@@ -17,8 +17,8 @@ import { makeEvent, MAIN_CHANNEL, type AppEvent, type EventType, type PayloadOf 
  */
 
 type Client =
-  | { kind: 'ws'; id: string; socket: WebSocket }
-  | { kind: 'sse'; id: string; res: ServerResponse };
+  | { kind: 'ws'; id: string; socket: WebSocket; only?: (e: AppEvent) => boolean }
+  | { kind: 'sse'; id: string; res: ServerResponse; only?: (e: AppEvent) => boolean };
 
 const REPLAY_LIMIT = 200;
 
@@ -35,7 +35,12 @@ class EventHub {
     return id;
   }
 
-  addSse(res: ServerResponse): string {
+  /**
+   * `only` narrows what this client is sent. The desktop's own window gets
+   * everything; a paired phone is subscribed to its own turn's channel and
+   * receives nothing else — not other conversations, not trust changes.
+   */
+  addSse(res: ServerResponse, only?: (e: AppEvent) => boolean): string {
     const id = crypto.randomUUID();
     res.writeHead(200, {
       'Content-Type': 'text/event-stream',
@@ -45,7 +50,7 @@ class EventHub {
       'X-Accel-Buffering': 'no',
     });
     res.write(': connected\n\n');
-    this.clients.set(id, { kind: 'sse', id, res });
+    this.clients.set(id, { kind: 'sse', id, res, only });
     res.on('close', () => this.clients.delete(id));
     return id;
   }
@@ -116,7 +121,7 @@ class EventHub {
     this.buffer.push({ seq: this.seq, event });
     if (this.buffer.length > REPLAY_LIMIT) this.buffer.shift();
 
-    for (const c of this.clients.values()) this.write(c, event);
+    for (const c of this.clients.values()) if (!c.only || c.only(event)) this.write(c, event);
     return event;
   }
 

@@ -351,6 +351,12 @@
   text-transform: uppercase;
 }
 
+.sknav-avatar--img {
+  object-fit: cover;
+  border-radius: 999px;
+  border: 1px solid var(--accent, #a78bfa);
+}
+
 .sknav-profile-text {
   flex: 1;
   min-width: 0;
@@ -533,15 +539,39 @@
   border-radius: 999px;
 }
 
-/* Filled, like a chosen JellyRadio chip: the surface inverts and the label
-   goes with it. An outline was ambiguous at a glance against a hovered row;
-   a solid fill is not. */
+/* Active sidebar page pill — chat box gradient outline, no stark full-fill */
 .sknav-item.is-active {
-  background: var(--text-1);
-  color: var(--bg-base);
+  border-radius: 999px !important;
+  border: 1.5px solid transparent !important;
+  background:
+    linear-gradient(var(--bg-base, #0b0b0f), var(--bg-base, #0b0b0f)) padding-box,
+    linear-gradient(135deg, #F9A8D4 0%, #FFFFFF 50%, #7DD3FC 100%) border-box !important;
+  color: #ffffff !important;
+  box-shadow: 0 0 14px rgba(249, 168, 212, 0.16) !important;
 }
-.sknav-item.is-active svg { color: inherit; }
-.sknav-item.is-active:hover { background: var(--text-1); }
+.sknav-item.is-active svg { color: #ffffff !important; }
+.sknav-item.is-active:hover {
+  background:
+    linear-gradient(rgba(26, 26, 34, 0.95), rgba(26, 26, 34, 0.95)) padding-box,
+    linear-gradient(135deg, #F9A8D4 0%, #FFFFFF 50%, #7DD3FC 100%) border-box !important;
+  color: #ffffff !important;
+}
+
+:root[data-theme='light'] .sknav-item.is-active {
+  background:
+    linear-gradient(#ffffff, #ffffff) padding-box,
+    linear-gradient(135deg, #ec4899 0%, #a855f7 35%, #6366f1 70%, #0ea5e9 100%) border-box !important;
+  border: 1.5px solid transparent !important;
+  color: #0f172a !important;
+  box-shadow: 0 0 12px rgba(99, 102, 241, 0.14) !important;
+}
+:root[data-theme='light'] .sknav-item.is-active svg { color: #0f172a !important; }
+:root[data-theme='light'] .sknav-item.is-active:hover {
+  background:
+    linear-gradient(#f8fafc, #f8fafc) padding-box,
+    linear-gradient(135deg, #ec4899 0%, #a855f7 35%, #6366f1 70%, #0ea5e9 100%) border-box !important;
+  color: #0f172a !important;
+}
 
 /* ─── JELLY SELECTION ─────────────────────────────────────────────────
    The same swell the calendar's JellyRadio does, on the one axis this nav

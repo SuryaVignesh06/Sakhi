@@ -1520,3 +1520,58 @@
   .cal-head-right { align-items: stretch; width: 100%; }
   .cal-head-actions .cal-search { order: 0; flex: 1 1 auto; }
 }
+
+/* The category colour as the block's whole outline, not a stripe down one
+   side. The inline style supplies the colour. */
+.cal-root .cal-ev,
+.cal-root .cal-chip { border: 1.5px solid; }
+
+/* ─── HEADER: two rows ────────────────────────────────────────────────
+   Row one: the month on the left, search and Add event on the right.
+   Row two: Today, the arrows and the week on the left, the view switch on
+   the right. Overrides the older single-row rules above and in polish.css. */
+.cal-root .cal-head.cal-head--rows {
+  display: flex;
+  flex-direction: column !important;
+  flex-wrap: nowrap !important;
+  align-items: stretch !important;
+  gap: 10px !important;
+  padding: 0 4px;
+}
+.cal-head--rows .cal-head-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  min-width: 0;
+}
+.cal-head--rows .cal-head-nav {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.cal-head--rows .cal-head-actions { flex: 0 1 auto; }
+
+.cal-root { padding-top: 12px; }
+
+/* Shown when a write to the shared workspace fails (backend down). */
+.cal-sync-error {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 40;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px 8px 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 107, 107, 0.4);
+  background: var(--pl-surface-2, #151515);
+  color: var(--danger, #ff6b6b);
+  font-size: 12.5px;
+}
+.cal-sync-error button { display: grid; place-items: center; border: 0; background: transparent; color: inherit; cursor: pointer; }
+.cal-root { position: relative; }

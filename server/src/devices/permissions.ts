@@ -12,7 +12,7 @@
 
 export const SCOPES = [
   'browser', 'keyboard', 'mouse', 'screen', 'screenshot', 'apps', 'files', 'clipboard',
-  'system', 'power', 'remote', 'media',
+  'system', 'power', 'remote', 'media', 'security',
 ] as const;
 
 export type Scope = (typeof SCOPES)[number];
@@ -32,6 +32,7 @@ export const SCOPE_LABELS: Record<Scope, string> = {
   power: 'Power control',
   remote: 'Screen mirroring & control',
   media: 'Media playback control',
+  security: 'Security controls',
 };
 
 /**
@@ -69,6 +70,13 @@ export const DEFAULT_GRANTS: ScopeGrants = {
   /* `media` is play/pause/skip/volume for whatever is already playing. It
      changes nothing you cannot immediately change back, so it is on. */
   media: true,
+  /* `security` lets this phone see Sakhi's trust state, lock it, start Guest
+     Voice Mode and approve rules or waiting actions — the last three with the
+     owner's PIN entered on the phone. Off by default, switched on only at
+     the desktop (and, once a PIN exists, only with it). It is a separate
+     thing from every scope above: mirroring the screen does not include it,
+     and holding it grants no file, terminal or screen access. */
+  security: false,
 };
 
 /**
@@ -81,10 +89,11 @@ export const DEFAULT_GRANTS: ScopeGrants = {
  * resurrected by an old row.
  */
 export function parseGrants(raw: string | null | undefined): ScopeGrants {
-  const out: ScopeGrants = { ...DEFAULT_GRANTS };
+  const out = Object.fromEntries(SCOPES.map(s => [s, false])) as ScopeGrants;
   if (!raw) return out;
   try {
     const parsed = JSON.parse(raw) as Record<string, unknown>;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return out;
     for (const s of SCOPES) {
       if (typeof parsed[s] === 'boolean') out[s] = parsed[s] as boolean;
     }

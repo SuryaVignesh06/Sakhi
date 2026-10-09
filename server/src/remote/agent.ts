@@ -4,7 +4,22 @@ import path from 'node:path';
 import fs from 'node:fs/promises';
 import { captureScreen } from './capture.js';
 import { screenHelper, NoHelper } from './screenHelper.js';
+import { inputHelper } from './inputHelper.js';
 import { isWindowsLocked } from './power/index.js';
+import { screenPulse } from './screenActivity.js';
+
+/* Who is driving the input right now. The phone's own mirror marks its
+   clicks 'phone', so the edge glow on the laptop says so instead of
+   claiming Sakhi is at the controls. */
+let inputSource: string | undefined;
+export async function asInputFrom<T>(label: string, fn: () => Promise<T>): Promise<T> {
+  const prev = inputSource;
+  inputSource = label;
+  try { return await fn(); } finally { inputSource = prev; }
+}
+/* The edge glow means "Sakhi is at the controls". Your own taps from the
+   phone's mirror are you, not Sakhi — they used to light it on every touch. */
+const touched = () => { if (inputSource !== 'phone') screenPulse('acting', inputSource); };
 
 const run = promisify(execFile);
 
@@ -67,7 +82,7 @@ class ScreenAgent {
    * spyware; a scanner refusing it surfaces as {@link AvBlockedError}, which
    * the route turns into a clear message on the phone.
    */
-  async frame(width: number, quality: number): Promise<{ b64: string; sw: number; sh: number }> {
+  async frame(width: number, quality: number): Promise<{ b64: string; sw: number; sh: number; jpg?: Buffer }> {
     if (!this.available()) throw new Error('Live screen mirroring is available on Windows only for now.');
 
     /* Fast path: the persistent native helper (~30fps). It handles its own
@@ -101,7 +116,7 @@ class ScreenAgent {
       });
       const buf = await fs.readFile(file);
       this.size = { sw, sh };
-      return { b64: buf.toString('base64'), sw, sh };
+      return { b64: buf.toString('base64'), sw, sh, jpg: buf };
     } catch (e) {
       /* Same story as above: on a locked machine CopyFromScreen fails with
          "The handle is invalid". Report the state, not the stack trace. */
@@ -110,6 +125,26 @@ class ScreenAgent {
     } finally {
       await fs.unlink(file).catch(() => {});
     }
+  }
+
+  /**
+   * The mirror's stream: the next frame that differs from the last one, or
+   * null when nothing moved within `waitMs`. Without the native helper it is
+   * simply a fresh frame each time (the slow PowerShell path).
+   */
+  async nextFrame(width: number, quality: number, waitMs: number): Promise<{ sw: number; sh: number; jpg: Buffer } | null> {
+    if (screenHelper.available()) {
+      try {
+        const r = await screenHelper.nextFrame(width, quality, waitMs);
+        if (r) this.size = { sw: r.sw, sh: r.sh };
+        return r && r.jpg ? { sw: r.sw, sh: r.sh, jpg: r.jpg } : null;
+      } catch (e) {
+        if (!(e instanceof NoHelper) && await lockedNow()) throw new ScreenLockedError();
+        if (!(e instanceof NoHelper)) throw e;
+      }
+    }
+    const f = await this.frame(width, quality);
+    return { sw: f.sw, sh: f.sh, jpg: f.jpg ?? Buffer.from(f.b64, 'base64') };
   }
 
   private async tmpDir(): Promise<string> {
@@ -145,6 +180,34 @@ function psRun(script: string, timeout = 8_000) {
   return run('powershell', ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true, timeout });
 }
 
+/**
+ * The fast path: the resident input helper (inputHelper.ts) does each action
+ * in milliseconds and in order. False means it is not available here and the
+ * caller should use its PowerShell way instead.
+ */
+async function viaHelper(cmd: string): Promise<boolean> {
+  if (!inputHelper.available()) return false;
+  try {
+    return !(await inputHelper.send(cmd)).startsWith('err');
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * What has keyboard focus now — after a tap, whether it is a text box the
+ * phone should open its keyboard for. Null when it cannot be told.
+ */
+export async function focusInfo(): Promise<{ editable: boolean; password?: boolean; name?: string; type?: string } | null> {
+  if (!inputHelper.available()) return null;
+  try {
+    const j = JSON.parse(await inputHelper.send('F', 2500));
+    return typeof j?.editable === 'boolean' ? j : null;
+  } catch {
+    return null;
+  }
+}
+
 const MOUSE_MEMBERS =
   '[DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);\n' +
   '[DllImport("user32.dll")] public static extern void mouse_event(uint f, uint dx, uint dy, int d, System.UIntPtr e);';
@@ -168,6 +231,7 @@ const norm = (v: number) => Math.max(0, Math.min(65535, Math.round(Math.max(0, M
 
 /** Move the cursor to a normalised (0..1) point on the primary screen. */
 export async function moveMouse(nx: number, ny: number): Promise<void> {
+  if (await viaHelper(`M ${norm(nx)} ${norm(ny)}`)) return;
   await psRun(
     `$s = @"\n${MOUSE_MEMBERS}\n"@\n$m = Add-Type -MemberDefinition $s -Name Move -Namespace Sakhi -PassThru\n$m::mouse_event(${ABS},${norm(nx)},${norm(ny)},0,[System.UIntPtr]::Zero)`,
     6_000,
@@ -176,8 +240,10 @@ export async function moveMouse(nx: number, ny: number): Promise<void> {
 
 /** Click at a normalised (0..1) point on the primary screen. */
 export async function clickMouse(nx: number, ny: number, button: 'left' | 'right', count: number): Promise<void> {
-  const [down, up] = button === 'right' ? [0x08, 0x10] : [0x02, 0x04];
+  touched();
   const n = Math.max(1, Math.min(2, count | 0));
+  if (await viaHelper(`C ${norm(nx)} ${norm(ny)} ${button === 'right' ? 'R' : 'L'} ${n}`)) return;
+  const [down, up] = button === 'right' ? [0x08, 0x10] : [0x02, 0x04];
   const clicks = Array.from({ length: n }, () =>
     `$m::mouse_event(${down},0,0,0,[System.UIntPtr]::Zero); $m::mouse_event(${up},0,0,0,[System.UIntPtr]::Zero); Start-Sleep -Milliseconds 40`).join('\n');
   await psRun(
@@ -185,7 +251,47 @@ export async function clickMouse(nx: number, ny: number, button: 'left' | 'right
   );
 }
 
+/** Move the pointer BY a few pixels — the phone's trackpad. */
+export async function nudgeMouse(dx: number, dy: number): Promise<void> {
+  const x = Math.max(-400, Math.min(400, Math.round(dx))), y = Math.max(-400, Math.min(400, Math.round(dy)));
+  if (!x && !y) return;
+  if (await viaHelper(`N ${x} ${y}`)) return;
+  await psRun(`$s = @"
+${MOUSE_MEMBERS}
+"@
+$m = Add-Type -MemberDefinition $s -Name Nudge -Namespace Sakhi -PassThru
+$m::mouse_event(1,${x >>> 0},${y >>> 0},0,[System.UIntPtr]::Zero)`, 6_000);
+}
+
+/** Click where the pointer already is (trackpad tap). */
+export async function clickHere(button: 'left' | 'right', count: number): Promise<void> {
+  touched();
+  const n = Math.max(1, Math.min(2, count | 0));
+  if (await viaHelper(`H ${button === 'right' ? 'R' : 'L'} ${n}`)) return;
+  const [down, up] = button === 'right' ? [0x08, 0x10] : [0x02, 0x04];
+  const clicks = Array.from({ length: n }, () => `$m::mouse_event(${down},0,0,0,[System.UIntPtr]::Zero); $m::mouse_event(${up},0,0,0,[System.UIntPtr]::Zero); Start-Sleep -Milliseconds 40`).join('\n');
+  await psRun(`$s = @"
+${MOUSE_MEMBERS}
+"@
+$m = Add-Type -MemberDefinition $s -Name ClickHere -Namespace Sakhi -PassThru
+${clicks}`);
+}
+
+/** Hold or let go of a mouse button (dragging from the trackpad). */
+export async function mouseButton(button: 'left' | 'right', down: boolean): Promise<void> {
+  touched();
+  if (await viaHelper(`B ${button === 'right' ? 'R' : 'L'} ${down ? 'd' : 'u'}`)) return;
+  const f = button === 'right' ? (down ? 0x08 : 0x10) : (down ? 0x02 : 0x04);
+  await psRun(`$s = @"
+${MOUSE_MEMBERS}
+"@
+$m = Add-Type -MemberDefinition $s -Name Btn -Namespace Sakhi -PassThru
+$m::mouse_event(${f},0,0,0,[System.UIntPtr]::Zero)`);
+}
+
 export async function wheelMouse(dx: number, dy: number): Promise<void> {
+  touched();
+  if ((dx || dy) && await viaHelper(`W ${dx | 0} ${dy | 0}`)) return;
   const lines: string[] = [];
   if (dy) lines.push(`$m::mouse_event(0x0800,0,0,${dy | 0},[System.UIntPtr]::Zero)`);
   if (dx) lines.push(`$m::mouse_event(0x1000,0,0,${dx | 0},[System.UIntPtr]::Zero)`);
@@ -201,6 +307,8 @@ const KEY_MEMBER = '[DllImport("user32.dll")] public static extern void keybd_ev
 /** A key with optional modifiers held around it, by virtual-key code. */
 export async function pressCombo(vks: number[], mods: number[]): Promise<void> {
   if (!vks.length) return;
+  touched();
+  if (await viaHelper(`K ${vks.join(',')} ${mods.length ? mods.join(',') : '-'}`)) return;
   const down = (vk: number) => `$k::keybd_event(${vk},0,0,[System.UIntPtr]::Zero)`;
   const up = (vk: number) => `$k::keybd_event(${vk},0,2,[System.UIntPtr]::Zero)`;
   const body = [
@@ -213,6 +321,10 @@ export async function pressCombo(vks: number[], mods: number[]): Promise<void> {
 
 /** Types literal text into the focused window. Uses SendKeys, escaped. */
 export async function typeText(text: string): Promise<void> {
+  if (!text) return;
+  touched();
+  /* Unicode keystrokes: any character, no SendKeys escaping, in order. */
+  if (await viaHelper(`T ${Buffer.from(text, 'utf8').toString('base64')}`)) return;
   const body = sendKeysEscape(text);
   if (!body) return;
   await psRun(

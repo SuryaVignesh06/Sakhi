@@ -1,3 +1,4 @@
+import { redactSecrets } from '../security/secrets.js';
 /**
  * The one interface every provider implements.
  *
@@ -18,6 +19,8 @@ export interface ToolCall {
 export interface ChatMessage {
   role: 'system' | 'user' | 'assistant' | 'tool';
   content: string;
+  /** Image inputs stay separate from text and never enter conversation logs. */
+  images?: { mimeType: 'image/jpeg' | 'image/png'; data: string }[];
   /** Set on an assistant turn that requested tools. */
   toolCalls?: ToolCall[];
   /** Set on a tool result, correlating back to the call. */
@@ -50,6 +53,8 @@ export interface StreamOptions {
   messages: ChatMessage[];
   temperature?: number;
   maxTokens?: number;
+  /** Request compact structured output on runtimes that support it. */
+  responseFormat?: 'json';
   /** Aborts the upstream HTTP request when the user cancels. */
   signal?: AbortSignal;
   /** Offered to the model. Omit to disable tool calling for this turn. */
@@ -98,6 +103,7 @@ export interface Provider {
    * `undefined` means "cannot tell" — treat as capable.
    */
   modelSupportsTools?(model: string): Promise<boolean | undefined>;
+  modelSupportsVision?(model: string): Promise<boolean | undefined>;
 
   /** Is this provider usable right now — key present, or server reachable. */
   isConfigured(): Promise<boolean>;
@@ -124,7 +130,7 @@ export interface Provider {
 /** Thrown when a provider is selected but cannot run. */
 export class ProviderUnavailable extends Error {
   constructor(public providerId: ProviderId, message: string) {
-    super(message);
+    super(redactSecrets(message));
     this.name = 'ProviderUnavailable';
   }
 }
@@ -144,7 +150,7 @@ export async function* sseLines(
 
   try {
     while (true) {
-      if (signal?.aborted) return;
+      signal?.throwIfAborted();
       const { done, value } = await reader.read();
       if (done) break;
       buf += decoder.decode(value, { stream: true });
@@ -165,5 +171,5 @@ export async function* sseLines(
 /** Reads an error body without letting a huge HTML page into the message. */
 export async function errorText(res: Response): Promise<string> {
   const body = await res.text().catch(() => '');
-  return `HTTP ${res.status}${body ? ` — ${body.slice(0, 200)}` : ''}`;
+  return `HTTP ${res.status}${body ? ` — ${redactSecrets(body).slice(0, 200)}` : ''}`;
 }

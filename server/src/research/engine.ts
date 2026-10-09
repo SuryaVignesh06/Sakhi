@@ -1158,6 +1158,11 @@ export async function saveReport(pkg: ResearchPackage, answer: string): Promise<
       `(${pkg.manifest.readerFallbacks} through a reader fallback). Passages were scored with BM25 against the question and its sub-questions.`,
   ];
   await writeFile(path.join(pkg.dir, 'report.md'), lines.join('\n'), 'utf8').catch(() => {});
+  /* And a copy in the Library (~/Sakhi/Generated/Reports), with everything
+     else Sakhi has made, named after the question it answered. */
+  const { save } = await import('../tools/create.js');
+  const name = (pkg.plan.core || pkg.question).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60) || 'report';
+  await save('Reports', name, 'md', lines.join('\n'), 'file').catch(() => {});
 }
 
 /**
@@ -1263,6 +1268,7 @@ export function briefFor(pkg: ResearchPackage): string {
     '- Keep jurisdiction, dates and versions explicit. If something is not in the evidence, say it is not established rather than guessing.',
     '- Do not call any tools — the research is already done.',
     '- Write for the user. Never mention this research note, its headings, "coverage", "gaps", "passages" or "the brief", and never put anything other than a source id like [S3] in square brackets.',
+    '- Provide a deeply structured report: use clear markdown section headings (### Overview, ### Key Findings, ### Data Matrix), bold bullet highlights, and structured markdown tables for numerical or comparative data.',
     shape,
   ].join('\n');
 }

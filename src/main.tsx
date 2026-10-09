@@ -1,59 +1,25 @@
-import React from 'react';
-import ReactDOM from 'react-dom/client';
-import { App } from './App';
-import DesktopWidget from './DesktopWidget';
-import MobileApp from './mobile/MobileApp';
-import './fonts.css';
-import './index.css';
-import './markdown.css';
-/* Last, deliberately. Vite emits CSS in import order, so this is the sheet
-   that wins ties — which is what lets it re-point the legacy tokens the older
-   sheets read from, and undo the `!important` rules in ChatView.css that
-   pinned answer text to white and broke light mode. */
-import './design-system.css';
-/* `.jelly-item` is used by the composer's + menu and the account menu,
-   neither of which renders a JellyRadio, so the sheet cannot rely on the
-   component being imported to pull it in. */
-import './components/ui/JellyRadio.css';
-/* The shape language — pills, rounded cards — sits above everything else. */
-import './rounded.css';
-/* Surfaces, sidebar and glass — the last word on colour. */
-import './polish.css';
-import './settings-clean.css';
-/* Frosted glass for every card and the chat box — the final word. */
-import './glass.css';
-import { applySettings } from './settingsStore';
-import { isPackaged } from './connect/host';
+import { restoreNativeSession } from './mobile/nativeSession';
 
-/* Before the first paint: font scale, density and accent are read off the
-   document element by the stylesheet, so they have to be on it by the time
-   React renders or the app flashes at the default size. */
-applySettings();
-
-/**
- * One bundle, three entry points.
- *
- * The main process opens the floating widget with `?widget=1`, and a paired
- * phone opens the mobile client with `?m=1` — the URL the pairing QR encodes.
- * Each flag mounts one root and only one: the widget must not mount the whole
- * app shell, or it would run a second event stream, a second voice loop and a
- * second copy of every background poller, and the phone must not mount a
- * dashboard built for a mouse and a 27-inch screen.
- */
-const params = new URLSearchParams(window.location.search);
-const isWidget = params.has('widget');
-/* The packaged app in apps/mobile serves index.html from inside the bundle,
-   so there is no query string to carry the flag — being the phone app IS the
-   flag. Checked second so the desktop and widget paths are untouched. */
-const isMobile = params.has('m') || isPackaged();
-
-/* The phone is a fixed, full-height surface with its own scroll containers.
-   Without this the document itself scrolls behind the tab bar and the address
-   bar never settles. */
-if (isMobile) document.documentElement.setAttribute('data-sakhi-mobile', '');
-
-ReactDOM.createRoot(document.getElementById('root')!).render(
-  <React.StrictMode>
-    {isWidget ? <DesktopWidget /> : isMobile ? <MobileApp /> : <App />}
-  </React.StrictMode>
-);
+// Restore the paired desktop before modules resolve their API address.
+async function start() {
+  try { await restoreNativeSession(); }
+  catch (error) { console.warn('Could not restore native pairing:', error); }
+  const { API_BASE } = await import('./api');
+  const nativeFetch = window.fetch.bind(window);
+  window.fetch = (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : String(input), location.href);
+    if (url.origin !== new URL(API_BASE).origin) return nativeFetch(input, init);
+    const headers = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
+    const deviceToken = localStorage.getItem('sakhi.device.token');
+    if (deviceToken && !headers.has('Authorization')) headers.set('Authorization', `Bearer ${deviceToken}`);
+    return nativeFetch(input, { ...init, headers, credentials: 'include' });
+  };
+  const NativeEventSource = window.EventSource;
+  window.EventSource = class extends NativeEventSource {
+    constructor(url: string | URL, init?: EventSourceInit) {
+      super(url, { ...init, withCredentials: new URL(url, location.href).origin === new URL(API_BASE).origin });
+    }
+  };
+  await import('./appEntry');
+}
+void start();

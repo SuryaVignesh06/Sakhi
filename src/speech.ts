@@ -24,6 +24,29 @@ export interface Transcript {
   engine: SttEngine;
   /** Set when the online engine failed and Moonshine answered instead. */
   fellBack?: string;
+  /**
+   * With Owner-only voice on: the backend's handle for what it concluded
+   * about who was speaking. Sent back with the request; it is an id, not a
+   * verdict — the verdict stays on the server.
+   */
+  utteranceId?: string;
+  /** A hint for the island's label only. Nothing that decides reads it. */
+  speaker?: 'owner' | 'unverified';
+}
+
+/**
+ * The last spoken request, as the backend identified it.
+ *
+ * The voice call transcribes an utterance and, a few steps later, sends it
+ * as a request (or as the answer to an approval card). Rather than thread the
+ * id through every callback in between, it is parked here for the moment it
+ * takes, and taken — once — by whoever sends those words.
+ */
+let lastUtterance: { id: string; text: string; at: number } | null = null;
+export function takeUtterance(): { utteranceId?: string; said?: string } {
+  const u = lastUtterance;
+  lastUtterance = null;
+  return u && Date.now() - u.at < 80_000 ? { utteranceId: u.id, said: u.text } : {};
 }
 
 /* ─── RECORDING ───────────────────────────────────────────────────── */
@@ -39,11 +62,15 @@ export interface Transcript {
 export class PcmRecorder {
   private ctx: AudioContext | null = null;
   private stream: MediaStream | null = null;
-  private node: ScriptProcessorNode | null = null;
+  private node: AudioWorkletNode | null = null;
   private chunks: Float32Array[] = [];
+  private generation = 0;
+  private captured = 0;
+  get totalSamples(): number { return this.captured; }
 
   async start(): Promise<void> {
-    this.stream = await navigator.mediaDevices.getUserMedia({
+    const generation = ++this.generation;
+    const stream = await navigator.mediaDevices.getUserMedia({
       audio: {
         channelCount: 1,
         echoCancellation: true,
@@ -52,25 +79,29 @@ export class PcmRecorder {
       },
     });
 
-    this.ctx = new AudioContext({ sampleRate: SAMPLE_RATE });
-    const src = this.ctx.createMediaStreamSource(this.stream);
-
-    /* ScriptProcessor is deprecated in favour of AudioWorklet, but a worklet
-       needs a separately served module file; for a mono 16k capture the
-       difference is not audible and this keeps the build a single bundle. */
-    this.node = this.ctx.createScriptProcessor(4096, 1, 1);
-    this.node.onaudioprocess = (e) => {
-      // The buffer is reused between callbacks, so it must be copied.
-      this.chunks.push(new Float32Array(e.inputBuffer.getChannelData(0)));
-    };
-
-    src.connect(this.node);
-    // Destination connection is required for the processor to be pulled, but
-    // a zero gain keeps the user from hearing themselves.
-    const mute = this.ctx.createGain();
-    mute.gain.value = 0;
-    this.node.connect(mute);
-    mute.connect(this.ctx.destination);
+    if (generation !== this.generation) {
+      stream.getTracks().forEach(track => track.stop());
+      throw new DOMException('Microphone start cancelled', 'AbortError');
+    }
+    this.stream = stream;
+    const ctx = this.ctx = new AudioContext({ sampleRate: SAMPLE_RATE });
+    try {
+      await ctx.resume();
+      await ctx.audioWorklet.addModule(new URL('./voice/pcm-worklet.js', import.meta.url).href);
+      if (generation !== this.generation) throw new DOMException('Microphone start cancelled', 'AbortError');
+      const node = this.node = new AudioWorkletNode(ctx, 'sakhi-capture');
+      node.port.onmessage = ({ data }) => {
+        if (generation === this.generation) { this.chunks.push(data); this.captured += data.length; }
+      };
+      ctx.createMediaStreamSource(stream).connect(node);
+      const mute = ctx.createGain();
+      mute.gain.value = 0;
+      node.connect(mute);
+      mute.connect(ctx.destination);
+    } catch (error) {
+      if (generation === this.generation) this.stop();
+      throw error;
+    }
   }
 
   /** Samples buffered right now. Cheap — no copy. */
@@ -128,12 +159,13 @@ export class PcmRecorder {
    * audio that makes overlapping windows work.
    */
   trimTo(keep: number): void {
-    const all = this.peek();
-    this.chunks = all.length > keep ? [all.slice(-keep)] : [all];
+    if (this.length > keep) this.chunks = [this.tail(keep)];
   }
 
   stop(): Float32Array {
+    ++this.generation;
     const out = this.peek();
+    if (this.node) this.node.port.onmessage = null;
     this.node?.disconnect();
     this.node = null;
     this.stream?.getTracks().forEach((t) => t.stop());
@@ -149,6 +181,39 @@ export class PcmRecorder {
   }
 }
 
+/* ─── HANDING THE MICROPHONE OVER ─────────────────────────────────── */
+
+/**
+ * The wake word's live recorder, passed to the call that the wake word opens.
+ *
+ * "Hey Sakhi, open YouTube" is one breath. Stopping the wake word's
+ * microphone and opening a new one for the call lost the words said in
+ * between — the request — so the user had to say it twice. Instead the
+ * recorder that heard the name keeps running, its buffer (the name and
+ * whatever followed) intact, and the call adopts it.
+ */
+export interface MicHandoff {
+  rec: PcmRecorder;
+  /** What the wake word heard after the name, if anything ("open"). */
+  rest: string;
+}
+let handed: MicHandoff | null = null;
+
+export function handOffMic(h: MicHandoff): void {
+  if (handed && handed.rec !== h.rec) handed.rec.stop();
+  handed = h;
+  /* Nobody took it (the call did not open): do not leave the mic on. */
+  window.setTimeout(() => {
+    if (handed === h) { h.rec.stop(); handed = null; }
+  }, 4000);
+}
+
+export function takeHandedMic(): MicHandoff | null {
+  const h = handed;
+  handed = null;
+  return h && h.rec.active ? h : null;
+}
+
 /* ─── RECOGNITION ─────────────────────────────────────────────────── */
 
 /**
@@ -160,7 +225,7 @@ export class PcmRecorder {
  * the threshold and was thrown away — which is what stopped live partials from
  * ever appearing for anyone who does not shout.
  */
-function hasSpeech(pcm: Float32Array): boolean {
+export function hasSpeech(pcm: Float32Array): boolean {
   if (!pcm.length) return false;
   const win = Math.min(pcm.length, Math.round(SAMPLE_RATE * 0.1));
   let peak = 0;
@@ -176,35 +241,48 @@ function hasSpeech(pcm: Float32Array): boolean {
 export async function transcribe(
   pcm: Float32Array,
   engine: SttEngine,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  /** `speaker`: this is a request about to be sent — ask the backend whose voice it is. */
+  opts?: { speaker?: boolean }
 ): Promise<Transcript | null> {
   if (pcm.length < SAMPLE_RATE * 0.25 || !hasSpeech(pcm)) return null;
 
-  const r = await fetch(`${API_BASE}/api/stt?engine=${engine}`, {
+  const r = await fetch(`${API_BASE}/api/stt?engine=${engine}${opts?.speaker ? '&speaker=1' : ''}`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/octet-stream' },
     // A copy, because the view may not span its whole backing buffer.
     body: pcm.slice().buffer,
-    signal,
+    signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(60_000)]) : AbortSignal.timeout(60_000),
   });
 
   if (!r.ok) {
     const j = await r.json().catch(() => ({}));
     throw new Error(j.error ?? `Transcription failed (${r.status}).`);
   }
-  return r.json();
+  const out = (await r.json()) as Transcript;
+  if (opts?.speaker) lastUtterance = out.utteranceId ? { id: out.utteranceId, text: out.text ?? '', at: Date.now() } : null;
+  return out;
 }
 
 /* ─── SYNTHESIS ───────────────────────────────────────────────────── */
 
 let current: HTMLAudioElement | null = null;
+let synthesis: AbortController | null = null;
+let speechGeneration = 0;
+let finishSpeech: (() => void) | null = null;
 
 /** Stops whatever is being spoken right now. */
 export function stopSpeaking() {
-  if (!current) return;
-  current.pause();
-  URL.revokeObjectURL(current.src);
-  current = null;
+  ++speechGeneration;
+  synthesis?.abort();
+  synthesis = null;
+  if (current) {
+    current.pause();
+    URL.revokeObjectURL(current.src);
+    current = null;
+  }
+  finishSpeech?.();
+  finishSpeech = null;
 }
 
 /**
@@ -216,18 +294,24 @@ export function stopSpeaking() {
 export async function speak(text: string, opts: { voice?: string; speed?: number } = {}): Promise<void> {
   stopSpeaking();
   if (!text.trim()) return;
+  const generation = speechGeneration;
+  const controller = synthesis = new AbortController();
 
   const r = await fetch(`${API_BASE}/api/tts`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ text, ...opts }),
+    signal: controller.signal,
   });
+  if (generation !== speechGeneration) return;
   if (!r.ok) {
     const j = await r.json().catch(() => ({}));
     throw new Error(j.error ?? `Speech synthesis failed (${r.status}).`);
   }
 
-  const url = URL.createObjectURL(await r.blob());
+  const blob = await r.blob();
+  if (generation !== speechGeneration) return;
+  const url = URL.createObjectURL(blob);
   const el = new Audio(url);
   current = el;
 
@@ -237,8 +321,10 @@ export async function speak(text: string, opts: { voice?: string; speed?: number
         URL.revokeObjectURL(url);
         current = null;
       }
+      if (finishSpeech === done) finishSpeech = null;
       resolve();
     };
+    finishSpeech = done;
     el.onended = done;
     el.onerror = done;
     void el.play().catch(done);

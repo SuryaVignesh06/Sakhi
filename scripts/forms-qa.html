@@ -1,0 +1,25 @@
+<!doctype html><html><head><meta charset="utf-8"><title>Form and quiz QA</title>
+<style>body{font:16px system-ui;padding:25px;max-width:800px}fieldset{margin:12px 0}label{display:block;margin:8px}input,textarea,select{font:inherit}iframe{width:100%;height:100px}.hidden-control{position:absolute;width:1px;height:1px;opacity:0}</style></head><body>
+<div id="react"></div>
+<form id="form">
+ <label>Email<input type="email" name="email"></label>
+ <label>Notes<textarea></textarea></label>
+ <label>Country<select><option value="">Choose</option><option value="IN">India</option><option value="GB">United Kingdom</option></select></label>
+ <label>Languages<select multiple><option value="en">English</option><option value="hi">Hindi</option><option value="fr">French</option></select></label>
+ <fieldset><legend>Choose hobbies</legend><label><input class="hidden-control" type="checkbox" value="music">Music</label><label><input type="checkbox" checked value="sports">Sports</label></fieldset>
+ <fieldset><legend>What is 2 + 2?</legend><label><input type="radio" name="math" value="four">4</label><label><input type="radio" name="math" value="six">6</label></fieldset>
+ <fieldset><legend>What is 3 + 3?</legend><label><input type="radio" name="math2" value="four">4</label><label><input type="radio" name="math2" value="six">6</label></fieldset>
+ <div role="group" aria-label="City"><button type="button" id="combo" role="combobox" aria-label="City" aria-expanded="false">Choose city</button><div id="options" hidden><button type="button" role="option" aria-selected="false">Hyderabad</button><button type="button" role="option" aria-selected="false">Delhi</button></div></div>
+ <button type="submit">Submit</button>
+</form>
+<div id="shadow"></div>
+<iframe srcdoc="<label>Department<input aria-label='Department'></label>"></iframe>
+<script type="module">
+import React, { useState } from 'react'; import { createRoot } from 'react-dom/client';
+function Name(){const [name,setName]=useState('');return React.createElement('label',null,'Full name',React.createElement('input',{value:name,onChange:e=>{setName(e.target.value);window.qaName=e.target.value}}));}
+createRoot(document.getElementById('react')).render(React.createElement(Name));
+document.getElementById('form').onsubmit=e=>{e.preventDefault();window.qaSubmitted=(window.qaSubmitted||0)+1;};
+document.getElementById('combo').onclick=e=>{e.currentTarget.setAttribute('aria-expanded','true');document.getElementById('options').hidden=false;};
+document.querySelectorAll('[role="option"]').forEach(el=>el.onclick=()=>{el.setAttribute('aria-selected','true');document.getElementById('combo').textContent=el.textContent;document.getElementById('options').hidden=true;});
+document.getElementById('shadow').attachShadow({mode:'open'}).innerHTML='<label for="team">Team</label><input id="team" aria-label="Team">';
+</script></body></html>

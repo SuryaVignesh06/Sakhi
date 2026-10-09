@@ -110,15 +110,17 @@ export function useWorkspace(options: { enabled?: boolean } = {}): WorkspaceApi 
         connect.devices().catch(() => ({ devices: [] as Device[], scopes: [] })),
       ]);
       if (!mounted.current) return;
-      seqRef.current = snap.seq;
+      /* Every list defaults to empty: the whole desktop shell reads this now,
+         and an older or half-started backend must not take it down. */
+      seqRef.current = Number(snap?.seq) || 0;
       setState((s) => ({
         ...s,
-        projects: snap.projects,
-        tasks: snap.tasks,
-        notes: snap.notes,
-        events: snap.events,
-        actions: actionList.actions,
-        devices: deviceList.devices.map((d) => ({ id: d.id, name: d.name, kind: d.kind, online: d.online })),
+        projects: snap?.projects ?? [],
+        tasks: snap?.tasks ?? [],
+        notes: snap?.notes ?? [],
+        events: snap?.events ?? [],
+        actions: actionList?.actions ?? [],
+        devices: (deviceList?.devices ?? []).map((d) => ({ id: d.id, name: d.name, kind: d.kind, online: d.online })),
         ready: true,
         error: null,
         seq: snap.seq,
@@ -132,7 +134,9 @@ export function useWorkspace(options: { enabled?: boolean } = {}): WorkspaceApi 
   /** Incremental catch-up after a reconnect. */
   const catchUp = useCallback(async () => {
     try {
-      const { records, head } = await connect.sync(seqRef.current);
+      const res = await connect.sync(seqRef.current);
+      const records = res?.records ?? [];
+      const head = Number(res?.head) || 0;
       if (!mounted.current) return;
       for (const r of records) applyRecord(r);
       /* A gap means the log has been pruned past our cursor. Falling back to a

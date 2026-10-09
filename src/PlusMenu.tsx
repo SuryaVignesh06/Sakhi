@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  ArrowLeft, Check, ChevronRight, Clipboard, Download, FileText, Folder,
-  Globe, Link2, MoreHorizontal, Plus, Settings, Terminal, Upload, X,
+  ArrowLeft, Check, ChevronRight, Clipboard, Copy, Download, FileText, Folder,
+  Globe, Link2, MoreHorizontal, Plus, Settings, X, ImagePlus, Sparkles, PenTool, Grid3x3,
 } from 'lucide-react';
 import './PlusMenu.css';
 
@@ -23,39 +23,53 @@ export interface Attachment {
   preview?: string;
   file?: File;
   text?: string;
+  /** Where it lives on disk (desktop app only), so the agent can open it. */
+  path?: string;
+  /** A folder attachment: how many files were inside. */
+  count?: number;
 }
 
-type Panel = 'root' | 'apps' | 'more';
+/** The real path of a picked file, when the desktop bridge can tell. */
+function pathOf(f: File): string {
+  try {
+    return (window as unknown as { sakhi?: { pathForFile?: (f: File) => string } }).sakhi?.pathForFile?.(f) ?? '';
+  } catch {
+    return '';
+  }
+}
 
-const APP_CATEGORIES: { label: string; apps: string[] }[] = [
-  { label: 'Development', apps: ['GitHub', 'GitLab', 'Bitbucket', 'VS Code', 'Cursor', 'Claude Code', 'Windsurf'] },
-  { label: 'Storage', apps: ['Google Drive', 'OneDrive', 'Dropbox', 'Box', 'iCloud'] },
-  { label: 'Productivity', apps: ['Notion', 'Obsidian', 'Todoist', 'Trello', 'Jira', 'Linear', 'ClickUp'] },
-  { label: 'Communication', apps: ['Slack', 'Discord', 'Microsoft Teams', 'Gmail', 'Outlook'] },
-  { label: 'Calendar', apps: ['Google Calendar', 'Outlook Calendar'] },
-  { label: 'AI', apps: ['OpenAI', 'Gemini', 'Anthropic', 'OpenRouter', 'Ollama', 'LM Studio'] },
-];
+type Panel = 'root' | 'more' | 'image';
 
-const MORE_ITEMS: { label: string; icon: typeof Download }[] = [
-  { label: 'Export Chat', icon: Download },
-  { label: 'Import Chat', icon: Upload },
-  { label: 'Export Conversation', icon: Download },
-  { label: 'Import Workspace', icon: Upload },
-  { label: 'Create Workspace', icon: Plus },
-  { label: 'Open Recent Workspace', icon: Folder },
-  { label: 'Developer Tools', icon: Terminal },
+/** What the next message makes, when the image switch is on. */
+export type ImageMode = 'auto' | 'draw' | 'pixel';
+const IMAGE_MODES: { id: ImageMode; label: string; hint: string; Icon: typeof Sparkles }[] = [
+  { id: 'auto', label: 'Best image model', hint: 'OpenAI / Gemini / FLUX, whichever is set up', Icon: Sparkles },
+  { id: 'draw', label: 'Drawn by the chat model', hint: 'Any model — it plans the picture, then paints it as vector art', Icon: PenTool },
+  { id: 'pixel', label: 'Pixel art', hint: 'Any model — it decides the colour of every pixel', Icon: Grid3x3 },
 ];
+const IMAGE_LABEL: Record<ImageMode, string> = { auto: 'Image', draw: 'Drawn image', pixel: 'Pixel art' };
 
 export default function PlusMenu({
   onAttach,
   webSearch,
   onToggleWebSearch,
   onOpenSettings,
+  onOpenIntegrations,
+  getTranscript,
+  imageMode = null,
+  onImageMode,
 }: {
   onAttach: (a: Attachment[]) => void;
   webSearch: boolean;
   onToggleWebSearch: (on: boolean) => void;
   onOpenSettings?: () => void;
+  /** Opens the Integrations page, where apps are really connected. */
+  onOpenIntegrations?: () => void;
+  /** The conversation as Markdown, for export and copy. */
+  getTranscript?: () => string;
+  /** The image switch: null = off; otherwise the next message is a picture to make. */
+  imageMode?: ImageMode | null;
+  onImageMode?: (mode: ImageMode | null) => void;
 }) {
   const [open, setOpen] = useState(false);
   const [panel, setPanel] = useState<Panel>('root');
@@ -92,17 +106,71 @@ export default function PlusMenu({
 
   const takeFiles = (list: FileList | null, asFolder = false) => {
     if (!list?.length) return;
-    const items: Attachment[] = [...list].map((f) => ({
+    const files = [...list];
+
+    /* A folder is ONE attachment — the folder — not a chip per file inside
+       it. Its path is the first file's path with the part below the folder
+       cut off. */
+    if (asFolder) {
+      const first = files[0] as File & { webkitRelativePath?: string };
+      const rel = first.webkitRelativePath || first.name;
+      const folderName = rel.split('/')[0] || 'Folder';
+      const full = pathOf(first);
+      const below = rel.split('/').slice(1).join('/');
+      const folderPath = full && below && full.replace(/\\/g, '/').endsWith(`/${below}`)
+        ? full.slice(0, full.length - below.length - 1)
+        : '';
+      onAttach([{
+        id: crypto.randomUUID(),
+        kind: 'folder',
+        name: folderName,
+        path: folderPath || undefined,
+        count: files.length,
+        size: files.reduce((n, f) => n + f.size, 0),
+      }]);
+      close();
+      return;
+    }
+
+    const items: Attachment[] = files.map((f) => ({
       id: crypto.randomUUID(),
-      kind: asFolder ? 'folder' : kindOf(f),
-      // webkitRelativePath is what makes a folder pick readable.
-      name: (f as File & { webkitRelativePath?: string }).webkitRelativePath || f.name,
+      kind: kindOf(f),
+      name: f.name,
       size: f.size,
       file: f,
+      path: pathOf(f) || undefined,
       preview: f.type.startsWith('image/') ? URL.createObjectURL(f) : undefined,
     }));
     onAttach(items);
     close();
+  };
+
+  const download = (name: string, text: string) => {
+    const url = URL.createObjectURL(new Blob([text], { type: 'text/markdown' }));
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = name;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 2000);
+  };
+
+  const exportChat = () => {
+    const md = getTranscript?.() ?? '';
+    if (!md.trim()) { setNote('Nothing to export yet.'); return; }
+    download(`sakhi-chat-${new Date().toISOString().slice(0, 10)}.md`, md);
+    close();
+  };
+
+  const copyChat = async () => {
+    const md = getTranscript?.() ?? '';
+    if (!md.trim()) { setNote('Nothing to copy yet.'); return; }
+    try {
+      await navigator.clipboard.writeText(md);
+      setNote('Conversation copied.');
+      setTimeout(close, 900);
+    } catch (e) {
+      setNote(`Could not copy — ${(e as Error).message}`);
+    }
   };
 
   /**
@@ -187,6 +255,16 @@ export default function PlusMenu({
         <Plus size={18} strokeWidth={1.5} />
       </button>
 
+      {imageMode && (
+        <span className="pm-chip pm-chip--image">
+          <ImagePlus size={12} />
+          {IMAGE_LABEL[imageMode]}
+          <button onClick={() => onImageMode?.(null)} aria-label="Turn off image generation" type="button">
+            <X size={11} />
+          </button>
+        </span>
+      )}
+
       {webSearch && (
         <span className="pm-chip">
           <Globe size={12} />
@@ -215,10 +293,24 @@ export default function PlusMenu({
                 <Globe size={15} /> <span>Web Search</span>
                 {webSearch && <Check size={14} className="pm-tick" />}
               </button>
+              {onImageMode && (
+                <button
+                  className={`pm-item jelly-item ${imageMode ? 'is-on' : ''}`}
+                  role="menuitem"
+                  onClick={() => setPanel('image')}
+                >
+                  <ImagePlus size={15} /> <span>Create Image</span>
+                  {imageMode ? <Check size={14} className="pm-tick" /> : <ChevronRight size={14} className="pm-more" />}
+                </button>
+              )}
               <button className="pm-item jelly-item" role="menuitem" onClick={pasteClipboard}>
                 <Clipboard size={15} /> <span>Paste Clipboard</span>
               </button>
-              <button className="pm-item jelly-item" role="menuitem" onClick={() => setPanel('apps')}>
+              <button
+                className="pm-item jelly-item"
+                role="menuitem"
+                onClick={() => { onOpenIntegrations?.(); close(); }}
+              >
                 <Link2 size={15} /> <span>Connect Apps</span>
                 <ChevronRight size={14} className="pm-more" />
               </button>
@@ -230,29 +322,30 @@ export default function PlusMenu({
             </>
           )}
 
-          {panel === 'apps' && (
+          {panel === 'image' && (
             <>
               <div className="pm-head">
                 <button onClick={() => setPanel('root')} aria-label="Back" type="button"><ArrowLeft size={14} /></button>
-                <span>Connect Apps</span>
+                <span>Create Image</span>
               </div>
-              <div className="pm-scroll">
-                {APP_CATEGORIES.map((cat) => (
-                  <div key={cat.label} className="pm-cat">
-                    <div className="pm-cat-label">{cat.label}</div>
-                    {cat.apps.map((app) => (
-                      <button key={app} className="pm-app" type="button" disabled title="Integrations are not wired yet">
-                        <span className="pm-app-dot" />
-                        <span className="pm-app-name">{app}</span>
-                        <span className="pm-app-state">Not connected</span>
-                      </button>
-                    ))}
-                  </div>
-                ))}
-              </div>
-              <div className="pm-note">
-                Integrations need OAuth and a backend callback — none are connected yet.
-              </div>
+              {IMAGE_MODES.map(({ id, label, hint, Icon }) => (
+                <button
+                  key={id}
+                  className={`pm-item pm-item--tall ${imageMode === id ? 'is-on' : ''}`}
+                  role="menuitemradio"
+                  aria-checked={imageMode === id}
+                  onClick={() => { onImageMode?.(id); close(); }}
+                >
+                  <Icon size={15} />
+                  <span className="pm-item-text"><b>{label}</b><small>{hint}</small></span>
+                  {imageMode === id && <Check size={14} className="pm-tick" />}
+                </button>
+              ))}
+              {imageMode && (
+                <button className="pm-item" role="menuitem" onClick={() => { onImageMode?.(null); close(); }}>
+                  <X size={15} /> <span>Turn off</span>
+                </button>
+              )}
             </>
           )}
 
@@ -262,21 +355,16 @@ export default function PlusMenu({
                 <button onClick={() => setPanel('root')} aria-label="Back" type="button"><ArrowLeft size={14} /></button>
                 <span>More</span>
               </div>
-              {MORE_ITEMS.map(({ label, icon: Icon }) => {
-                const wired = label === 'Settings';
-                return (
-                  <button
-                    key={label}
-                    className="pm-item"
-                    role="menuitem"
-                    disabled={!wired}
-                    title={wired ? undefined : 'Not implemented yet'}
-                    onClick={() => { if (wired) { onOpenSettings?.(); close(); } }}
-                  >
-                    <Icon size={15} /> <span>{label}</span>
-                  </button>
-                );
-              })}
+              <button className="pm-item" role="menuitem" onClick={exportChat}>
+                <Download size={15} /> <span>Export chat</span>
+              </button>
+              <button className="pm-item" role="menuitem" onClick={copyChat}>
+                <Copy size={15} /> <span>Copy chat</span>
+              </button>
+              <button className="pm-item" role="menuitem" onClick={() => { onOpenSettings?.(); close(); }}>
+                <Settings size={15} /> <span>Settings</span>
+              </button>
+              {note && <div className="pm-note">{note}</div>}
             </>
           )}
         </div>

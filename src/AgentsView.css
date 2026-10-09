@@ -2,20 +2,39 @@
   height: 100%;
   overflow-y: auto;
   box-sizing: border-box;
-  padding: 40px clamp(20px, 5vw, 64px) 48px;
+  padding: 40px clamp(20px, 5vw, 64px) 56px;
   color: var(--pl-text-1, #fafafa);
+  width: 100%;
+}
+
+.ag-container {
+  width: 100%;
+  max-width: 1240px;
+  margin: 0 auto;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
 }
 
 .ag-head {
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
-  gap: 20px;
-  max-width: 920px;
-  margin-bottom: 24px;
+  gap: 24px;
+  width: 100%;
+  max-width: 100%;
+  margin-bottom: 28px;
 }
-.ag-title { margin: 0; font-size: 32px; font-weight: 700; letter-spacing: -0.02em; }
-.ag-sub { margin: 8px 0 0; max-width: 560px; font-size: 14.5px; line-height: 1.55; color: var(--pl-text-2, #a1a1aa); }
+.ag-title {
+  margin: 0;
+  font-size: 34px;
+  font-weight: 700;
+  letter-spacing: -0.03em;
+  background: linear-gradient(180deg, #ffffff 0%, #a1a1aa 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+.ag-sub { margin: 8px 0 0; max-width: 680px; font-size: 14.5px; line-height: 1.55; color: var(--pl-text-2, #a1a1aa); }
 .ag-sub code {
   margin: 0 3px;
   padding: 1px 7px;
@@ -67,7 +86,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  max-width: 920px;
+  max-width: 100%;
   margin-bottom: 16px;
   padding: 12px 16px;
   border-radius: 16px;
@@ -80,7 +99,7 @@
 
 /* ─── Editor ─── */
 .ag-editor {
-  max-width: 920px;
+  max-width: 100%;
   margin-bottom: 28px;
   padding: 22px;
   border-radius: 26px;
@@ -152,8 +171,8 @@
   padding: 0;
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
-  gap: 14px;
-  max-width: 920px;
+  gap: 16px;
+  max-width: 100%;
 }
 .ag-card {
   display: flex;
@@ -192,7 +211,7 @@
 
 /* ─── Empty ─── */
 .ag-empty-card {
-  max-width: 560px;
+  max-width: 600px;
   padding: 32px;
   border-radius: 26px;
   border: 1px dashed var(--pl-line-strong, rgba(255, 255, 255, 0.16));
@@ -245,9 +264,9 @@
 }
 
 /* ─── Sections ─── */
-.ag-section { max-width: 980px; }
-.ag-section-head { display: flex; align-items: center; gap: 10px; margin-bottom: 14px; flex-wrap: wrap; }
-.ag-section-title { margin: 0; font-size: 17px; font-weight: 700; letter-spacing: -0.01em; }
+.ag-section { width: 100%; max-width: 100%; }
+.ag-section-head { display: flex; align-items: center; gap: 10px; margin-bottom: 16px; flex-wrap: wrap; }
+.ag-section-title { margin: 0; font-size: 18px; font-weight: 700; letter-spacing: -0.01em; }
 .ag-section-badge {
   padding: 3px 10px;
   border-radius: 999px;
@@ -257,14 +276,17 @@
   background: var(--pl-surface-3, rgba(255, 255, 255, 0.08));
 }
 
+.ag-sec-open { margin-left: auto; }
+
 /* ─── Tiles: one per agent, name first ─── */
 .ag-tiles {
   list-style: none;
   margin: 0;
   padding: 0;
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(168px, 1fr));
-  gap: 14px;
+  grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+  gap: 16px;
+  width: 100%;
 }
 .ag-tiles > li { min-width: 0; }
 

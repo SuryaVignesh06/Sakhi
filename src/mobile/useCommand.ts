@@ -1,5 +1,6 @@
-import { useCallback, useRef, useState } from 'react';
-import { connect, apiBase, storedToken, type CommandResult } from '../connect/api';
+import { eventSource as openEvents } from '../connect/api';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { connect, apiBase, storedToken, storedIdentity, type CommandResult } from '../connect/api';
 
 /**
  * Saying something to Sakhi, from the phone.
@@ -45,12 +46,16 @@ export interface Turn {
   pending?: boolean;
   /** A question that needs an answer before anything more happens. */
   question?: boolean;
+  permission?: { id: string; permission: string; reason: string; turnId: string } | null;
 }
 
 export function useCommand(conversationIdRef: { current: string | undefined }) {
   const [turns, setTurns] = useState<Turn[]>([]);
   const [busy, setBusy] = useState(false);
   const streamRef = useRef<EventSource | null>(null);
+  const finishRef = useRef<(() => void) | null>(null);
+  const sending = useRef(false);
+  useEffect(() => () => { finishRef.current?.(); }, []);
 
   const push = useCallback((turn: Turn) => {
     setTurns((t) => [...t, turn]);
@@ -71,7 +76,12 @@ export function useCommand(conversationIdRef: { current: string | undefined }) {
     const base = apiBase();
 
     await new Promise<void>((resolve) => {
-      const source = new EventSource(`${base}/api/events?replay=0`);
+      const turnId = crypto.randomUUID();
+      const deviceId = storedIdentity()?.id;
+      const channel = `mobile:${deviceId}:${turnId}`;
+      /* This turn's own events, and only those — never the desktop's whole stream. */
+      void base;
+      const source = openEvents(`/api/connect/chat/stream?turnId=${encodeURIComponent(turnId)}`) as unknown as EventSource;
       streamRef.current = source;
 
       let text = '';
@@ -88,29 +98,42 @@ export function useCommand(conversationIdRef: { current: string | undefined }) {
         pushSteps();
       };
 
-      const finish = () => {
+      const timer = setTimeout(() => finish('The desktop has not finished. Check its connection before retrying.'), 10 * 60_000 + 5000);
+      const finish = (error?: string) => {
         if (settled) return;
         settled = true;
         source.close();
         streamRef.current = null;
-        /* Anything still "running" when the turn ends did finish — the stream
-           closing is the proof. Leaving spinners on a finished turn is the
-           thing that makes a UI look stuck. */
-        steps = steps.map((s) => (s.status === 'running' ? { ...s, status: 'done' } : s));
+        clearTimeout(timer);
+        finishRef.current = null;
+        // A completion frame is not proof that unfinished tools succeeded.
+        steps = steps.map((s) => (s.status === 'running' ? { ...s, status: 'failed' } : s));
         patch(replyId, {
           pending: false,
-          text: text || (steps.length ? 'Done.' : 'I could not answer that one.'),
+          text: error || text || 'The desktop did not return a result.',
           steps: [...steps],
           stage: undefined,
+          permission: null,
         });
         resolve();
       };
+      finishRef.current = () => finish('Stopped watching this desktop task.');
 
       source.onmessage = (ev) => {
         try {
-          const e = JSON.parse(ev.data) as { type: string; payload: Record<string, unknown> };
+          const e = JSON.parse(ev.data) as { type: string; channel?: string; payload: Record<string, unknown> };
+          if (e.channel !== channel) return;
           const p = e.payload ?? {};
           switch (e.type) {
+            case 'conversation.started':
+              if (typeof p.conversationId === 'string') conversationIdRef.current = p.conversationId;
+              break;
+            case 'permission.required':
+              patch(replyId, { permission: { id: String(p.id), permission: String(p.permission), reason: String(p.reason), turnId } });
+              break;
+            case 'clarify.required':
+              text = String(p.question || ''); patch(replyId, { text, question: true });
+              break;
             case 'response.chunk':
               if (typeof p.text === 'string') { text += p.text; patch(replyId, { text }); }
               break;
@@ -137,35 +160,39 @@ export function useCommand(conversationIdRef: { current: string | undefined }) {
               finish();
               break;
             case 'notification':
-              if (p.level === 'error') { text = text || String(p.message ?? ''); finish(); }
+              if (p.level === 'error') finish(String(p.message || 'The desktop task failed.'));
               break;
           }
         } catch { /* skip a malformed frame */ }
       };
 
-      source.onerror = () => finish();
+      source.onerror = () => finish('Lost the desktop connection. The task may still be running on your laptop.');
 
       /* Only now is the message sent: opening the stream first is what
          guarantees the first token is not missed. */
-      void fetch(`${base}/api/chat`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(storedToken() ? { Authorization: `Bearer ${storedToken()}` } : {}),
-        },
-        body: JSON.stringify({ message, conversationId: conversationIdRef.current }),
-      }).catch(() => finish());
+      source.onopen = () => {
+        source.onopen = null;
+        void fetch(`${base}/api/connect/chat`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            ...(storedToken() ? { Authorization: `Bearer ${storedToken()}` } : {}),
+          },
+          body: JSON.stringify({ message, conversationId: conversationIdRef.current, turnId }),
+        }).then(async response => {
+          const data = await response.json();
+          if (!response.ok) finish(data.error || `Desktop rejected the task (${response.status}).`);
+        }).catch(() => finish('Could not send the task to your desktop.'));
+      };
 
-      /* A cap, so a backend that dies mid-turn does not leave the phone
-         spinning forever. */
-      setTimeout(finish, 120_000);
     });
   }, [patch, conversationIdRef]);
 
   const send = useCallback(async (message: string): Promise<CommandResult | null> => {
     const text = message.trim();
-    if (!text || busy) return null;
+    if (!text || sending.current) return null;
 
+    sending.current = true;
     setBusy(true);
     push({ id: `u-${Date.now()}`, role: 'user', text });
     const replyId = `s-${Date.now()}`;
@@ -201,16 +228,30 @@ export function useCommand(conversationIdRef: { current: string | undefined }) {
       patch(replyId, { text: (e as Error).message, pending: false });
       return null;
     } finally {
+      sending.current = false;
       setBusy(false);
     }
   }, [busy, push, patch, streamChat, conversationIdRef]);
 
   const reset = useCallback(() => {
+    finishRef.current?.();
     streamRef.current?.close();
     streamRef.current = null;
     setTurns([]);
     setBusy(false);
   }, []);
 
-  return { turns, busy, send, reset };
+  const answerPermission = useCallback(async (replyId: string, ask: NonNullable<Turn['permission']>, granted: boolean) => {
+    try {
+      const response = await fetch(`${apiBase()}/api/connect/chat/permission`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${storedToken()}` },
+        body: JSON.stringify({ id: ask.id, turnId: ask.turnId, granted }),
+      });
+      const result = await response.json();
+      if (!response.ok || !result.answered?.ok) throw new Error(result.error || 'This permission request expired.');
+      patch(replyId, { permission: null });
+    } catch (error) { patch(replyId, { text: (error as Error).message }); }
+  }, [patch]);
+
+  return { turns, busy, send, reset, answerPermission };
 }

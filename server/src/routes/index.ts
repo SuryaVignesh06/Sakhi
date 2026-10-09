@@ -1,4 +1,6 @@
 import os from 'node:os';
+import { desktopAuthenticated } from '../security/localAuth.js';
+import { authenticate, hasScope, tokenFrom } from '../devices/registry.js';
 import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { GENERATED_ROOT } from '../tools/create.js';
@@ -10,12 +12,11 @@ import {
 } from '../audio/stt.js';
 import { hub } from '../events/emitter.js';
 import { orchestrator } from '../orchestrator/orchestrator.js';
-import { plan } from '../planner/planner.js';
 import { providers } from '../providers/manager.js';
 import { tools } from '../tools/registry.js';
 import {
   answerPermission, getAutonomy, isAutoApprove, listPending, setAutonomy,
-  type Autonomy,
+  type AnswerAuth, type Autonomy,
 } from '../tools/permissions.js';
 import { db } from '../db/client.js';
 import { getKey, hasSecret, listKeyStatus, setKey, setSecret } from '../security/keystore.js';
@@ -32,10 +33,40 @@ import { embedText } from '../rag/Embedder.js';
 import { addChunks } from '../rag/LocalVectorStore.js';
 import { analytics } from './analytics.js';
 import { connect } from './connect.js';
+import { brainGraph, defaultNewVault, isObsidianInstalled, loadVaultPath, obsidianVaults, setVaultPath, syncVault } from '../brain/brain.js';
+import { getUserProfile, setUserProfile } from '../profile/profile.js';
 import { listWindows, closeWindow, closeApplication } from '../remote/os.js';
 import { browserBridge } from '../browser/bridge.js';
+import { jobs } from '../scheduler/jobs.js';
+import { announceUnseen, cancelJob, scheduleJob } from '../scheduler/runner.js';
+import { security } from './security.js';
+import { trust } from './trust.js';
+import { startDesktopTurn } from './turns.js';
+import { admitDesktop, spokenAnswerTrust, supervised } from '../trust/supervisor.js';
+import { activeOwnerSession, ownerOnlyVoice, spendProof } from '../trust/session.js';
+import { registerUtterance, verifySpeaker, voiceStatus, type SpeakerVerdict } from '../trust/voice.js';
+import { logTrust } from '../trust/vault.js';
+import { isLocalRequest } from '../gateway/principal.js';
+import { appendAudit } from '../gateway/audit.js';
+import { getPolicy } from '../gateway/policy.js';
 
 export const api = Router();
+// Apply before analytics, security and every desktop route, including GET/SSE.
+api.use(async (req, res, next) => {
+  if (req.path === '/health' || req.path === '/connect' || req.path.startsWith('/connect/')) return next();
+  if (desktopAuthenticated(req)) return next();
+  // Mobile compatibility is explicit and read-only except speech. It never
+  // grants access to desktop conversations, approvals or global event streams.
+  const mobileRead = req.method === 'GET' && /^\/(providers(?:\/[^/]+\/models)?|models|voices|speech\/status)$/.test(req.path);
+  const mobileSpeech = req.method === 'POST' && /^\/(stt|tts|tts\/stream|speech\/preload)$/.test(req.path);
+  if (mobileRead || mobileSpeech) {
+    try {
+      const device = await authenticate(tokenFrom(req as never));
+      if (device && hasScope(device, mobileSpeech ? 'media' : 'system')) return next();
+    } catch { /* unavailable identity store never grants access */ }
+  }
+  res.status(401).json({ error: 'An authenticated desktop session or permitted device is required.', code: 'UNAUTHENTICATED' });
+});
 
 /* Real dashboard aggregates, kept out of this file because it is already
    a thousand lines. */
@@ -51,6 +82,54 @@ api.use(analytics);
    unprefixed mount would have silently shadowed both, because Express matches
    in registration order and this router is registered first. */
 api.use('/connect', connect);
+
+/* The Secure Gateway's log, policy and demo. Loopback only — see the file. */
+api.use('/security', security);
+
+/* Owner trust: the PIN, the lock, the voice profile, Guest Voice Mode and
+   the rules Sakhi may work under alone. Loopback only — see the file. */
+api.use('/trust', trust);
+
+/* ─── THE CONTROL PLANE IS LOCAL ──────────────────────────────────────
+   This server listens on the LAN so a paired phone can reach it, and the
+   phone's routes (above, under /connect) each authenticate a device token.
+   Everything below is the desktop app talking to its own backend, with no
+   token at all — which is only sound if nobody else can call it.
+
+   So every request below that changes something must come from this
+   machine. Without this, any device on the same Wi-Fi could start a chat
+   turn that drives the desktop, answer an approval card, switch autonomy to
+   "autonomous", or register a custom tool that runs a shell command — each
+   of which would walk straight past the gateway by impersonating its owner.
+
+   Reads stay open (the phone uses a few), and so do the speech endpoints,
+   which the phone posts audio to and which touch nothing. */
+const REMOTE_WRITES_OK = /^\/(stt|tts|tts\/stream|speech\/preload|audio\/duck)\/?$/;
+let lastRefusalLogged = 0;
+api.use((req, res, next) => {
+  if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') return next();
+  if (REMOTE_WRITES_OK.test(req.path) || isLocalRequest(req)) return next();
+
+  /* Logged, but at most once every few seconds: a refused request is worth
+     knowing about, and a flood of them must not be a way to fill the log. */
+  if (Date.now() - lastRefusalLogged > 5000) {
+    lastRefusalLogged = Date.now();
+    appendAudit({
+      requestId: crypto.randomUUID(), correlationId: 'http',
+      principal: { kind: 'unauthenticated', id: 'network', label: 'Unauthenticated network request' },
+      agent: null, origin: 'router', surface: 'interaction', tool: 'http', operation: `${req.method} ${req.path}`.slice(0, 80),
+      resources: [], args: {}, argsHash: '', risk: 'prohibited', effect: 'system',
+      decision: 'DENY', reasonCode: 'UNAUTHENTICATED',
+      message: 'A request from another machine tried to use the desktop\'s own control API and was refused.',
+      ruleId: 'identity.local-control-plane', policyVersion: getPolicy().version,
+      approval: 'not-required', state: 'DENIED',
+    });
+  }
+  res.status(401).json({
+    error: 'Only this computer can do that. Pair a device under Devices to control Sakhi remotely.',
+    code: 'UNAUTHENTICATED',
+  });
+});
 
 /* The online recogniser reuses the Gemini key this app already holds for chat,
    so better-than-Moonshine transcription needs no extra setup. Wired here
@@ -163,6 +242,15 @@ api.post('/tools/custom', async (req, res) => {
   if (!name || !description || !schema || !executionType || !executionConfig) {
     return res.status(400).json({ error: 'Missing fields' });
   }
+  /* A custom tool is a saved command; the name is how the gateway and the
+     model refer to it, so it has to be a plain identifier and must not be
+     able to pass for a built-in tool. */
+  if (typeof name !== 'string' || !/^[\w-]{1,64}$/.test(name) || tools.get(name)) {
+    return res.status(400).json({ error: 'Use a unique name made of letters, numbers, - and _.' });
+  }
+  if (executionType !== 'terminal' && executionType !== 'http') {
+    return res.status(400).json({ error: 'executionType must be "terminal" or "http".' });
+  }
   const tool = await db.raw.customTool.create({
     data: { name, description, schema, executionType, executionConfig },
   });
@@ -178,7 +266,72 @@ api.delete('/tools/custom/:id', async (req, res) => {
 
 /* ─── HEALTH ──────────────────────────────────────────────────────── */
 
+/* ─── BRAIN ───────────────────────────────────────────────────────────
+   The linked graph of chats, projects, tasks, notes and memories, and the
+   Obsidian vault it is mirrored into (brain/brain.ts). Desktop only. */
+const loopbackOnly = (req: Request, res: Response): boolean => {
+  const ip = req.ip ?? req.socket?.remoteAddress ?? '';
+  if (['::1', '127.0.0.1', '::ffff:127.0.0.1'].includes(ip)) return true;
+  res.status(403).json({ error: 'Only this computer can do that.' });
+  return false;
+};
+
+api.get('/brain/graph', async (_req, res) => {
+  res.json(await brainGraph());
+});
+
+api.get('/brain/vaults', async (req, res) => {
+  if (!loopbackOnly(req, res)) return;
+  res.json({
+    installed: isObsidianInstalled(),
+    vaults: obsidianVaults(),
+    current: await loadVaultPath(),
+    suggested: defaultNewVault()
+  });
+});
+
+api.post('/brain/vault', async (req, res) => {
+  if (!loopbackOnly(req, res)) return;
+  const p = typeof req.body?.path === 'string' ? req.body.path.trim() : '';
+  if (req.body?.path === null || p === '') {
+    await setVaultPath(null);
+    return res.json({ vault: await syncVault(), current: null });
+  }
+  if (!p || !path.isAbsolute(p)) return res.status(400).json({ error: 'Choose a folder (a full path).' });
+  await setVaultPath(p);
+  res.json({ vault: await syncVault(), current: p });
+});
+
+api.post('/brain/sync', async (req, res) => {
+  if (!loopbackOnly(req, res)) return;
+  res.json({ vault: await syncVault() });
+});
+
+/** Opens the vault (or one file in it) in the Obsidian app. */
+api.post('/brain/open', async (req, res) => {
+  if (!loopbackOnly(req, res)) return;
+  const vault = await loadVaultPath();
+  if (!vault) return res.status(409).json({ error: 'Pick a vault first.' });
+  const rel = typeof req.body?.rel === 'string' ? req.body.rel.replace(/\.\./g, '') : 'Sakhi.md';
+  const uri = `obsidian://open?path=${encodeURIComponent(path.join(vault, 'Sakhi', rel))}`;
+  if (process.platform === 'win32') execFile('cmd', ['/c', 'start', '', uri], { windowsHide: true }, () => {});
+  else execFile(process.platform === 'darwin' ? 'open' : 'xdg-open', [uri], () => {});
+  res.json({ ok: true, uri });
+});
+
+/** Local User Profile */
+api.get('/profile', async (_req, res) => {
+  res.json(await getUserProfile());
+});
+
+api.post('/profile', async (req, res) => {
+  if (!loopbackOnly(req, res)) return;
+  const updated = await setUserProfile(req.body ?? {});
+  res.json(updated);
+});
+
 api.get('/health', async (_req, res) => {
+  if (!desktopAuthenticated(_req)) return res.json({ ok: true });
   const database = await db.health();
   res.json({
     ok: true,
@@ -209,6 +362,7 @@ api.get('/events', (req: Request, res: Response) => {
      The last case used to replay the entire buffer, which handed a brand-new
      listener the whole previous conversation — including a "working" state
      whose completion event had already been and gone. */
+  void announceUnseen().catch(() => {});
   if (req.query.replay === '0') return;
 
   const since = Number(req.query.since);
@@ -237,6 +391,45 @@ api.get(/^\/artifacts\/(.+)$/, (req, res) => {
   res.sendFile(full, (err) => { if (err && !res.headersSent) res.status(404).json({ error: 'Not found.' }); });
 });
 
+/**
+ * The Library: everything Sakhi has made — documents, PDFs, slides, sheets,
+ * pictures, research reports — newest first. It is simply the contents of
+ * ~/Sakhi/Generated, so a file made by any route (a tool, a research turn,
+ * a picture) is in it the moment it exists.
+ */
+const LIBRARY_KIND: Record<string, string> = {
+  pdf: 'pdf', docx: 'document', doc: 'document', md: 'document', txt: 'document', html: 'document',
+  xlsx: 'sheet', csv: 'sheet', pptx: 'slides',
+  png: 'image', jpg: 'image', jpeg: 'image', webp: 'image', svg: 'image', gif: 'image',
+};
+api.get('/library', async (_req, res) => {
+  const { readdir, stat: statFile } = await import('node:fs/promises');
+  const items: { name: string; rel: string; url: string; kind: string; format: string; size: number; modified: string; folder: string }[] = [];
+  const walk = async (dir: string, depth: number): Promise<void> => {
+    if (depth > 4) return;
+    let entries;
+    try { entries = await readdir(dir, { withFileTypes: true }); } catch { return; }
+    for (const e of entries) {
+      if (e.name.startsWith('.')) continue;
+      const full = path.join(dir, e.name);
+      if (e.isDirectory()) { await walk(full, depth + 1); continue; }
+      const format = path.extname(e.name).slice(1).toLowerCase();
+      const st = await statFile(full).catch(() => null);
+      if (!st) continue;
+      const rel = path.relative(GENERATED_ROOT, full).split(path.sep).join('/');
+      const folder = rel.includes('/') ? rel.split('/')[0] : '';
+      items.push({
+        name: e.name, rel, format, size: st.size, modified: st.mtime.toISOString(), folder,
+        url: `/api/artifacts/${rel.split('/').map(encodeURIComponent).join('/')}`,
+        kind: folder.toLowerCase() === 'reports' ? 'report' : LIBRARY_KIND[format] ?? 'other',
+      });
+    }
+  };
+  await walk(GENERATED_ROOT, 0);
+  items.sort((a, b) => b.modified.localeCompare(a.modified));
+  res.json({ root: GENERATED_ROOT, items: items.slice(0, 1000) });
+});
+
 /** Opens a generated file in its default app, or shows it in the file manager. */
 api.post('/artifacts/open', (req, res) => {
   const full = generatedPath(String(req.body?.rel ?? ''));
@@ -251,78 +444,79 @@ api.post('/artifacts/open', (req, res) => {
   res.json({ ok: true });
 });
 
+/* ─── SCHEDULED JOBS ────────────────────────────────────────────────
+   Things Sakhi will do later, with or without the user. Created from chat
+   ("tomorrow at 9am register me for …") or here; run by scheduler/runner.ts. */
+
+api.get('/schedule', async (_req, res) => {
+  res.json({ jobs: await jobs.list() });
+});
+
+api.post('/schedule', async (req, res) => {
+  const { instruction, runAt, repeat, kind } = req.body ?? {};
+  const at = new Date(String(runAt ?? ''));
+  if (typeof instruction !== 'string' || !instruction.trim()) {
+    return res.status(400).json({ error: 'An "instruction" is required.' });
+  }
+  if (Number.isNaN(at.getTime()) || at.getTime() < Date.now() - 60_000) {
+    return res.status(400).json({ error: '"runAt" must be a future date.' });
+  }
+  const job = await scheduleJob({
+    kind: kind === 'remind' ? 'remind' : 'task',
+    instruction: instruction.trim(),
+    runAt: at,
+    repeat: repeat === 'daily' || repeat === 'weekly' ? repeat : null,
+  });
+  res.json({ job });
+});
+
+api.delete('/schedule/:id', async (req, res) => {
+  const job = await cancelJob(req.params.id);
+  if (!job) return res.status(404).json({ error: 'No such job.' });
+  res.json({ job });
+});
+
 /* ─── CHAT ────────────────────────────────────────────────────────── */
 
 api.post('/chat', async (req, res) => {
-  const { message, conversationId, provider, model, projectId, deepResearch } = req.body ?? {};
+  const { message, conversationId, provider, model, projectId, deepResearch, imageMode, attachments } = req.body ?? {};
   if (typeof message !== 'string' || !message.trim()) {
     return res.status(400).json({ error: 'A non-empty "message" is required.' });
   }
 
-  /**
-   * Settle the conversation id BEFORE anything is emitted.
-   *
-   * This used to announce `conversationId ?? h.id` — the request-handle id —
-   * while `plan()` separately did `input.conversationId ?? newConversation()`
-   * and wrote the turn's history under a DIFFERENT, freshly created row.
-   *
-   * So on a first turn the client was handed an id that no message was ever
-   * stored against, sent it back on turn two, and the planner loaded an empty
-   * history for it. The visible symptom is the one that matters: the
-   * assistant answered every follow-up as though the conversation had just
-   * started. Resolving it once, here, is what makes the id the client holds
-   * and the id the history lives under the same id.
-   */
-  const convoId =
-    typeof conversationId === 'string' && conversationId.trim()
-      ? conversationId.trim()
-      : (await db.newConversation(undefined, typeof projectId === 'string' && projectId ? projectId : undefined)).id;
-
-  // Return the request id immediately so the client can cancel, then stream
-  // everything else over the event channel. The HTTP response is not the
-  // transport for content — the event stream is.
-  let handleId: string | null = null;
-
-  const done = orchestrator.run(
-    async (h) => {
-      handleId = h.id;
-      h.emit('conversation.started', {
-        conversationId: convoId,
-        provider: provider ?? 'auto',
-        model: model ?? 'auto',
-      });
-      return plan(h, { message, conversationId: convoId, provider, model, projectId, deepResearch: deepResearch === true });
-    },
-    {
-      onFinish: async (h) => {
-        if (h.state === 'cancelled') {
-          hub.emit('notification', { level: 'info', message: 'Request cancelled.' });
-        }
-        // response.completed is emitted here, not in the planner, so it fires
-        // on every exit path including failure — the frontend always leaves
-        // its "active" state and the logo always stops.
-        hub.emit('response.completed', {
-          duration: Number(((h.durationMs ?? 0) / 1000).toFixed(2)),
-        });
-      },
-    }
-  );
-
-  // Give the orchestrator a tick to assign the id before replying.
-  await new Promise((r) => setImmediate(r));
-  res.status(202).json({ requestId: handleId, accepted: true });
-
-  const { handle, error } = await done;
-  if (error) {
-    hub.emit('notification', {
-      level: 'error',
-      message:
-        error instanceof ProviderUnavailable
-          ? error.message
-          : `Request failed: ${error.message}`,
-    });
-    await db.logAgent(null, 'planner', undefined, undefined, handle.durationMs, error.message);
+  /* ── The Security Supervisor ─────────────────────────────────────
+     Before a planner or an agent sees a word of this: who is it for? The
+     body says how the words arrived (typed, or spoken — with the id the
+     speech route issued for the utterance) and nothing about who said them;
+     that is worked out on the server. A spoken request that cannot be tied
+     to the owner is either a guest's, inside the guest scope, or it is held
+     here until the owner verifies. */
+  const admission = admitDesktop({
+    via: req.body?.via === 'voice' ? 'voice' : 'keyboard',
+    utteranceId: req.body?.utteranceId,
+    message,
+    conversationId: typeof conversationId === 'string' ? conversationId : undefined,
+    payload: { conversationId, provider, model, projectId, deepResearch, imageMode, attachments },
+  });
+  if (admission.outcome === 'deny') {
+    return res.status(403).json({ accepted: false, error: admission.message, code: admission.code });
   }
+  if (admission.outcome === 'auth_required') {
+    hub.emit('trust.auth_required', {
+      pendingId: admission.pendingId, reason: admission.reason, message: admission.message,
+      expiresAt: admission.expiresAt, via: req.body?.via === 'voice' ? 'voice' : 'keyboard',
+    });
+    return res.status(202).json({
+      accepted: false, authRequired: true, pendingId: admission.pendingId,
+      reason: admission.reason, message: admission.message, expiresAt: admission.expiresAt,
+    });
+  }
+
+  const turn = await startDesktopTurn(
+    { message, conversationId, provider, model, projectId, deepResearch, imageMode, attachments },
+    admission.context
+  );
+  res.status(202).json({ requestId: turn.requestId, accepted: true, trust: admission.context.trust });
 });
 
 api.post('/chat/cancel', (req, res) => {
@@ -358,7 +552,20 @@ api.post('/autonomy', (req, res) => {
   if (!['manual', 'assisted', 'autonomous'].includes(level)) {
     return res.status(400).json({ error: 'level must be manual, assisted or autonomous.' });
   }
+  const previous = getAutonomy();
   setAutonomy(level);
+  /* How much runs without asking is a security setting, so changing it is
+     written to the security log like any other change to the rules. */
+  if (previous !== level) {
+    appendAudit({
+      requestId: crypto.randomUUID(), correlationId: 'settings',
+      principal: { kind: 'user', id: 'local-user', label: 'You (this computer)' },
+      agent: null, origin: 'router', surface: 'interaction', tool: 'security-settings', operation: 'autonomy.update',
+      resources: [], args: {}, argsHash: '', risk: 'medium', effect: 'write',
+      decision: 'ALLOW', reasonCode: 'ALLOWED_BY_POLICY', message: `Autonomy changed from ${previous} to ${level}.`,
+      ruleId: 'settings.local-user', policyVersion: getPolicy().version, approval: 'not-required', state: 'SUCCEEDED',
+    });
+  }
   hub.emit('notification', {
     level: 'info',
     message:
@@ -381,7 +588,28 @@ api.post('/autonomy', (req, res) => {
 api.post('/chat/permission', (req, res) => {
   const { id, granted, remember } = req.body ?? {};
   if (typeof id !== 'string') return res.status(400).json({ error: 'An "id" string is required.' });
-  const { ok, channel } = answerPermission(id, Boolean(granted), Boolean(remember));
+
+  /* How the answer arrived decides what a "yes" is worth. A click in this
+     window is the person at the computer. A spoken yes is whoever was near
+     the microphone — so, once a PIN exists, it counts only if the server
+     itself tied that voice to the owner, and never for a high-risk action.
+     A card marked owner-only needs a PIN proof minted for that card. Saying
+     no is accepted from anyone. */
+  const auth: AnswerAuth = { via: req.body?.via === 'voice' ? 'voice' : 'click', protection: ownerOnlyVoice() };
+  if (granted) {
+    if (typeof req.body?.proof === 'string') auth.owner = spendProof(req.body.proof, `approval:${id}`) === 'ok';
+    if (auth.via === 'voice') Object.assign(auth, spokenAnswerTrust(req.body?.utteranceId, String(req.body?.said ?? '')));
+  }
+  const { ok, channel, needsOwner, reason } = answerPermission(id, Boolean(granted), Boolean(remember), undefined, auth);
+  if (needsOwner) {
+    logTrust({
+      operation: 'approval.refused', decision: 'DENY', reasonCode: 'OWNER_AUTH_REQUIRED', requestId: id, args: { via: auth.via },
+      message: auth.via === 'voice'
+        ? 'A spoken "yes" to an approval card was not accepted. The card is still waiting.'
+        : 'An approval that needs the owner was answered without the PIN. The card is still waiting.',
+    });
+    return res.status(401).json({ ok: false, needsOwner: true, error: reason, pending: listPending() });
+  }
   // Announced on the stream that asked, so every client watching THAT
   // conversation clears the prompt — not just the one that answered it.
   if (ok) hub.emit('permission.resolved', { id, granted: Boolean(granted) }, channel);
@@ -484,8 +712,25 @@ api.post(
       : 'moonshine';
 
     try {
-      const out = await transcribe(aligned, engine);
-      res.json(out);
+      /* ── Whose voice ────────────────────────────────────────────────
+         The desktop's voice call asks for this on a request it is about to
+         send (`speaker=1`); wake-word windows, dictation and the phone do
+         not. The same audio that is transcribed is compared — on this
+         machine, by a local model — with the enrolled owner voice, and what
+         goes back is an id for the server's own verdict, not the verdict as
+         something the client could hand in later. The audio is not kept. */
+      const wantSpeaker = req.query.speaker === '1' && desktopAuthenticated(req) && ownerOnlyVoice();
+      const check: Promise<SpeakerVerdict | null> = !wantSpeaker ? Promise.resolve(null)
+        : activeOwnerSession() || !voiceStatus().enrolled ? Promise.resolve(voiceStatus().enrolled ? 'uncertain' : 'not-enrolled')
+        : verifySpeaker(aligned).catch(() => 'error' as const);
+      const [out, verdict] = await Promise.all([transcribe(aligned, engine), check]);
+      if (verdict === null) return res.json(out);
+      res.json({
+        ...out,
+        utteranceId: registerUtterance(out.text ?? '', verdict),
+        /* A hint for the island's label. It is not consulted by anything that decides. */
+        speaker: verdict === 'owner' ? 'owner' : 'unverified',
+      });
     } catch (e) {
       res.status(503).json({ error: (e as Error).message });
     }
@@ -521,6 +766,40 @@ api.post('/tts', async (req, res) => {
  * Nothing is buffered: each line is flushed the moment its sentence is
  * synthesised, which is the entire point of the route.
  */
+/**
+ * Turn other apps down while the user is talking to Sakhi, and back up after.
+ *
+ * Music under speech is the commonest reason a request is misheard ("Feel"
+ * as "field"), and the recogniser hears whatever is playing too. Phones duck
+ * media while their assistant listens; this is the same. Sakhi's own voice is
+ * never touched, and the helper restores everything by itself after 30 s.
+ */
+/**
+ * A browser profile's account picture — the face on Chrome's own profile
+ * picker — for the "which profile?" question. Served to this machine only.
+ */
+api.get('/browser-profiles/:id/picture', async (req, res) => {
+  const ip = req.ip ?? req.socket?.remoteAddress ?? '';
+  if (!['::1', '127.0.0.1', '::ffff:127.0.0.1'].includes(ip)) return res.status(403).end();
+  const { findBrowserProfile } = await import('../remote/browserProfiles.js');
+  const profile = findBrowserProfile(String(req.params.id));
+  if (!profile?.picture) return res.status(404).end();
+  res.setHeader('Cache-Control', 'private, max-age=600');
+  res.sendFile(profile.picture, (err) => { if (err && !res.headersSent) res.status(404).end(); });
+});
+
+api.post('/audio/duck', async (req, res) => {
+  const on = Boolean(req.body?.on);
+  try {
+    const { inputHelper } = await import('../remote/inputHelper.js');
+    if (!inputHelper.available()) return res.json({ ok: false });
+    const r = await inputHelper.send(on ? 'D 0.18' : 'R', 2500);
+    res.json({ ok: !r.startsWith('err'), r });
+  } catch {
+    res.json({ ok: false });
+  }
+});
+
 api.post('/tts/stream', async (req, res) => {
   const { text, voice, speed } = req.body ?? {};
   if (typeof text !== 'string' || !text.trim()) {
@@ -592,9 +871,12 @@ api.get('/speech/status', async (_req, res) => {
    the background. The first request otherwise pays for the weight download. */
 api.post('/speech/preload', (_req, res) => {
   void warmTts();
-  void warmStt();
-  void warmParakeet();
-  res.json({ ok: true, warming: ['kokoro', 'moonshine', ...(localParakeetInstalled() ? ['parakeet-local'] : [])] });
+  const local = localParakeetInstalled();
+  // Load the recogniser actually used by the wake listener. Loading both
+  // ONNX models together spends CPU and memory on an unused fallback.
+  if (local) void warmParakeet();
+  else void warmStt();
+  res.json({ ok: true, warming: ['kokoro', local ? 'parakeet-local' : 'moonshine'] });
 });
 
 /* ─── SYSTEM METRICS ──────────────────────────────────────────────── */
@@ -1108,6 +1390,13 @@ api.post('/context/ask', async (req, res) => {
 
   let handleId: string | null = null;
 
+  /* A side-panel question is a typed request from this computer, admitted
+     like one. While Sakhi is locked it is refused rather than parked. */
+  const admission = admitDesktop({ via: 'keyboard', message: question, panel: true, channel });
+  if (admission.outcome !== 'route') {
+    return res.status(403).json({ error: admission.outcome === 'deny' ? admission.message : 'Sakhi is locked.' });
+  }
+
   const done = orchestrator.run(
     async (h) => {
       handleId = h.id;
@@ -1116,7 +1405,7 @@ api.post('/context/ask', async (req, res) => {
         provider: provider ?? 'auto',
         model: model ?? 'auto',
       });
-      return askAboutSelection(h, {
+      return supervised(h, admission.context, question, () => askAboutSelection(h, {
         threadId: thread.id,
         question: question.trim(),
         selectedText: thread.selectedText,
@@ -1126,7 +1415,7 @@ api.post('/context/ask', async (req, res) => {
         provider,
         model,
         history,
-      });
+      }));
     },
     {
       channel,

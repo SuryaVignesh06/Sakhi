@@ -37,7 +37,7 @@ export async function discoverLinks(
         Accept: 'text/html,application/xhtml+xml',
       },
       body: new URLSearchParams({ q: query }),
-      signal: AbortSignal.timeout(3_500),
+      signal: AbortSignal.timeout(5_000),
     });
     
     if (r.ok) {
@@ -74,7 +74,7 @@ export async function discoverLinks(
           Accept: 'text/html',
         },
         body: new URLSearchParams({ q: query }),
-        signal: AbortSignal.timeout(3_500),
+        signal: AbortSignal.timeout(5_000),
       });
 
       if (r.ok) {

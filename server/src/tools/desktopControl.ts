@@ -238,17 +238,34 @@ $target = ${psLiteral(norm)}
 $res = [WinFocus]::Focus($target)
 
 if (-not $res) {
-    # If not found by title, check process names
-    $p = Get-Process | Where-Object { $_.ProcessName -like "*$target*" -or $target -like "*$($_.ProcessName)*" } | Select-Object -First 1
-    if ($p -and $p.MainWindowHandle -ne 0) {
-        $sig2 = @"
-        [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
-        [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr hWnd, int nCmdShow);
+    # If not found by title, check process names & aliases
+    $candidates = @($target)
+    if ($target -like '*claude*') { $candidates += @('claude', 'claude-desktop') }
+    if ($target -like '*code*' -or $target -like '*vscode*') { $candidates += @('code', 'code.exe') }
+    if ($target -like '*spotify*') { $candidates += @('spotify') }
+
+    foreach ($c in $candidates) {
+        $p = Get-Process | Where-Object { $_.ProcessName -like "*$c*" -or $c -like "*$($_.ProcessName)*" } | Select-Object -First 1
+        if ($p) {
+            if ($p.MainWindowHandle -ne 0) {
+                $sig2 = @"
+                [DllImport("user32.dll")] public static extern bool SetForegroundWindow(IntPtr hWnd);
+                [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr hWnd, int nCmdShow);
 "@
-        $w2 = Add-Type -MemberDefinition $sig2 -Name WinFocus2 -Namespace Sakhi -PassThru
-        $w2::ShowWindowAsync($p.MainWindowHandle, 9)
-        $w2::SetForegroundWindow($p.MainWindowHandle)
-        $res = "$($p.Id):::$($p.MainWindowTitle)"
+                $w2 = Add-Type -MemberDefinition $sig2 -Name "WinFocus_$([Guid]::NewGuid().ToString('N'))" -Namespace Sakhi -PassThru
+                $w2::ShowWindowAsync($p.MainWindowHandle, 9)
+                $w2::SetForegroundWindow($p.MainWindowHandle)
+                $res = "$($p.Id):::$($p.MainWindowTitle)"
+                break
+            } else {
+                # UWP / Electron processes often have MainWindowHandle == 0
+                $ws = New-Object -ComObject WScript.Shell
+                if ($ws.AppActivate([int]$p.Id) -or $ws.AppActivate($c)) {
+                    $res = "$($p.Id):::$c"
+                    break
+                }
+            }
+        }
     }
 }
 Write-Output $res
@@ -736,6 +753,8 @@ Add-Type -TypeDefinition $sig -ErrorAction SilentlyContinue
 export interface SpotifyOptions {
   query?: string;
   index?: number;
+  /** What the query names: playlist, track, album, artist — picks the right result. */
+  kind?: string;
 }
 
 /**
@@ -757,6 +776,17 @@ export async function controlSpotify(
     if (!q) return { success: false, message: 'A song or artist name is required to search and play.' };
 
     if (IS_WIN) {
+      /* Search for the name, press the matching result's Play button, and
+         confirm it is playing (tools/spotify.ts). */
+      const { spotifyPlay } = await import('./spotify.js');
+      const kinds = ['playlist', 'track', 'album', 'artist'];
+      const k = String(opts?.kind ?? '').toLowerCase().replace(/^song$/, 'track');
+      const clean = q.replace(/\+/g, ' ').replace(/\s+(?:playlist|album|song)$/i, '').trim();
+      const r = await spotifyPlay({ query: clean || q, kind: (kinds.includes(k) ? k : /playlist/i.test(q) ? 'playlist' : 'any') as any });
+      return { success: r.ok, message: r.message };
+    }
+
+    if (false) {
       // 1. Launch / navigate Spotify to search URL
       const searchUri = `spotify:search:${encodeURIComponent(q)}`;
       await execFileAsync('cmd', ['/c', 'start', '', searchUri], { windowsHide: true, timeout: 10_000 });

@@ -1,4 +1,6 @@
 import { pipeline } from '@huggingface/transformers';
+import { keepFullSpeed } from '../system/fullSpeed.js';
+import { knownSpotifyNames } from '../intents/music.js';
 import { existsSync, readFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -185,7 +187,10 @@ function recognizerConfig() {
       debug: 0,
       modelType: 'nemo_transducer',
     },
-    decodingMethod: 'modified_beam_search',
+    // TDT's greedy decoder avoids the extra beam-search work on every short
+    // wake window. Contextual biasing remains available as an explicit opt-in.
+    decodingMethod: process.env.SAKHI_PARAKEET_DECODING === 'modified_beam_search'
+      ? 'modified_beam_search' : 'greedy_search',
     maxActivePaths: 4,
     hotwordsScore: 2.0,
   };
@@ -200,6 +205,8 @@ function startWorker(): Promise<void> {
       stdio: ['ignore', 'ignore', 'pipe', 'ipc'],
     });
     worker = child;
+    /* Recognition is on the critical path of every voice turn. */
+    keepFullSpeed(child.pid);
     child.stderr?.on('data', () => { /* sherpa logs to stderr; not ours to surface */ });
 
     child.on('message', (m: any) => {
@@ -253,7 +260,8 @@ async function transcribeParakeetLocal(pcm: Float32Array): Promise<string> {
   const id = nextId++;
   return new Promise<string>((resolve, reject) => {
     inflight.set(id, { resolve, reject });
-    worker!.send({ id, pcm: padded, hotwords: hotwordsFor(parakeetFiles().tokens) });
+    worker!.send({ id, pcm: padded, hotwords: process.env.SAKHI_PARAKEET_DECODING === 'modified_beam_search'
+      ? hotwordsFor(parakeetFiles().tokens) : undefined });
   });
 }
 
@@ -360,10 +368,10 @@ async function transcribeGemini(
 
   const wav = toWav(pcm);
   const res = await fetch(
-    `${GEMINI_ROOT}/models/${encodeURIComponent(GEMINI_STT_MODEL)}:generateContent?key=${encodeURIComponent(key)}`,
+    `${GEMINI_ROOT}/models/${encodeURIComponent(GEMINI_STT_MODEL)}:generateContent`,
     {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
       signal,
       body: JSON.stringify({
         contents: [
@@ -407,7 +415,23 @@ async function transcribeGemini(
 
 /* ─── ONLINE: DEEPGRAM ────────────────────────────────────────────── */
 
-const DEEPGRAM_API_URL = process.env.DEEPGRAM_API_URL ?? 'https://api.deepgram.com/v1/listen?model=nova-2&smart_format=true';
+const DEEPGRAM_API_URL = process.env.DEEPGRAM_API_URL ?? 'https://api.deepgram.com/v1/listen?model=nova-3&smart_format=true&language=en';
+
+/**
+ * Words the recogniser should expect: the assistant's name, the apps people
+ * ask for, and every Spotify name Sakhi has seen on screen — so "Feel" is not
+ * heard as "field" and "open Spotify and play" not as "open Spot fan play".
+ * Nova-3 keyterm prompting; ignored by other models.
+ */
+function keyterms(): string[] {
+  const base = ['Sakhi', 'Spotify', 'YouTube', 'WhatsApp', 'VS Code', 'Chrome', 'Notepad', 'playlist', 'Telegram', 'Instagram'];
+  let mine: string[] = [];
+  try { mine = knownSpotifyNames().filter((n) => /^[\p{L}\p{N} '&.-]{2,40}$/u.test(n)).slice(-60); } catch { /* none yet */ }
+  return [...new Set([...base, ...mine])].slice(0, 80);
+}
+
+/** A slow round trip must never hold a voice turn: local Parakeet answers instead. */
+const DEEPGRAM_TIMEOUT_MS = Number(process.env.DEEPGRAM_TIMEOUT_MS ?? 2500);
 
 async function transcribeDeepgram(pcm: Float32Array, signal?: AbortSignal): Promise<string> {
   const key = process.env.DEEPGRAM_API_KEY;
@@ -416,14 +440,18 @@ async function transcribeDeepgram(pcm: Float32Array, signal?: AbortSignal): Prom
   }
 
   const wav = toWav(pcm);
-  const r = await fetch(DEEPGRAM_API_URL, {
+  const url = DEEPGRAM_API_URL.includes('nova-3')
+    ? DEEPGRAM_API_URL + keyterms().map((k) => `&keyterm=${encodeURIComponent(k)}`).join('')
+    : DEEPGRAM_API_URL;
+  const timeout = AbortSignal.timeout(DEEPGRAM_TIMEOUT_MS);
+  const r = await fetch(url, {
     method: 'POST',
     headers: {
       'Authorization': `Token ${key}`,
       'Content-Type': 'audio/wav',
     },
     body: new Blob([new Uint8Array(wav)], { type: 'audio/wav' }),
-    signal,
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
   });
 
   if (!r.ok) {
@@ -465,8 +493,12 @@ export const deepgramSttReady = () => Boolean(process.env.DEEPGRAM_API_KEY);
 export function bestOnlineEngine(): SttEngine {
   /* NVIDIA Parakeet on this machine outranks every hosted engine: it is the
      model asked for, it needs no key, and it answers without a round trip. */
-  if (localParakeetInstalled()) return 'parakeet-local';
+  /* Deepgram Nova-3 first when there is a key: with keyterms it gets names
+     and app words right where a local model guesses, and it holds up better
+     with music playing. Local Parakeet stays the fallback and still does the
+     live captions and the wake word. */
   if (deepgramSttReady()) return 'deepgram';
+  if (localParakeetInstalled()) return 'parakeet-local';
   if (parakeetReady()) return 'parakeet';
   if (geminiSttReady()) return 'gemini';
   return 'moonshine';
@@ -480,6 +512,8 @@ export function bestOnlineEngine(): SttEngine {
  * reported in `fellBack` so the UI can say which engine actually answered
  * instead of quietly pretending the requested one did.
  */
+import { fixName } from './wakeWord.js';
+
 /**
  * The assistant's name, spelt right.
  *
@@ -491,12 +525,8 @@ export function bestOnlineEngine(): SttEngine {
  * is also what lets the wake word match the name itself rather than a loose
  * sound-alike pattern that fired on "set" and "sake".
  */
-const NAME_FORMS =
-  /\b(?:sakhi|sakai|saki|sakhee|sakee|sakhy|sakky|sakki|sakhie|saakhi|saakhee|sokhi|sokhee|sachi|sakhai|sukhi|sakhe)\b/gi;
-
-export function fixName(text: string): string {
-  return text.replace(NAME_FORMS, 'Sakhi');
-}
+/* The spellings live in wake-word.json, shared with the desktop wake word. */
+export { fixName };
 
 export async function transcribe(
   pcm: Float32Array,
@@ -535,6 +565,11 @@ async function transcribeRaw(
       return { text: await transcribeDeepgram(pcm, signal), engine: 'deepgram' };
     } catch (e) {
       const why = (e as Error).message;
+      if (localParakeetInstalled()) {
+        try {
+          return { text: await transcribeParakeetLocal(pcm), engine: 'parakeet-local', fellBack: why };
+        } catch {}
+      }
       if (parakeetReady()) {
         try {
           return { text: await transcribeParakeet(pcm, signal), engine: 'parakeet', fellBack: why };

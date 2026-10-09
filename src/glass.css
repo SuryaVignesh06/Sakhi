@@ -104,7 +104,8 @@
 
 /* ── Highlights: the outline's blue and pink, nothing else ── */
 :root:not(#sk-glass) .rd-ev { border-left-color: var(--wg-accent) !important; }
-:root:not(#sk-glass) .ctx-panel--float .ctx-quote { box-shadow: inset 3px 0 0 var(--wg-accent) !important; }
+/* The quoted selection is a plain chat bubble — no accent bar. */
+:root:not(#sk-glass) .ctx-panel--float .ctx-quote { box-shadow: none !important; }
 
 /* ── Answers sit on the page, not in a box ──
    Sakhi's replies are plain text beside the logo, like a conversation —
@@ -269,7 +270,7 @@
 
 /* Tab bar: floating glass dock */
 :root:not(#sk-glass) .mb-root .mb-tabs {
-  margin: 0 12px calc(10px + env(safe-area-inset-bottom, 0px));
+  margin: 0 12px max(10px, env(safe-area-inset-bottom, 0px));
   padding: 4px;
   border: 1px solid var(--wg-edge) !important;
   border-radius: 28px;
@@ -395,3 +396,47 @@
 :root:not(#sk-glass) .mb-root .mb-composer { padding-top: 8px; padding-bottom: 10px; }
 :root:not(#sk-glass) .mb-root .mb-chips { scroll-padding-inline: var(--mb-gutter); }
 :root:not(#sk-glass) .mb-root .mb-device-fine { font-size: 11px; opacity: 0.8; }
+
+/* ─── MODALS, EVERYWHERE ──────────────────────────────────────────────────
+   Any card that opens over the app: the page behind it is blurred, and the
+   card itself is black. One list, so a new modal only has to be added here.
+
+   `.app-shell *` (design-system.css) switches every blur off with
+   !important; the #sk-glass scoping below outranks it, as elsewhere in this
+   file. */
+
+:root:not(#sk-glass) :is(
+  .cal-scrim, .settings-modal-overlay, .books-modal-overlay, .remote-modal-backdrop,
+  .model-selector-backdrop-v2, .lm-model-overlay, .uu-backdrop, .dv-backdrop,
+  .cp-overlay, .sc-backdrop, .pl-slotmodal, .quick-actions-backdrop-v2,
+  .mobile-overlay-backdrop, .gcal-backdrop, .mac-cal-backdrop, .mb-sheet-backdrop, .art-lightbox
+) {
+  background: rgba(0, 0, 0, 0.45) !important;
+  backdrop-filter: blur(16px) saturate(120%) !important;
+  -webkit-backdrop-filter: blur(16px) saturate(120%) !important;
+}
+:root[data-theme='light']:not(#sk-glass) :is(
+  .cal-scrim, .settings-modal-overlay, .books-modal-overlay, .remote-modal-backdrop,
+  .model-selector-backdrop-v2, .lm-model-overlay, .uu-backdrop, .dv-backdrop,
+  .cp-overlay, .sc-backdrop, .pl-slotmodal, .quick-actions-backdrop-v2,
+  .mobile-overlay-backdrop, .gcal-backdrop, .mac-cal-backdrop, .mb-sheet-backdrop, .art-lightbox
+) {
+  background: rgba(20, 20, 30, 0.18) !important;
+}
+
+/* Dark: the card is black, set off from the blurred page by a hairline rim
+   and a soft top highlight rather than by being grey. */
+:root:not([data-theme='light']):not(#sk-glass) :is(
+  .cal-editor, .settings-modal-card, .retro-modal-card, .books-modal-box, .remote-modal-card,
+  .model-selector-modal-v2, .lm-model-card, .uu-modal-container, .dv-confirm, .cp-card,
+  .sc-panel, .pl-slotbox, .gcal-create-modal, .pv-modal, .ag-pop, .mb-sheet
+) {
+  background: #000 !important;
+  border: 1px solid rgba(255, 255, 255, 0.12) !important;
+  box-shadow: 0 30px 80px -20px rgba(0, 0, 0, 0.8), inset 0 1px 0 rgba(255, 255, 255, 0.08) !important;
+}
+
+/* The calendar editor's own header and footer bands were grey slabs. */
+:root:not([data-theme='light']):not(#sk-glass) .cal-editor :is(.cal-editor-head, .cal-editor-foot) {
+  background: transparent !important;
+}

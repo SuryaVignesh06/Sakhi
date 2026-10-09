@@ -11,7 +11,7 @@ export interface Chunk {
   namespace?: 'project' | 'book';
 }
 
-const STORE_PATH = path.join(process.cwd(), '.data', 'rag_store.json');
+const STORE_PATH = path.join(process.env.SAKHI_DATA_DIR ?? path.join(process.cwd(), '.data'), 'rag_store.json');
 
 let store: Chunk[] | null = null;
 
@@ -83,7 +83,7 @@ export async function search(
   const filteredStore = currentStore.filter(c => {
     if (namespace && c.namespace !== namespace) return false;
     if (namespace === 'book' && bookId && c.bookId !== bookId) return false;
-    if (namespace === 'project' && projectId && c.projectId !== projectId) return false;
+    if (namespace === 'project' && (projectId ? c.projectId !== projectId : Boolean(c.projectId))) return false;
     // Default to the original logic if no namespace is provided (backwards compatibility)
     if (!namespace) return projectId ? c.projectId === projectId : !c.projectId;
     return true;

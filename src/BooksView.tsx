@@ -523,7 +523,7 @@ export default function BooksView({
                                   )
                                 }
                               >
-                                <Sparkles size={11} /> Ask
+                                Ask
                               </button>
                             )}
                           </div>
@@ -728,7 +728,7 @@ export default function BooksView({
                       )
                     }
                   >
-                    <Sparkles size={16} /> Ask about this book
+                    Ask about this book
                   </button>
 
                   {/* The three follow-ups people actually ask next, so the

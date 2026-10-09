@@ -5,6 +5,9 @@ import os from 'node:os';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 
+import { judgePath } from '../gateway/scope.js';
+import { getPolicy } from '../gateway/policy.js';
+
 const exec = promisify(execFile);
 
 /**
@@ -23,7 +26,13 @@ const exec = promisify(execFile);
  * folder on purpose: the point of the feature is reaching whatever is on the
  * machine, and the gate is the scope, not the path. What IS refused is a path
  * that could not have come from a listing — relative, containing a NUL, or
- * pointing nowhere.
+ * pointing nowhere — and the security gateway's protected locations.
+ *
+ * Those are the one exception to "whatever is on the machine": credential
+ * stores, browser profiles, Sakhi's own key vault and its security log are
+ * not readable from a phone whatever scope it holds, and neither is anything
+ * the user fenced off in Settings. The check is on the real path, so a
+ * shortcut or junction pointing into one of them is refused as well.
  */
 
 export interface Entry {
@@ -48,6 +57,11 @@ export function normalise(input: unknown): string {
   if (raw.includes('\0')) throw new FileError('That path is not valid.', 400);
   const p = path.resolve(raw);
   if (!path.isAbsolute(p)) throw new FileError('Paths must be absolute.', 400);
+  const verdict = judgePath(p, { approvedRoots: [], restrictedPaths: getPolicy().restrictedPaths });
+  if (verdict.kind === 'invalid') throw new FileError('That path is not valid.', 400);
+  if (verdict.kind === 'restricted') {
+    throw new FileError('That is a protected location and cannot be opened from a phone.', 403);
+  }
   return p;
 }
 

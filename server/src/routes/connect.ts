@@ -1,4 +1,6 @@
 import crypto from 'node:crypto';
+import path from 'node:path';
+import { guard } from '../gateway/gateway.js';
 import { Router, type Response } from 'express';
 import { db } from '../db/client.js';
 import {
@@ -30,17 +32,32 @@ import {
 } from '../remote/queue.js';
 import { listActions } from '../remote/registry.js';
 import { runCommand } from '../intents/command.js';
+import { orchestrator } from '../orchestrator/orchestrator.js';
+import { plan } from '../planner/planner.js';
+import { answerPermission } from '../tools/permissions.js';
 import express from 'express';
 import * as files from '../remote/files.js';
-import {
-  screenAgent, moveMouse, clickMouse, wheelMouse, pressCombo, typeText as agentType, vkFor,
-} from '../remote/agent.js';
+import { screenAgent, focusInfo } from '../remote/agent.js';
+import { applyScreenInput } from '../remote/screenInput.js';
 import * as media from '../remote/media.js';
 import {
   getFrame as getPhoneFrame, getStatus as getPhoneStatus, putFrame as putPhoneFrame,
   putStatus as putPhoneStatus, sanitiseInput as sanitisePhoneInput,
 } from '../remote/deviceScreen.js';
 import { smartAppControlOn } from '../remote/capture.js';
+import { appendAudit } from '../gateway/audit.js';
+import { getPolicy } from '../gateway/policy.js';
+import { scrub } from '../gateway/redact.js';
+import { connectSecurity } from './connectSecurity.js';
+import { hub } from '../events/emitter.js';
+import { ensureLan } from '../connect/channel/service.js';
+import { deviceChanged } from '../devices/registry.js';
+import { appLock, checkPasskeyShape, passkeyMessage, PasskeyRejected } from '../devices/appLock.js';
+import { admitMobile, supervised } from '../trust/supervisor.js';
+import { authStatus } from '../trust/pin.js';
+import { endGuestStartedBy } from '../trust/guest.js';
+import { isLocked, ownerOnlyVoice, spendProof } from '../trust/session.js';
+import { logTrust } from '../trust/vault.js';
 
 /**
  * Sakhi Connect — the cross-device API.
@@ -55,8 +72,104 @@ import { smartAppControlOn } from '../remote/capture.js';
  */
 
 export const connect = Router();
+// Only the claim/confirm/collect handshake is public. Session IDs are random
+// capabilities; host confirmation still requires the desktop credential.
+connect.use((req, res, next) => {
+  if (/^\/pair\/(claim|confirm|collect)$/.test(req.path) && req.method === 'POST') return next();
+  if (/^\/pair\/session\/[a-zA-Z0-9-]+$/.test(req.path) && req.method === 'GET') return next();
+  if (req.path === '/pair/session' && isLoopback(req)) return next();
+  void requireDevice(req, res, next).catch(() => res.status(401).json({ error: 'Device authentication unavailable.' }));
+});
+
+/* ─── DIRECT DEVICE OPERATIONS, IN THE SECURITY LOG ───────────────────
+   The routes below are a person on a paired phone acting directly — pulling
+   a file, unlocking the machine — rather than an agent calling a tool. Each
+   one authenticates the device and checks its scope where it is declared.
+
+   What this adds is the record: every refusal (a missing token, a revoked
+   device, a scope that is switched off, a protected location) and every
+   operation that moves data off the machine or changes it, written to the
+   same local log as the agents' tool calls. Browsing a folder and moving the
+   mirrored mouse are not recorded — they would bury everything else. */
+const RECORDED = /^\/(files\/(content|upload|mkdir|rename)|files|power\/unlock|devices\/[^/]+\/(control|lock|unlock|permissions)|devices\/[^/]+)$/;
+const recentRefusals = new Map<string, number>();
+connect.use((req: DeviceRequest, res, next) => {
+  res.on('finish', () => {
+    const refused = res.statusCode === 401 || res.statusCode === 403;
+    const write = req.method !== 'GET' || req.path === '/files/content';
+    if (!refused && !(write && RECORDED.test(req.path))) return;
+    if (refused) {
+      const key = `${req.device?.id ?? req.ip}:${req.path}`;
+      if (Date.now() - (recentRefusals.get(key) ?? 0) < 3000) return;
+      if (recentRefusals.size > 500) recentRefusals.clear();
+      recentRefusals.set(key, Date.now());
+    }
+    const target = typeof req.query.path === 'string' ? req.query.path : typeof req.body?.path === 'string' ? req.body.path : '';
+    const d = req.device;
+    appendAudit({
+      requestId: crypto.randomUUID(), correlationId: 'device-api',
+      principal: !d ? { kind: 'unauthenticated', id: 'network', label: 'Unauthenticated network request' }
+        : d.kind === 'desktop' ? { kind: 'user', id: 'local-user', label: 'You (this computer)' }
+        : { kind: 'device', id: d.id, label: d.name },
+      agent: null, origin: 'router', surface: 'remote-control', tool: 'device-api',
+      operation: `${req.method} ${req.path.replace(/\/[0-9a-f-]{20,}/gi, '/:id')}`.slice(0, 80),
+      resources: target ? [scrub(target)] : [], args: {}, argsHash: '',
+      risk: refused ? 'prohibited' : req.method === 'DELETE' ? 'high' : 'medium',
+      effect: req.method === 'GET' ? 'read' : req.method === 'DELETE' ? 'destroy' : 'write',
+      decision: refused ? 'DENY' : 'ALLOW',
+      reasonCode: res.statusCode === 401 ? 'UNAUTHENTICATED' : refused ? 'DEVICE_SCOPE_MISSING' : 'ALLOWED_BY_POLICY',
+      message: res.statusCode === 401 ? 'The request carried no valid device token, so it was refused.'
+        : refused ? 'This device is not permitted to do that, so it was refused.'
+        : 'Done directly from a paired device.',
+      ruleId: refused ? 'device.direct.refused' : 'device.direct', policyVersion: getPolicy().version,
+      approval: 'not-required', state: refused ? 'DENIED' : res.statusCode < 400 ? 'SUCCEEDED' : 'FAILED',
+    });
+  });
+  next();
+});
+
+// Device grants do not bypass the tool policy or its resource restrictions.
+// Routes without an approval UI stop on REQUIRE_APPROVAL instead of inventing consent.
+connect.use(async (req: DeviceRequest, res, next) => {
+  const p = req.path;
+  if (!req.device || !/^\/(files(?:\/|$)|screen\/|media\/|power\/unlock$)/.test(p)) return next();
+  const channel = req.device.kind === 'desktop' ? 'main' : `mobile:${req.device.id}:direct`;
+  let input: Parameters<typeof guard>[0] = {
+    tool: 'remote', args: {}, origin: 'router', channel,
+    signal: new AbortController().signal, noPrompt: true,
+  };
+  if (p.startsWith('/files')) {
+    const source = String(req.query.path ?? req.body?.path ?? '');
+    const name = String(req.query.name ?? req.body?.name ?? '');
+    const action = p === '/files/content' ? 'read' : p === '/files/upload' ? 'write'
+      : p === '/files/mkdir' ? 'mkdir' : p === '/files/rename' ? 'move'
+      : req.method === 'DELETE' ? 'delete' : p === '/files/search' ? 'find' : p === '/files/stat' ? 'info' : 'list';
+    if (p === '/files/roots') {
+      input.remote = { name: 'files.listRoots', title: 'List file roots', permission: 'files', risk: 'low' };
+    } else {
+      input.tool = 'filesystem';
+      input.args = { action, path: ['write', 'mkdir'].includes(action) ? path.join(source, name) : source,
+        ...(action === 'move' ? { to: path.join(path.dirname(source), name) } : {}),
+        ...(action === 'write' ? { content: '' } : {}), ...(action === 'find' ? { name: String(req.query.q ?? '') } : {}) };
+    }
+  } else {
+    const screen = p.startsWith('/screen/'), media = p.startsWith('/media/');
+    input.remote = { name: `${screen ? 'screen' : media ? 'media' : 'power'}.${req.method === 'GET' ? 'read' : 'control'}`,
+      title: 'Direct paired-device operation', permission: screen ? 'remote' : media ? 'media' : 'power', risk: !screen && !media ? 'high' : 'medium' };
+    input.args = req.method === 'GET' ? {} : req.body ?? {};
+  }
+  try {
+    const ticket = await guard(input);
+    if (!ticket.allowed) return res.status(403).json({ error: ticket.decision.message, code: ticket.decision.reasonCode });
+    res.on('finish', () => ticket.finish({ ok: res.statusCode < 400 }));
+    next();
+  } catch { res.status(503).json({ error: 'Authorization could not be completed.' }); }
+});
 
 setPairingUiPort(Number(process.env.VITE_PORT ?? 5173));
+
+/* Trust and rules, for a phone the desktop has allowed to manage security. */
+connect.use('/security', connectSecurity);
 
 /* ─── PAIRING ─────────────────────────────────────────────────────── */
 
@@ -70,6 +183,9 @@ setPairingUiPort(Number(process.env.VITE_PORT ?? 5173));
 connect.post('/pair/session', async (req, res) => {
   if (!isLoopback(req)) return res.status(403).json({ error: 'Pairing starts on the desktop.' });
   try {
+    /* Opening a pairing window is what brings the network listener up: the
+       encrypted channel a phone pairs and then works through. */
+    await ensureLan();
     res.json({ session: await openSession() });
   } catch (e) {
     res.status(500).json({ error: (e as Error).message });
@@ -176,8 +292,16 @@ connect.post('/devices/:id/permissions', requireDevice, async (req: DeviceReques
   for (const [k, v] of Object.entries(req.body ?? {})) {
     if (isScope(k) && typeof v === 'boolean') patch[k] = v;
   }
+  /* Letting a phone manage security is itself a security decision. Once a
+     PIN exists, handing that over takes the PIN — being at the keyboard is
+     not enough. Taking it away never does. */
+  if (patch.security === true && authStatus().configured && spendProof(typeof req.body?.proof === 'string' ? req.body.proof : undefined, 'settings') !== 'ok') {
+    return res.status(401).json({ error: 'Verify with your PIN to let this phone manage security.', code: 'OWNER_AUTH_REQUIRED' });
+  }
   const grants = await setPermissions(req.params.id, patch);
   if (!grants) return res.status(404).json({ error: 'No such device.' });
+  /* A permission taken away ends what it was already letting the phone hold open. */
+  if (Object.values(patch).some((v) => v === false)) deviceChanged(req.params.id);
 
   const target = await db.raw.device.findUnique({ where: { id: req.params.id } });
   await audit({
@@ -196,6 +320,10 @@ connect.delete('/devices/:id', requireDevice, async (req: DeviceRequest, res) =>
   const target = await db.raw.device.findUnique({ where: { id: req.params.id } });
   const ok = await revokeDevice(req.params.id);
   if (!ok) return res.status(400).json({ error: 'That device cannot be disconnected.' });
+  /* A guest session this phone started ends with it. */
+  endGuestStartedBy(req.params.id);
+  logTrust({ operation: 'device.revoke', deviceId: req.params.id, args: { device: target?.name ?? 'a device' },
+    message: `${target?.name ?? 'A device'} was disconnected. Its token no longer works.` });
   await audit({
     deviceId: req.params.id, deviceName: target?.name, kind: 'device',
     summary: `${target?.name ?? 'A device'} was disconnected`,
@@ -206,157 +334,136 @@ connect.delete('/devices/:id', requireDevice, async (req: DeviceRequest, res) =>
 
 /* ─── MOBILE DEVICE REMOTE CONTROL & APP LOCK ─────────────────────── */
 
-function hashPasskey(pin: string): string {
-  return crypto.createHash('sha256').update(`sakhi-salt:${pin.trim()}`).digest('hex');
+/* The passkey verifier lives in devices/appLock.ts. It reads the settings
+   table directly rather than through `db.getSetting`, which answers "nothing
+   there" when the database cannot be read — and a passkey that vanishes when
+   storage hiccups is a lock that opens by itself. */
+const locks = appLock({
+  get: async (key) => (await db.raw.setting.findUnique({ where: { key } }))?.value || null,
+  set: async (key, value) => { await db.setSetting(key, value); },
+});
+
+/**
+ * Who may lock, unlock or signal a phone: the desktop, or that phone itself.
+ *
+ * These routes used to accept any paired device for any target, so one phone
+ * could lock another, set its passkey, ring it or write to its clipboard.
+ */
+function ownDeviceOnly(req: DeviceRequest, res: Response): boolean {
+  if (req.device?.kind === 'desktop' || req.device?.id === req.params.id) return true;
+  res.status(403).json({ error: 'A phone can only manage itself. Do this from the desktop.', code: 'DEVICE_SCOPE_MISSING' });
+  return false;
 }
 
-async function getDeviceLockInfo(deviceId: string) {
-  const lockJson = await db.getSetting(`mobile:lock:${deviceId}`);
-  const passkeyHash = (await db.getSetting(`mobile:passkey:${deviceId}`)) || (await db.getSetting('mobile:passkey:global'));
-  let lockData: { locked: boolean; lockedAt: string | null; lockedBy: string | null } = {
-    locked: false,
-    lockedAt: null,
-    lockedBy: null,
-  };
-  if (lockJson) {
-    try {
-      const parsed = JSON.parse(lockJson);
-      lockData = { ...lockData, ...parsed };
-    } catch {}
-  }
+async function lockState(deviceId: string) {
+  const raw = (await db.raw.setting.findUnique({ where: { key: `mobile:lock:${deviceId}` } }))?.value;
+  let data: { locked?: unknown; lockedAt?: unknown; lockedBy?: unknown } = {};
+  /* A lock record that is there and cannot be parsed reads as locked. */
+  if (raw) { try { data = JSON.parse(raw); } catch { data = { locked: true }; } }
   return {
-    locked: Boolean(lockData.locked),
-    hasPasskey: Boolean(passkeyHash),
-    lockedAt: lockData.lockedAt,
-    lockedBy: lockData.lockedBy,
+    locked: Boolean(data.locked),
+    lockedAt: typeof data.lockedAt === 'string' ? data.lockedAt : null,
+    lockedBy: typeof data.lockedBy === 'string' ? data.lockedBy : null,
   };
 }
 
 /** Read current lock status and whether a passkey has been set. */
 connect.get('/devices/:id/lock-status', requireDevice, async (req: DeviceRequest, res) => {
-  const status = await getDeviceLockInfo(req.params.id);
-  res.json(status);
+  if (!ownDeviceOnly(req, res)) return;
+  const passkey = await locks.status(req.params.id);
+  res.json({ ...(await lockState(req.params.id)), hasPasskey: passkey !== 'none', passkeyUnavailable: passkey === 'unavailable' });
 });
 
-/** Lock the mobile app from laptop or mobile. */
+/** Lock the mobile app, from the desktop or from the phone itself. */
 connect.post('/devices/:id/lock', requireDevice, async (req: DeviceRequest, res) => {
+  if (!ownDeviceOnly(req, res)) return;
   const targetId = req.params.id;
   const target = await db.raw.device.findUnique({ where: { id: targetId } });
   if (!target) return res.status(404).json({ error: 'Device not found.' });
 
+  /* Only the desktop sets a passkey while locking. A phone changes its own
+     through /passkey, which asks for the current one. */
   const { passkey } = req.body ?? {};
-  if (typeof passkey === 'string' && passkey.trim().length >= 4) {
-    await db.setSetting(`mobile:passkey:${targetId}`, hashPasskey(passkey));
+  if (passkey !== undefined && passkey !== null && passkey !== '') {
+    if (req.device?.kind !== 'desktop') return res.status(403).json({ error: 'Set the passkey from the desktop, or change it with the current one.' });
+    try { await locks.set(targetId, passkey); }
+    catch (e) { if (e instanceof PasskeyRejected) return res.status(400).json({ error: e.message }); throw e; }
   }
 
   const now = new Date().toISOString();
   await db.setSetting(`mobile:lock:${targetId}`, JSON.stringify({
-    locked: true,
-    lockedAt: now,
-    lockedBy: isLoopback(req) ? 'laptop' : (req.device?.name ?? 'device'),
+    locked: true, lockedAt: now, lockedBy: req.device?.kind === 'desktop' ? 'laptop' : (req.device?.name ?? 'device'),
   }));
-
-  deviceBus.broadcast({
-    type: 'device.control',
-    deviceId: targetId,
-    command: 'lock',
-    payload: { locked: true, lockedAt: now },
-  });
-
-  void audit({
-    ...actorOf(req),
-    kind: 'device',
-    summary: `Locked ${target.name} with passkey protection`,
-    detail: 'Mobile app locked remotely from laptop. Requires passkey to unlock.',
-  });
-
+  deviceBus.send(targetId, { type: 'device.control', deviceId: targetId, command: 'lock', payload: { locked: true, lockedAt: now } });
+  void audit({ ...actorOf(req), kind: 'device', summary: `Locked ${target.name}`, detail: 'The Sakhi app on that phone needs its passkey to open.' });
   res.json({ ok: true, locked: true });
 });
 
-/** Unlock the mobile app with passkey verification. */
+/** Unlock the mobile app: with the passkey from the phone, or outright from the desktop. */
 connect.post('/devices/:id/unlock', requireDevice, async (req: DeviceRequest, res) => {
+  if (!ownDeviceOnly(req, res)) return;
   const targetId = req.params.id;
   const target = await db.raw.device.findUnique({ where: { id: targetId } });
   if (!target) return res.status(404).json({ error: 'Device not found.' });
 
-  const passkeyHash = (await db.getSetting(`mobile:passkey:${targetId}`)) || (await db.getSetting('mobile:passkey:global'));
-  const { passkey } = req.body ?? {};
-
-  // If a passkey is configured and this request is not from the loopback host
-  if (passkeyHash && !isLoopback(req)) {
-    if (!passkey || typeof passkey !== 'string' || hashPasskey(passkey) !== passkeyHash) {
-      return res.status(401).json({ error: 'Incorrect passkey. Access denied.' });
+  /* The desktop is the recovery path: it can open a phone whose passkey was
+     forgotten or whose stored verifier is damaged. The phone itself always
+     has to prove the passkey — including when the stored one cannot be read,
+     which is a refusal, never a free pass. */
+  if (req.device?.kind !== 'desktop') {
+    const status = await locks.status(targetId);
+    if (status !== 'none') {
+      const r = await locks.verify(targetId, req.body?.passkey);
+      if (!r.ok) {
+        appendAudit({
+          requestId: crypto.randomUUID(), correlationId: 'app-lock', principal: { kind: 'device', id: targetId, label: target.name },
+          agent: null, origin: 'router', surface: 'trust', tool: 'trust', operation: 'app-lock.verify', resources: [], args: { result: r.reason },
+          argsHash: '', risk: 'prohibited', effect: 'system', decision: 'DENY', reasonCode: 'OWNER_AUTH_REQUIRED',
+          message: `A passkey attempt on ${target.name} was refused (${r.reason}).`, ruleId: 'trust.app-lock', policyVersion: getPolicy().version,
+          approval: 'not-required', state: 'DENIED', deviceId: targetId,
+        });
+        return res.status(r.reason === 'locked' ? 429 : r.reason === 'unavailable' ? 503 : 401)
+          .json({ error: passkeyMessage(r), code: r.reason, retryAfterMs: r.retryAfterMs ?? 0 });
+      }
     }
   }
 
   await db.setSetting(`mobile:lock:${targetId}`, JSON.stringify({ locked: false }));
-
-  deviceBus.broadcast({
-    type: 'device.control',
-    deviceId: targetId,
-    command: 'unlock',
-    payload: { locked: false },
-  });
-
-  void audit({
-    ...actorOf(req),
-    kind: 'device',
-    summary: `Unlocked ${target.name}`,
-    detail: isLoopback(req) ? 'Unlocked from laptop' : 'Unlocked with passkey',
-  });
-
+  deviceBus.send(targetId, { type: 'device.control', deviceId: targetId, command: 'unlock', payload: { locked: false } });
+  void audit({ ...actorOf(req), kind: 'device', summary: `Unlocked ${target.name}`, detail: req.device?.kind === 'desktop' ? 'Unlocked from the desktop' : 'Unlocked with the passkey' });
   res.json({ ok: true, locked: false });
 });
 
-/** Set or update the device passkey. */
+/** Set or change a phone's passkey. The desktop sets it outright (enrollment, recovery); the phone needs the current one. */
 connect.post('/devices/:id/passkey', requireDevice, async (req: DeviceRequest, res) => {
+  if (!ownDeviceOnly(req, res)) return;
   const targetId = req.params.id;
   const { passkey, currentPasskey } = req.body ?? {};
-  if (typeof passkey !== 'string' || passkey.trim().length < 4) {
-    return res.status(400).json({ error: 'Passkey must be at least 4 characters or digits.' });
-  }
-
-  const existingHash = (await db.getSetting(`mobile:passkey:${targetId}`)) || (await db.getSetting('mobile:passkey:global'));
-  if (existingHash && !isLoopback(req)) {
-    if (!currentPasskey || hashPasskey(currentPasskey) !== existingHash) {
-      return res.status(401).json({ error: 'Current passkey is incorrect.' });
+  try {
+    checkPasskeyShape(passkey);
+    if (req.device?.kind !== 'desktop' && (await locks.status(targetId)) !== 'none') {
+      const r = await locks.verify(targetId, currentPasskey);
+      if (!r.ok) return res.status(r.reason === 'locked' ? 429 : r.reason === 'unavailable' ? 503 : 401).json({ error: passkeyMessage(r), code: r.reason, retryAfterMs: r.retryAfterMs ?? 0 });
     }
+    await locks.set(targetId, passkey);
+  } catch (e) {
+    if (e instanceof PasskeyRejected) return res.status(400).json({ error: e.message });
+    throw e;
   }
-
-  const hashed = hashPasskey(passkey);
-  await db.setSetting(`mobile:passkey:${targetId}`, hashed);
-  await db.setSetting('mobile:passkey:global', hashed);
-
-  void audit({
-    ...actorOf(req),
-    kind: 'device',
-    summary: `Updated passkey for mobile devices`,
-  });
-
+  void audit({ ...actorOf(req), kind: 'device', summary: 'Updated a phone app passkey' });
   res.json({ ok: true, hasPasskey: true });
 });
 
-/** General mobile control: ping/ring phone, alert notification banner, clipboard text. */
+/** Ring a phone, show it a notice, or hand it clipboard text — from the desktop, or the phone to itself. */
 connect.post('/devices/:id/control', requireDevice, async (req: DeviceRequest, res) => {
+  if (!ownDeviceOnly(req, res)) return;
   const targetId = req.params.id;
   const { command, payload } = req.body ?? {};
-  if (!command || typeof command !== 'string') {
-    return res.status(400).json({ error: 'A command is required.' });
-  }
+  if (!['ring', 'alert', 'clipboard'].includes(command)) return res.status(400).json({ error: 'That is not a command a phone accepts here.' });
 
-  deviceBus.broadcast({
-    type: 'device.control',
-    deviceId: targetId,
-    command: command as any,
-    payload,
-  });
-
-  if (command === 'ring') {
-    void audit({ ...actorOf(req), kind: 'device', summary: `Ringing mobile device` });
-  } else if (command === 'alert') {
-    void audit({ ...actorOf(req), kind: 'device', summary: `Sent alert message to mobile: ${payload?.message ?? ''}` });
-  }
-
+  deviceBus.send(targetId, { type: 'device.control', deviceId: targetId, command, payload });
+  if (command === 'ring') void audit({ ...actorOf(req), kind: 'device', summary: 'Ringing mobile device' });
+  else if (command === 'alert') void audit({ ...actorOf(req), kind: 'device', summary: `Sent alert message to mobile: ${String(payload?.message ?? '').slice(0, 120)}` });
   res.json({ ok: true });
 });
 
@@ -558,6 +665,8 @@ connect.post('/command', requireDevice, async (req: DeviceRequest, res) => {
   if (typeof message !== 'string' || !message.trim()) {
     return res.status(400).json({ error: 'A non-empty message is required.' });
   }
+  /* A lock stops requests from every person, whichever device they are holding. */
+  if (isLocked()) return res.status(423).json({ error: 'Sakhi is locked. Unlock it from Security, or at the computer.', code: 'LOCKED' });
   try {
     const result = await runCommand(
       { message, conversationId, projectId, provider, model },
@@ -570,6 +679,64 @@ connect.post('/command', requireDevice, async (req: DeviceRequest, res) => {
 });
 
 /* ─── REMOTE ACTIONS ──────────────────────────────────────────────── */
+// Full desktop assistant fallback, isolated to the requesting phone's turn.
+connect.post('/chat', requireDevice, async (req: DeviceRequest, res) => {
+  if (!hasScope(req.device!, 'remote')) return res.status(403).json({ error: 'Enable screen control for this phone under Manage to use the full desktop assistant.' });
+  const { message, conversationId, turnId } = req.body ?? {};
+  if (typeof message !== 'string' || !message.trim() || typeof turnId !== 'string' || !/^[a-zA-Z0-9-]{1,80}$/.test(turnId)) {
+    return res.status(400).json({ error: 'A message and turnId are required.' });
+  }
+  /* The Security Supervisor: this turn is the phone's, start to finish. The
+     device that the token resolved to becomes the principal of everything it
+     does on the desktop — it does not turn into "the local user" by running
+     here — and its permissions are re-read at each tool call. */
+  const admission = admitMobile({ device: { id: req.device!.id, name: req.device!.name }, turnId, conversationId: typeof conversationId === 'string' ? conversationId : undefined });
+  if (admission.outcome !== 'route') {
+    return res.status(423).json({ error: admission.outcome === 'deny' ? admission.message : 'Sakhi is locked.', code: 'LOCKED' });
+  }
+  const channel = admission.context.channel;
+  const convoId = typeof conversationId === 'string' && conversationId ? conversationId : (await db.newConversation()).id;
+  let requestId: string | undefined;
+  const done = orchestrator.run(async h => {
+    requestId = h.id;
+    h.emit('conversation.started', { conversationId: convoId, provider: 'auto', model: 'auto' });
+    try { return await supervised(h, admission.context, message, () => plan(h, { message, conversationId: convoId })); }
+    catch (error) { h.emit('notification', { level: 'error', message: (error as Error).message }); throw error; }
+  }, { channel, maxMs: 10 * 60_000, onFinish: h => {
+    h.emit('response.completed', { duration: (h.durationMs ?? 0) / 1000 });
+  }, onTimeout: h => h.emit('notification', { level: 'error', message: 'The desktop task timed out.' }) });
+  await new Promise(resolve => setImmediate(resolve));
+  res.status(202).json({ accepted: true, requestId, conversationId: convoId, channel });
+  void done;
+});
+
+/**
+ * The events of one of this phone's own turns, and nothing else.
+ *
+ * The desktop's event stream carries every conversation on the machine, so a
+ * phone is never attached to it. This subscribes the phone to exactly one
+ * channel — `mobile:<its own id>:<turn>` — built from the device the token
+ * resolved to, so naming another phone's turn, or the desktop's, yields an
+ * empty stream rather than someone else's conversation.
+ */
+connect.get('/chat/stream', requireDevice, (req: DeviceRequest, res) => {
+  if (!hasScope(req.device!, 'remote')) return res.status(403).json({ error: 'Enable screen control for this phone under Manage to use the full desktop assistant.' });
+  const turnId = String(req.query.turnId ?? '');
+  if (!/^[a-zA-Z0-9-]{1,80}$/.test(turnId)) return res.status(400).json({ error: 'turnId is required.' });
+  const channel = `mobile:${req.device!.id}:${turnId}`;
+  hub.addSse(res, (e) => e.channel === channel);
+});
+
+connect.post('/chat/permission', requireDevice, (req: DeviceRequest, res) => {
+  const { id, granted, turnId } = req.body ?? {};
+  if (typeof turnId !== 'string' || !/^[a-zA-Z0-9-]{1,80}$/.test(turnId)) return res.status(400).json({ error: 'turnId is required.' });
+  /* A phone answers the cards its own turn raised, and only those: the
+     channel is rebuilt from the device the token resolved to, so one phone
+     cannot answer another's — or the desktop's — by naming its card. */
+  const channel = `mobile:${req.device!.id}:${turnId}`;
+  const answered = answerPermission(String(id), granted === true, false, channel, { via: 'device', protection: ownerOnlyVoice() });
+  res.json({ answered });
+});
 
 connect.get('/actions/catalogue', requireDevice, (_req, res) => {
   res.json({ actions: listActions() });
@@ -608,9 +775,9 @@ connect.get('/actions/:id', requireDevice, async (req, res) => {
   res.json({ action: view });
 });
 
-connect.post('/actions/:id/confirm', requireDevice, async (req, res) => {
+connect.post('/actions/:id/confirm', requireDevice, async (req: DeviceRequest, res) => {
   const granted = req.body?.granted !== false;
-  const view = await confirmAction(req.params.id, granted);
+  const view = await confirmAction(req.params.id, granted, req.device);
   if (!view) return res.status(409).json({ error: 'That action is not waiting for confirmation.' });
   res.json({ action: view });
 });
@@ -629,7 +796,7 @@ connect.post('/actions/:id/answer', requireDevice, async (req, res) => {
  * action asks "which profile?" and for a command that names one up front.
  */
 connect.get('/browser/profiles', requireDevice, (_req, res) => {
-  res.json({ profiles: listBrowserProfiles() });
+  res.json({ profiles: listBrowserProfiles().map(({ picture: _picture, ...p }) => p) });
 });
 
 /**
@@ -868,47 +1035,43 @@ connect.get('/screen/frame', requireDevice, requireRemote, async (req, res) => {
   } catch (e) { agentError(e, res); }
 });
 
+/* The same frame as the JPEG itself — a third smaller than base64 in JSON and
+   nothing for the phone to parse. The desktop's real size rides in headers. */
+connect.get('/screen/frame.jpg', requireDevice, requireRemote, async (req, res) => {
+  try {
+    const width = clamp(Number(req.query.w ?? 1024), 240, 1920);
+    const quality = clamp(Number(req.query.q ?? 50), 20, 90);
+    const f = await screenAgent.frame(width, quality);
+    res.set({
+      'Content-Type': 'image/jpeg',
+      'Cache-Control': 'no-store',
+      'X-Screen-Width': String(f.sw),
+      'X-Screen-Height': String(f.sh),
+      'Access-Control-Expose-Headers': 'X-Screen-Width, X-Screen-Height',
+    });
+    res.end(f.jpg ?? Buffer.from(f.b64, 'base64'));
+  } catch (e) { agentError(e, res); }
+});
+
 /**
- * One input event, or a small batch. The body is `{ events: [...] }`, each
- * event a click / move / wheel / key / text. Batching lets the phone send a
- * drag as its samples without a request per pixel. Coordinates arrive
- * normalised (0..1) and are mapped to pixels against the real screen size.
+ * One input event, or a small batch: `{ events: [...] }`, each a click /
+ * move / wheel / key / text, applied in order (see remote/screenInput.ts).
+ * The mirror's socket carries the same events without a request each; this
+ * route stays for older phones.
  */
 connect.post('/screen/input', requireDevice, requireRemote, async (req: DeviceRequest, res) => {
   try {
     const events = Array.isArray(req.body?.events) ? req.body.events : [req.body];
-    /* Coordinates are normalised (0..1) and forwarded straight to the agent,
-       which positions the cursor with an ABSOLUTE mouse event — correct on any
-       resolution or display-scaling. No screen-size lookup is needed, which
-       also removes a capture round-trip from the hot path.
-       `remote` is itself "screen mirroring PLUS mouse/keyboard control" (see
-       permissions.ts), so a device granted it may drive input inside the
-       mirror; the standalone mouse/keyboard scopes gate the assistant's own
-       control, a separate axis. Granting the mirror its own input is what the
-       user turned the toggle on for. */
-    for (const ev of events) {
-      switch (ev.type) {
-        case 'move':
-          await moveMouse(Number(ev.x), Number(ev.y));
-          break;
-        case 'click':
-          await clickMouse(Number(ev.x), Number(ev.y), ev.button === 'right' ? 'right' : 'left', ev.count === 2 ? 2 : 1);
-          break;
-        case 'wheel':
-          await wheelMouse(Math.round(Number(ev.dx) || 0), Math.round(Number(ev.dy) || 0));
-          break;
-        case 'text':
-          await agentType(String(ev.text ?? ''));
-          break;
-        case 'key': {
-          const vks = (Array.isArray(ev.keys) ? ev.keys : [ev.key]).map((k: string) => vkFor(k)).filter((v: number | null): v is number => v !== null);
-          const mods = (Array.isArray(ev.mods) ? ev.mods : []).map((k: string) => vkFor(k)).filter((v: number | null): v is number => v !== null);
-          if (vks.length) await pressCombo(vks, mods);
-          break;
-        }
-      }
+    const clicked = await applyScreenInput(events);
+    /* A tap may have put the caret in a text box on the laptop. Say so, and
+       the phone opens its keyboard by itself — whatever is typed there goes
+       straight into that box. */
+    let focus = null;
+    if (clicked) {
+      await new Promise((r) => setTimeout(r, 180));
+      focus = await focusInfo();
     }
-    res.json({ ok: true });
+    res.json({ ok: true, ...(focus ? { focus } : {}) });
   } catch (e) { agentError(e, res); }
 });
 
@@ -989,12 +1152,25 @@ connect.get('/media/now', requireDevice, requireMedia, async (_req, res) => {
   res.json(await media.nowPlaying());
 });
 
+connect.get('/media/stream', requireDevice, requireMedia, (_req, res) => {
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('Connection', 'keep-alive');
+  res.flushHeaders();
+  const unsubscribe = media.subscribeNowPlaying(current => {
+    if (!res.destroyed) res.write(`data: ${JSON.stringify(current)}\n\n`);
+  });
+  const heartbeat = setInterval(() => res.write(': keepalive\n\n'), 15_000);
+  res.on('close', () => { clearInterval(heartbeat); unsubscribe(); });
+});
+
 const MEDIA_OPS = new Set(['playpause', 'play', 'pause', 'next', 'previous', 'volumeup', 'volumedown', 'mute']);
 connect.post('/media/:op', requireDevice, requireMedia, async (req: DeviceRequest, res) => {
   const op = req.params.op;
   if (!MEDIA_OPS.has(op)) return res.status(400).json({ error: `Unknown media action ${op}.` });
   try {
-    const done = await media.control(op);
+    const sessionId = typeof req.body?.sessionId === 'string' ? req.body.sessionId.slice(0, 512) : undefined;
+    const done = await media.control(op, sessionId);
     void audit({ ...actorOf(req), kind: 'action', summary: `Media: ${op}` });
     res.json({ ok: true, done });
   } catch (e) { agentError(e, res); }
@@ -1072,6 +1248,46 @@ function requireHost(req: DeviceRequest, res: Response, next: () => void) {
   }
   next();
 }
+
+/* ─── PHONE FILES ─────────────────────────────────────────────────────
+   The laptop browsing a paired phone's storage. The request goes down the
+   phone's device stream; the phone answers with a POST. Only this computer
+   may ask, only the phone that was asked may answer, and the phone itself
+   asks its owner once before it answers at all (src/mobile/phoneFiles.ts). */
+const pendingPhoneFiles = new Map<string, { deviceId: string; resolve: (v: unknown) => void; timer: NodeJS.Timeout }>();
+
+connect.post('/phone-files/request', requireDevice, requireHost, async (req: DeviceRequest, res) => {
+  const id = targetId(req);
+  if (!id) return res.status(400).json({ error: 'A "deviceId" is required.' });
+  const op = req.body?.op === 'read' ? 'read' : 'list';
+  const path = typeof req.body?.path === 'string' ? req.body.path : '';
+  const requestId = crypto.randomUUID();
+  const answer = new Promise<unknown>((resolve) => {
+    const timer = setTimeout(() => {
+      pendingPhoneFiles.delete(requestId);
+      resolve({ ok: false, code: 'timeout', error: 'The phone did not answer. Keep Sakhi open on it and try again.' });
+    }, op === 'read' ? 60_000 : 20_000);
+    pendingPhoneFiles.set(requestId, { deviceId: id, resolve, timer });
+  });
+  const delivered = deviceBus.send(id, { type: 'device.control', deviceId: id, command: 'files.request', payload: { requestId, op, path } });
+  if (!delivered) {
+    const p = pendingPhoneFiles.get(requestId);
+    if (p) { clearTimeout(p.timer); pendingPhoneFiles.delete(requestId); }
+    return res.status(409).json({ ok: false, code: 'offline', error: 'That phone is not connected right now. Open Sakhi on it and try again.' });
+  }
+  res.json(await answer);
+});
+
+connect.post('/phone-files/response', requireDevice, (req: DeviceRequest, res) => {
+  const requestId = String(req.body?.requestId ?? '');
+  const p = pendingPhoneFiles.get(requestId);
+  if (!p || p.deviceId !== req.device?.id) return res.status(404).json({ error: 'No such request.' });
+  clearTimeout(p.timer);
+  pendingPhoneFiles.delete(requestId);
+  const { ok, data, error, code } = req.body ?? {};
+  p.resolve({ ok: ok === true, data, error, code });
+  res.json({ ok: true });
+});
 
 /** Which phone the laptop is asking about. */
 function targetId(req: DeviceRequest): string {

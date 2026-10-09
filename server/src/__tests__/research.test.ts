@@ -112,11 +112,24 @@ test('cleaning drops labels, bad ids and passage tags, and maps passages to sour
   assert.equal(out, 'Topics are unclear. See and [S2].');
 });
 
+test('an echoed answer template is not an answer', () => {
+  const echoed = '**Answer:** The provided sources do not offer a definitive answer to the question. [S1]\n\n### Key points\n- 3 to 6 bullets, each one concrete fact with its date when it matters, ending with its citation like [S2].\n\n### Caveat\n- one line, only if something is conflicting or not established.';
+  assert.doesNotMatch(cleanAnswer(echoed, pkg), /3 to 6 bullets|one line, only if|### Key points|### Caveat/);
+  assert.equal(finalizeResearchAnswer(echoed, pkg).composed, true);
+});
+
+test('a fact repeated as every bullet is kept once', () => {
+  const rep = '### Key points\n- Paradise grossed ₹98.5 crore in two days [S1].\n- Paradise grossed ₹98.5 crore in two days [S2].\n- Paradise grossed ₹98.5 crore in two days.\n\n### Caveat\n- Paradise grossed ₹98.5 crore in two days [S1].';
+  const out = cleanAnswer(rep, pkg);
+  assert.equal(out.match(/98\.5/g)?.length, 1);
+  assert.doesNotMatch(out, /### Caveat/);
+});
+
 test('an empty or raw reply is rebuilt from the package in a fixed structure', () => {
   const r = finalizeResearchAnswer('', pkg);
   assert.equal(r.composed, true);
-  assert.match(r.text, /^\*\*Answer:\*\* Meta launched new glasses.*\[S1\]/);
-  assert.match(r.text, /### Key findings\n\n- Qualcomm announced .*\[S2\]/);
+  assert.match(r.text, /^### Overview\n\nMeta launched new glasses.*\[S1\]/);
+  assert.match(r.text, /### Key Insights & Verified Findings\n\n- Qualcomm announced .*\[S2\]/);
 });
 
 test('a good model answer is kept', () => {

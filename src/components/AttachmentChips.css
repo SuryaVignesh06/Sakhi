@@ -1,0 +1,45 @@
+.att-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 8px 12px 0;
+}
+
+.att-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  max-width: 260px;
+  height: 32px;
+  padding: 0 6px 0 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  color: var(--text-1, #f5f5f7);
+  font-size: 12.5px;
+}
+:root[data-theme='light'] .att-chip {
+  background: rgba(0, 0, 0, 0.04);
+  border-color: rgba(0, 0, 0, 0.08);
+  color: #1d1d1f;
+}
+
+.att-icon { flex: none; opacity: 0.7; }
+.att-thumb { width: 20px; height: 20px; border-radius: 6px; object-fit: cover; flex: none; }
+.att-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.att-meta { flex: none; opacity: 0.55; font-size: 11.5px; }
+
+.att-x {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border: 0;
+  border-radius: 999px;
+  background: transparent;
+  color: inherit;
+  opacity: 0.6;
+  cursor: pointer;
+}
+.att-x:hover { opacity: 1; background: rgba(127, 127, 127, 0.18); }

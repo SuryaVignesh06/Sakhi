@@ -5,6 +5,7 @@ import { OllamaProvider } from './ollama.js';
 import { getKey } from '../security/keystore.js';
 import { ProviderUnavailable, type ModelInfo, type Provider, type ProviderId } from './types.js';
 import { isUnusable } from './unusable.js';
+import { currentSelection, pinSelection } from './selection.js';
 
 /**
  * Owns every provider and answers one question for the rest of the system:
@@ -93,12 +94,22 @@ class ProviderManager {
    * then whichever cloud provider has a key.
    */
   async resolve(preferred?: { provider?: ProviderId; model?: string }): Promise<{ provider: Provider; model: string }> {
+    const locked = currentSelection();
+    if (locked) {
+      if (preferred?.provider && locked.provider && preferred.provider !== locked.provider
+        || preferred?.model && locked.model && preferred.model !== locked.model) throw new Error('This task must use the selected provider and model. Automatic switching is disabled.');
+      preferred = { provider: locked.provider ?? preferred?.provider, model: locked.model ?? preferred?.model };
+    }
+    const selected = (provider: Provider, model: string) => {
+      pinSelection(provider.id, model);
+      return { provider, model };
+    };
     if (preferred?.provider) {
       const p = this.get(preferred.provider);
       if (!(await p.isConfigured())) {
         throw new ProviderUnavailable(p.id, `${p.label} is not configured.`);
       }
-      return { provider: p, model: preferred.model ?? (await this.firstModel(p)) };
+      return selected(p, preferred.model ?? (await this.firstModel(p)));
     }
 
     const envProvider = process.env.DEFAULT_PROVIDER as ProviderId | undefined;
@@ -108,11 +119,9 @@ class ProviderManager {
         // An explicitly requested model still wins here. Reading DEFAULT_MODEL
         // first made the model picker do nothing whenever DEFAULT_PROVIDER was
         // set, which is the normal configuration.
-        return {
-          provider: p,
-          model: preferred?.model ?? process.env.DEFAULT_MODEL ?? (await this.firstModel(p)),
-        };
+        return selected(p, preferred?.model ?? process.env.DEFAULT_MODEL ?? (await this.firstModel(p)));
       }
+      throw new ProviderUnavailable(p.id, 'The configured default provider is unavailable. Choose another provider explicitly.');
     }
 
     const ordered = [
@@ -122,7 +131,7 @@ class ProviderManager {
     for (const p of ordered) {
       if (await p.isConfigured().catch(() => false)) {
         const model = await this.firstModel(p).catch(() => null);
-        if (model) return { provider: p, model };
+        if (model) return selected(p, preferred?.model ?? model);
       }
     }
 
@@ -139,7 +148,7 @@ class ProviderManager {
    * assistant's job is to act on the machine, and a model that cannot call a
    * tool turns every automation request into an apology.
    */
-  /** Public because the Supervisor builds a fallback list when a model fails. */
+  /** Used only when the user has not named a model. */
   async firstModel(p: Provider): Promise<string> {
     const models = await p.listModels();
     if (!models.length) throw new ProviderUnavailable(p.id, `${p.label} returned no models.`);

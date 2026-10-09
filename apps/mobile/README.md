@@ -159,9 +159,9 @@ Honest list, so nobody goes looking:
 - **iOS.** Capacitor supports it and the UI is the same bundle, but no iOS
   project is generated here and it has not been tested.
 - **Push notifications.** Desktop notifications are not forwarded yet.
-- **Native QR scanning.** The web flow relies on the phone's own camera app
-  opening the QR's URL, which the packaged app cannot receive. Until a scanner
-  plugin is added, the packaged app uses the typed code.
+- **Physical-device verification of the system island.** Native overlay and
+  cutout positioning compile, but camera placement and vendor background
+  behavior still need checking on an Android phone. See `apk/DYNAMIC-ISLAND.md`.
 - **Working while the desktop is off.** It cannot, and this is structural
   rather than unfinished: the desktop is what serves the workspace, so there is
   nothing to reach. See `docs/architecture/SAKHI_CROSS_DEVICE_AUDIT.md`.

@@ -389,6 +389,83 @@ export async function searchYouTube(query: string, limit = 4): Promise<VideoHit[
   return hits;
 }
 
+/* ─── THINKING ABOUT IT ───────────────────────────────────────────────── */
+
+/**
+ * Asks a model whether a video would genuinely help, and what to search.
+ *
+ * The keyword rules above are good at saying NO — a task, a file path, a
+ * question about this machine — and poor at saying yes: they searched the
+ * user's own phrasing, and they offered a rail for anything containing
+ * "what is". A model reads the question the way a person would: "all about
+ * quantum time" wants a good explainer, searched as an explainer; "what is
+ * 2+2" wants no video at all.
+ *
+ * Null when no model answered in time; the caller falls back to the rules.
+ */
+async function judgeWithModel(subject: string): Promise<{ ok: boolean; query: string; reason: string } | null> {
+  try {
+    const { providers } = await import('../providers/manager.js');
+    const { provider, model } = await providers.resolve({});
+    const signal = AbortSignal.timeout(8000);
+    const it = provider.stream({
+      model,
+      signal,
+      temperature: 0,
+      messages: [
+        {
+          role: 'system',
+          content:
+            'You decide whether a YouTube video would genuinely help someone who asked an assistant a question. ' +
+            'Say yes only when watching adds real value over a written answer: a skill or procedure to see done, ' +
+            'a concept that is far easier to grasp visually, or something that IS a video (a song, trailer, talk, match). ' +
+            'Say no for simple facts, definitions answerable in a sentence, maths, opinions, chit-chat, personal or ' +
+            'computer tasks, and anything a video would only repeat.\n' +
+            'If yes, write the search query an expert would type into YouTube to find the single best video — ' +
+            'the topic in its usual name plus a word like "explained", "tutorial" or "official" where it fits. ' +
+            'Not the user\'s phrasing. At most 8 words.\n' +
+            'Reply with JSON only: {"video": true|false, "query": "...", "why": "few words"}',
+        },
+        { role: 'user', content: subject },
+      ],
+    });
+    let out = '';
+    for (;;) {
+      const { value, done } = await it.next();
+      if (done) break;
+      if (value?.text) out += value.text;
+    }
+    const json = out.match(/\{[\s\S]*\}/)?.[0];
+    if (!json) return null;
+    const r = JSON.parse(json) as { video?: unknown; query?: unknown; why?: unknown };
+    const query = typeof r.query === 'string' ? r.query.replace(/["\n]/g, ' ').trim().slice(0, 100) : '';
+    const ok = r.video === true && query.length > 1;
+    return { ok, query, reason: `model: ${typeof r.why === 'string' ? r.why : ok ? 'worth a video' : 'no video needed'}` };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Drops results that do not share a real word with what was searched.
+ *
+ * YouTube always returns something — ask for an obscure topic and the page
+ * fills with whatever is popular and loosely adjacent. An unrelated video is
+ * worse than none.
+ */
+function relevant(hits: VideoHit[], query: string): VideoHit[] {
+  const words = query
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length > 2 && !STOP.has(w) && !/^(?:explained|tutorial|official|video|guide|beginners?|full|how)$/.test(w));
+  if (!words.length) return hits;
+  return hits.filter((h) => {
+    const title = h.title.toLowerCase();
+    return words.some((w) => title.includes(w));
+  });
+}
+
 /* ─── CACHE ───────────────────────────────────────────────────────────── */
 
 /**
@@ -445,22 +522,32 @@ export async function suggestVideos(
 
   const subject = conversationTopic(message, prior);
 
-  const verdict = videoWorthOffering(subject);
-  if (!verdict.ok) {
-    return { suggestable: false, query: '', reason: verdict.reason, videos: [] };
+  /* The rules veto first: they are instant and right about what is NOT a
+     video question. "No signal" is not a veto — it is the rules not knowing,
+     which is exactly what the model is asked next. */
+  const rules = videoWorthOffering(subject);
+  const noSignal = !rules.ok && rules.reason === 'no signal that a video would help';
+  if (!rules.ok && !noSignal) {
+    return { suggestable: false, query: '', reason: rules.reason, videos: [] };
   }
 
-  const query = searchQueryFor(subject);
-  if (!query) {
-    return { suggestable: false, query: '', reason: 'nothing left after trimming', videos: [] };
-  }
-
-  const key = `${query}::${limit}`;
+  /* Cached by subject, so the model is asked once per question, not per render. */
+  const key = `${subject.toLowerCase()}::${limit}`;
   const hit = cached(key);
   if (hit) return hit;
 
+  const judged = await judgeWithModel(subject);
+  const verdict = judged ?? (noSignal ? rules : { ok: true, reason: rules.reason, query: searchQueryFor(subject) });
+  const query = judged ? judged.query : searchQueryFor(subject);
+  if (!verdict.ok || !query) {
+    const value: VideoSuggestion = { suggestable: false, query: '', reason: verdict.reason, videos: [] };
+    if (judged) remember(key, value);
+    return value;
+  }
+
   try {
-    const videos = await searchYouTube(query, limit);
+    /* A few extra, because the relevance check below may drop some. */
+    const videos = relevant(await searchYouTube(query, limit + 3), query).slice(0, limit);
     const value: VideoSuggestion = {
       suggestable: videos.length > 0,
       query,

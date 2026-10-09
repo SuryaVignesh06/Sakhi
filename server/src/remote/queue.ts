@@ -3,8 +3,12 @@ import { WORKSPACE_ID, hostDevice } from '../workspace/identity.js';
 import { audit } from '../workspace/audit.js';
 import { getAction, validateParams, InvalidParams, NeedsInput, type ActionContext, type Risk } from './registry.js';
 import { deviceBus, type RemoteActionView } from './bus.js';
-import { parseGrants } from '../devices/permissions.js';
 import { recordDesktop } from './screenContext.js';
+import { bindingOf, guard, precheck, type GuardInput } from '../gateway/gateway.js';
+import { devicePrincipal, LOCAL_USER } from '../gateway/principal.js';
+import { getPolicy } from '../gateway/policy.js';
+import { issueApproval } from '../tools/permissions.js';
+import type { Principal } from '../gateway/types.js';
 
 /**
  * The life of a remote action.
@@ -73,9 +77,36 @@ async function waitForPrevious(id: string, signal: AbortSignal): Promise<boolean
   return !signal.aborted;
 }
 
-/** Actions that always stop and ask, whatever the autonomy level says. */
-function needsConfirmation(risk: Risk): boolean {
-  return risk === 'high';
+/**
+ * Who an action is being run for.
+ *
+ * Taken from the stored row — the device that was authenticated when the
+ * action was queued — and resolved to its grants as they are NOW. A phone
+ * whose permission was switched off after it queued something does not get
+ * to run it.
+ */
+async function principalOf(originDeviceId: string | null | undefined): Promise<Principal> {
+  if (!originDeviceId || originDeviceId === await hostDevice()) return LOCAL_USER;
+  return devicePrincipal(originDeviceId);
+}
+
+/** The request the security gateway judges for one queued action. */
+async function gatewayInput(
+  def: { name: string; title: string; permission: string; risk: Risk },
+  params: Record<string, unknown>,
+  originDeviceId: string | null | undefined,
+  signal: AbortSignal,
+  correlationId?: string,
+): Promise<GuardInput> {
+  return {
+    tool: 'remote', args: params, origin: 'remote-queue', channel: 'remote',
+    remote: { name: def.name, title: def.title, permission: def.permission, risk: def.risk },
+    principal: await principalOf(originDeviceId),
+    /* The queue runs a named entry of the action table; no agent's grant
+       applies to it, whichever turn happened to enqueue it. */
+    agent: null,
+    signal, correlationId, noPrompt: true, title: def.title,
+  };
 }
 
 const inFlight = new Map<string, AbortController>();
@@ -165,23 +196,6 @@ export async function enqueue(input: EnqueueInput): Promise<RemoteActionView> {
   const def = getAction(input.action);
   if (!def) throw new ActionRejected(`I do not know how to do “${input.action}”.`, 'unknown');
 
-  /* Permission is checked against the device that ASKED. The phone is the one
-     being trusted with the capability; the desktop is the thing it acts on. */
-  if (input.originDeviceId) {
-    const origin = await db.raw.device.findUnique({ where: { id: input.originDeviceId } });
-    if (!origin || origin.revokedAt) {
-      throw new ActionRejected('That device is no longer connected to this workspace.', 'permission');
-    }
-    const grants = parseGrants(origin.permissions);
-    if (!grants[def.permission]) {
-      throw new ActionRejected(
-        `${origin.name} does not have permission for that (${def.permission}). ` +
-        'You can turn it on in Devices.',
-        'permission'
-      );
-    }
-  }
-
   let params: Record<string, unknown>;
   try {
     params = validateParams(def, input.params ?? {});
@@ -189,6 +203,18 @@ export async function enqueue(input: EnqueueInput): Promise<RemoteActionView> {
     if (e instanceof InvalidParams) throw new ActionRejected(e.message, 'params');
     throw e;
   }
+
+  /* Permission is checked against the device that ASKED. The phone is the one
+     being trusted with the capability; the desktop is the thing it acts on.
+
+     This is the gateway's early answer, so a device that lacks the scope — or
+     has been disconnected, or is aiming at a protected location — never gets
+     a queued action it could not run. It is not the authorisation: `run`
+     asks again at the moment of execution. */
+  const early = await precheck(
+    await gatewayInput(def, params, input.originDeviceId, new AbortController().signal)
+  );
+  if (early.decision === 'DENY') throw new ActionRejected(early.message, 'permission');
 
   const target = await hostDevice();
 
@@ -238,20 +264,50 @@ export async function enqueue(input: EnqueueInput): Promise<RemoteActionView> {
     detail: JSON.stringify(params),
   });
 
+  /* `confirmed` is honoured only from a paired device calling the API
+     directly: it says the person holding that phone was asked there, and it
+     arrives inside the same authenticated request as the action itself, so
+     there is nothing else it could be replayed against. An action planned by
+     a model never carries it (intents/execute.ts does not pass one). */
+  const confirmedOnDevice = Boolean(input.confirmed && input.originDeviceId);
+
   /* Started, not awaited. The caller is an HTTP request from a phone and must
      get its action id back immediately; everything after this point streams
      over the device bus. */
-  void run(row.id, def.name, params, Boolean(input.confirmed)).catch((e) => {
+  void run(row.id, def.name, params, confirmedOnDevice).catch((e) => {
     console.error('[remote] action crashed:', (e as Error).message);
   });
 
   return view;
 }
 
-/** Confirms a paused action and lets it proceed. */
-export async function confirmAction(id: string, granted: boolean): Promise<RemoteActionView | null> {
+/**
+ * Confirms a paused action and lets it proceed.
+ *
+ * Only the desktop, or the device that asked for the action, may answer: a
+ * second phone on the same workspace cannot approve what the first one
+ * queued. The confirmation is good for the action exactly as it is stored —
+ * `run` re-derives the request from the row and the approval is spent
+ * against that — and it lapses if nobody answers in time.
+ */
+export async function confirmAction(
+  id: string,
+  granted: boolean,
+  by?: { id: string; kind: string }
+): Promise<RemoteActionView | null> {
   const row = await db.raw.remoteAction.findUnique({ where: { id } });
   if (!row || row.state !== 'waiting_for_permission') return null;
+  if (by && by.kind !== 'desktop' && by.id !== row.originDeviceId) return null;
+
+  const ttl = getPolicy().approvalTtlSeconds * 1000;
+  if (Date.now() - new Date(row.updatedAt).getTime() > ttl) {
+    await audit({ kind: 'permission', summary: `Expired: ${row.action}` });
+    return await transition(id, {
+      state: 'cancelled',
+      statusText: 'Expired',
+      error: 'Nobody confirmed this in time, so it was not run. Ask again if you still want it.',
+    });
+  }
 
   if (!granted) {
     await audit({ kind: 'permission', summary: `Declined: ${row.action}` });
@@ -343,11 +399,33 @@ async function run(
     return; // Already cancelled.
   }
 
-  if (needsConfirmation(def.risk) && !confirmed) {
+  /* ── The security gateway ────────────────────────────────────────
+     Asked here, immediately before the executor, with the action as stored
+     and the origin device's grants as they are now. Whatever was true when
+     the action was queued — yesterday, for one that waited out a restart —
+     is not consulted.
+
+     `confirmed` becomes a single-use approval bound to this exact action;
+     the gateway spends it only if the request still hashes to the same
+     thing, and it cannot lift a denial. */
+  const stored = await db.raw.remoteAction.findUnique({ where: { id }, select: { originDeviceId: true } });
+  const request = await gatewayInput(def, params, stored?.originDeviceId, abort.signal, id);
+  if (confirmed) request.approvalId = issueApproval(await bindingOf(request));
+  const ticket = await guard(request);
+
+  if (!ticket.allowed) {
     inFlight.delete(id);
+    if (ticket.decision.decision === 'REQUIRE_APPROVAL') {
+      await transition(id, {
+        state: 'waiting_for_permission',
+        statusText: `${def.title} — waiting for you to confirm`,
+      });
+      return;
+    }
     await transition(id, {
-      state: 'waiting_for_permission',
-      statusText: `${def.title} — waiting for you to confirm`,
+      state: 'failed',
+      statusText: 'Not allowed',
+      error: ticket.decision.message,
     });
     return;
   }
@@ -371,15 +449,18 @@ async function run(
 
   if (!(await transition(id, { state: 'executing', statusText: def.title }))) {
     inFlight.delete(id);
+    ticket.finish({ ok: false, cancelled: true, note: 'Stopped before it started.' });
     return; // Stopped while it was being prepared.
   }
 
   try {
     const result = await def.run(params, ctx);
     if (abort.signal.aborted) {
+      ticket.finish({ ok: false, cancelled: true });
       await transition(id, { state: 'cancelled', statusText: 'Cancelled', steps: JSON.stringify(steps) });
       return;
     }
+    ticket.finish({ ok: true, note: result.summary });
     recordDesktop(name, params, { ok: true, summary: result.summary, data: result.data });
     await transition(id, {
       state: 'completed',
@@ -391,9 +472,15 @@ async function run(
   } catch (e) {
     const message = (e as Error).message;
     if (abort.signal.aborted || (e as Error).name === 'AbortError') {
+      ticket.finish({ ok: false, cancelled: true });
       await transition(id, { state: 'cancelled', statusText: 'Cancelled', steps: JSON.stringify(steps) });
       return;
     }
+    ticket.finish({
+      ok: false,
+      error: e instanceof NeedsInput ? 'needs-input' : (e as Error).name || 'Error',
+      note: e instanceof NeedsInput ? `Stopped to ask: ${e.question}` : message,
+    });
     if (e instanceof NeedsInput) {
       await transition(id, {
         state: 'waiting_for_input',

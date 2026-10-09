@@ -7,6 +7,7 @@ import {
 import path from 'node:path';
 import os from 'node:os';
 import { fileURLToPath } from 'node:url';
+import './prepare-native.mjs';
 
 /**
  * Builds the Android APK and puts it somewhere a person can find it.

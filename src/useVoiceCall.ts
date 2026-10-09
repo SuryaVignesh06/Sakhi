@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { PcmRecorder, SAMPLE_RATE, transcribe, type SttEngine } from './speech';
-import { VoiceOutput } from './voice/output';
+import { PcmRecorder, SAMPLE_RATE, takeHandedMic, transcribe, type SttEngine } from './speech';
+import { stripWake } from '../server/src/audio/wakeWord';
+import { VoiceOutput, type SpokenCaption } from './voice/output';
 import { Vad } from './voice/vad';
 
 /** Words that correct or stop what is already happening. */
@@ -78,7 +79,22 @@ interface Options {
   onAnswerPermission?: (id: string, granted: boolean) => void;
   /** What the agent wants to do, phrased for speech. */
   pendingPermissionPrompt?: string;
+  /** Loudness, 0..1, about twelve times a second, for a live level meter: the
+   *  microphone while listening, Sakhi's own voice while she speaks. */
+  onLevel?: (level: number) => void;
+  /** Each spoken sentence with its timing, for captions typed in step with the voice. */
+  onCaption?: (caption: SpokenCaption) => void;
+  /** Said back when the user says only the name ("Sakhi") — "Yes?". */
+  wakeReplies?: string[];
 }
+
+/**
+ * How long a call opened by the wake word waits for the user to carry on
+ * before deciding the name was said on its own. Short enough that "Sakhi" …
+ * "Yes?" feels like an answer, long enough for the breath between the name
+ * and the request.
+ */
+const NAME_ONLY_MS = 350;
 
 /* Deliberately conservative. Anything not clearly yes or no is treated as a
    normal instruction, because guessing consent is the one thing that must not
@@ -133,11 +149,13 @@ function looksIncomplete(text: string): boolean {
 export function useVoiceCall({
   active, onUtterance, onInterrupt, reply, replyDone, busy, activity = null,
   engine = 'moonshine', bargeIn = true, voice, speed,
-  pendingPermissionId, onAnswerPermission, pendingPermissionPrompt,
+  pendingPermissionId, onAnswerPermission, pendingPermissionPrompt, wakeReplies, onLevel, onCaption,
 }: Options) {
   const [state, setState] = useState<CallState>('idle');
   const [heard, setHeard] = useState('');
   const [partial, setPartial] = useState('');
+  /** True while the user's words are being captured — the moment to turn other audio down. */
+  const [hearing, setHearing] = useState(false);
   const [error, setError] = useState<string | null>(null);
   /** Informational, not a fault — rendered quietly rather than in red. */
   const [notice, setNotice] = useState<string | null>(null);
@@ -155,6 +173,7 @@ export function useVoiceCall({
   const utteranceMs = useRef(0);
   const lastPartialAt = useRef(0);
   const partialReq = useRef<AbortController | null>(null);
+  const finalReq = useRef<AbortController | null>(null);
   /** An utterance captured while the backend was busy, waiting its turn. */
   const held = useRef<string | null>(null);
   const askedFor = useRef<string | undefined>(undefined);
@@ -164,6 +183,16 @@ export function useVoiceCall({
   const partialRef = useRef('');
   /** How much of the streaming reply has already been handed to the speaker. */
   const spokenPrefix = useRef('');
+  /** A quick spoken acknowledgement is playing; the reply follows it, not over it. */
+  const acked = useRef(false);
+  /**
+   * The answer that was on screen when the call opened. It belongs to the
+   * typed chat, not to this call, and must never be read out — opening voice
+   * mode used to start by reciting the last reply.
+   */
+  const inherited = useRef<string | null>(null);
+  const replyRef = useRef(reply);
+  replyRef.current = reply;
 
   const onInterruptRef = useRef(onInterrupt);
   onInterruptRef.current = onInterrupt;
@@ -179,6 +208,20 @@ export function useVoiceCall({
   onUtteranceRef.current = onUtterance;
   const permRef = useRef<{ id?: string; answer?: (id: string, granted: boolean) => void }>({});
   permRef.current = { id: pendingPermissionId, answer: onAnswerPermission };
+  const onLevelRef = useRef(onLevel);
+  onLevelRef.current = onLevel;
+  const onCaptionRef = useRef(onCaption);
+  onCaptionRef.current = onCaption;
+  const levelAt = useRef(0);
+  const levelSmooth = useRef(0);
+  /** Scratch for reading Sakhi's own voice off the output analyser. */
+  const outWave = useRef<Uint8Array<ArrayBuffer> | null>(null);
+  const wakeRepliesRef = useRef(wakeReplies);
+  wakeRepliesRef.current = wakeReplies;
+  /** The call was opened by the wake word with its recorder: the buffer holds
+   *  the name and whatever followed it, and has not been sent yet. */
+  const seeded = useRef(false);
+  const seedTimer = useRef<number | null>(null);
 
   /**
    * One place that decides what the call is doing.
@@ -212,12 +255,24 @@ export function useVoiceCall({
       sync();
     },
     onError: (e) => setNotice(e.message),
+    onCaption: (c) => onCaptionRef.current?.(c),
   }), [voice, speed, sync]);
 
   useEffect(() => {
     out.current = output;
     return () => { output.close(); };
   }, [output]);
+
+  /** The name on its own is a call, not a request: answer it, keep listening. */
+  const answerName = useCallback(() => {
+    if (speakingNow.current || busyRef.current) return;
+    const list = wakeRepliesRef.current?.length ? wakeRepliesRef.current : ['Yes?'];
+    const o = out.current;
+    if (!o) return;
+    o.begin();
+    o.push(list[Math.floor(Math.random() * list.length)]);
+    o.finish();
+  }, []);
 
   /* ─── CAPTURE ───────────────────────────────────────────────────── */
 
@@ -233,20 +288,44 @@ export function useVoiceCall({
 
     partialReq.current?.abort();
     processing.current = true;
-    capturing.current = false;
+    setError(null);
+    setState('processing');
+    capturing.current = false; setHearing(false);
     setPartial('');
     partialRef.current = '';
     sync();
 
+    seeded.current = false;
+    const ac = new AbortController();
+    finalReq.current = ac;
     try {
-      const t = await transcribe(pcm, engineRef.current);
-      const said = t?.text?.trim() ?? '';
+      /* This is a request (or an answer to an approval card), so the backend
+         is asked whose voice it is while it transcribes. */
+      const t = await transcribe(pcm, engineRef.current, ac.signal, { speaker: true });
+      if (ac.signal.aborted || rec.current !== r) return;
+      const raw = t?.text?.trim() ?? '';
+
+      // Only recognition owns this lock. Waiting for the backend here used
+      // to disable the VAD for an entire slow local-model response.
+      if (finalReq.current === ac) {
+        finalReq.current = null;
+        processing.current = false;
+        r.trimTo(PREROLL_SAMPLES);
+        vad.current?.reset();
+        sync();
+      }
 
       /* Falling back is the designed behaviour when no NVIDIA key is set, not
          a failure — it is worth saying once, in passing, but painting it red
          on every utterance made a working call look broken. */
       setNotice(t?.fellBack ? 'Using offline recognition (Moonshine)' : null);
-      if (!said) return;
+      if (!raw) return;
+
+      /* "Hey Sakhi, open YouTube" is a request for "open YouTube" — the name
+         is how it was addressed, not part of the instruction. The name alone
+         ("Sakhi?") is answered, and the call keeps listening. */
+      const said = stripWake(raw);
+      if (!said) { answerName(); return; }
 
       setHeard(said);
 
@@ -277,13 +356,17 @@ export function useVoiceCall({
 
       await onUtteranceRef.current(said);
     } catch (e) {
+      if (ac.signal.aborted || rec.current !== r) return;
       setError((e as Error).message);
       setState('error');
     } finally {
-      processing.current = false;
-      sync();
+      if (finalReq.current === ac) {
+        finalReq.current = null;
+        processing.current = false;
+        sync();
+      }
     }
-  }, [sync]);
+  }, [sync, answerName]);
 
   /** A throwaway transcript of the utterance so far, for live captions. */
   const runPartial = useCallback(async () => {
@@ -299,7 +382,8 @@ export function useVoiceCall({
       /* Always Moonshine, even in online mode: a partial is overwritten a
          second later, so it must never cost a network hop or a metered call. */
       const t = await transcribe(r.peek(), 'moonshine', ac.signal);
-      const text = t?.text?.trim();
+      /* The live caption shows the request, not the "Hey Sakhi" in front of it. */
+      const text = t?.text ? stripWake(t.text.trim()) : '';
       if (text && !ac.signal.aborted && capturing.current) {
         partialRef.current = text;
         setPartial(text);
@@ -314,18 +398,44 @@ export function useVoiceCall({
   const openMic = useCallback(async () => {
     if (rec.current) return;
 
-    const r = new PcmRecorder();
-    try {
-      await r.start();
-    } catch {
-      setError('Microphone access denied — enable it in your system settings.');
-      setState('error');
-      return;
-    }
+    /* Opened by the wake word: take over its running recorder, which holds the
+       name and whatever was said after it — no gap, nothing lost. */
+    const handed = takeHandedMic();
+    const r = handed?.rec ?? new PcmRecorder();
     rec.current = r;
+    if (!handed) {
+      try {
+        await r.start();
+      } catch {
+        if (rec.current !== r) return;
+        rec.current = null;
+        setError('Microphone access denied — enable it in your system settings.');
+        setState('error');
+        return;
+      }
+    }
+    if (rec.current !== r) { r.stop(); return; }
 
     const detector = new Vad({ sampleRate: SAMPLE_RATE });
     vad.current = detector;
+
+    if (handed) {
+      r.trimTo(Math.round(SAMPLE_RATE * 2.6));
+      seeded.current = true;
+      /* Held as one utterance: the tick must not trim it while the VAD is
+         still catching up with someone already mid-sentence. */
+      capturing.current = true; setHearing(true);
+      seedTimer.current = window.setTimeout(() => {
+        seedTimer.current = null;
+        if (!seeded.current || vad.current?.active) return; // still talking: the VAD ends it
+        if (handed.rest) { void flush(); return; }            // the request was already said
+        /* Only the name. Nothing to send — answer, and wait for the request. */
+        seeded.current = false;
+        capturing.current = false; setHearing(false);
+        rec.current?.trimTo(PREROLL_SAMPLES);
+        answerName();
+      }, NAME_ONLY_MS);
+    }
 
     detector.onSpeechStart = () => {
       /* Speech again before the deferred flush ran: this is the same sentence
@@ -334,7 +444,13 @@ export function useVoiceCall({
         window.clearTimeout(flushTimer.current);
         flushTimer.current = null;
       }
-      capturing.current = true;
+      /* The wake word's buffer joins this utterance rather than being judged
+         on its own. */
+      if (seedTimer.current !== null) {
+        window.clearTimeout(seedTimer.current);
+        seedTimer.current = null;
+      }
+      capturing.current = true; setHearing(true);
 
       /* Talking over the assistant stops it dead. The buffer at this instant
          is mostly loudspeaker echo, so it is cut back to a short pre-roll —
@@ -371,7 +487,30 @@ export function useVoiceCall({
       /* Only a clearly present voice may interrupt playback. */
       v.sensitivity = speakingNow.current && bargeRef.current ? BARGE_SENSITIVITY : 1;
 
-      v.push(cur.tail(FRAME_SAMPLES), TICK_MS);
+      const fr = v.push(cur.tail(FRAME_SAMPLES), TICK_MS);
+      /* Loudness for the meter: eased, and only a few times a second. While
+         Sakhi speaks it is her voice, read off the output, not the mic. */
+      if (onLevelRef.current) {
+        let target = Math.min(1, Math.pow(fr.rms / 0.07, 0.6));
+        if (speakingNow.current) {
+          const an = out.current?.analyser;
+          target = 0;
+          if (an) {
+            if (!outWave.current || outWave.current.length !== an.fftSize) outWave.current = new Uint8Array(an.fftSize);
+            const w = outWave.current;
+            an.getByteTimeDomainData(w);
+            let sum = 0;
+            for (let i = 0; i < w.length; i++) { const d = (w[i] - 128) / 128; sum += d * d; }
+            target = Math.min(1, Math.pow(Math.sqrt(sum / w.length) / 0.12, 0.7));
+          }
+        }
+        levelSmooth.current += (target - levelSmooth.current) * (target > levelSmooth.current ? 0.6 : 0.25);
+        const now = Date.now();
+        if (now - levelAt.current >= 80) {
+          levelAt.current = now;
+          onLevelRef.current(Math.round(levelSmooth.current * 100) / 100);
+        }
+      }
 
       if (v.active || capturing.current) {
         utteranceMs.current += TICK_MS;
@@ -393,19 +532,25 @@ export function useVoiceCall({
          left open in a quiet room does not grow without bound. */
       if (cur.length > PREROLL_SAMPLES * 2) cur.trimTo(PREROLL_SAMPLES);
     }, TICK_MS);
-  }, [flush, runPartial, sync]);
+  }, [flush, runPartial, sync, answerName]);
 
   const closeMic = useCallback(() => {
     if (timer.current !== null) window.clearInterval(timer.current);
     timer.current = null;
     if (flushTimer.current !== null) window.clearTimeout(flushTimer.current);
     flushTimer.current = null;
+    if (seedTimer.current !== null) window.clearTimeout(seedTimer.current);
+    seedTimer.current = null;
+    seeded.current = false;
     partialReq.current?.abort();
     partialReq.current = null;
+    finalReq.current?.abort();
+    finalReq.current = null;
+    processing.current = false;
     rec.current?.stop();
     rec.current = null;
     vad.current = null;
-    capturing.current = false;
+    capturing.current = false; setHearing(false);
     utteranceMs.current = 0;
   }, []);
 
@@ -427,6 +572,8 @@ export function useVoiceCall({
       setNotice(null);
       return;
     }
+    /* Whatever answer is already showing came from the chat, not this call. */
+    inherited.current = replyRef.current || null;
     /* Playback is created outside a user gesture, so the context starts
        suspended; the click that opened the call is the gesture that frees it. */
     void output.unlock();
@@ -450,10 +597,22 @@ export function useVoiceCall({
 
     if (!text) {
       spokenPrefix.current = '';
+      inherited.current = null;
       return;
     }
+    /* Still the chat's answer (or the rest of it streaming in): stay quiet.
+       The first reply that does not extend it is this call's own. */
+    if (inherited.current !== null) {
+      if (text.startsWith(inherited.current)) {
+        inherited.current = text;
+        return;
+      }
+      inherited.current = null;
+    }
     if (spokenPrefix.current === '') {
-      output.begin();
+      if (acked.current && output.speaking) output.carryOn();
+      else output.begin();
+      acked.current = false;
     } else if (!text.startsWith(spokenPrefix.current)) {
       output.begin();
       spokenPrefix.current = '';
@@ -467,7 +626,7 @@ export function useVoiceCall({
   }, [reply, active, output]);
 
   useEffect(() => {
-    if (!active || !replyDone) return;
+    if (!active || !replyDone || inherited.current !== null) return;
     output.finish();
   }, [replyDone, active, output]);
 
@@ -504,6 +663,7 @@ export function useVoiceCall({
   useEffect(() => () => { closeMic(); }, [closeMic]);
 
   return {
+    end: useCallback(() => { output.stop(); closeMic(); }, [output, closeMic]),
     state,
     /** The last complete thing the user said. */
     heard,
@@ -513,13 +673,40 @@ export function useVoiceCall({
     notice,
     /** True while audio is actually playing. */
     speaking: state === 'speaking',
+    /** The user is talking right now (speech detected, not yet sent). */
+    hearing,
     /** Drives the orb from the spoken audio rather than a timer. */
     outputAnalyser: output.analyser,
+    /**
+     * Says a short acknowledgement straight away — "Just a minute, boss, I'm
+     * reading the screen" — while the request is worked on. The answer then
+     * follows on from it rather than cutting it off.
+     */
+    acknowledge: useCallback((text: string) => {
+      if (speakingNow.current || !text) return;
+      output.begin();
+      output.push(text);
+      output.finish();
+      acked.current = true;
+    }, [output]),
     /** Interrupts the assistant mid-sentence and listens again. */
     interrupt: useCallback(() => {
       output.stop();
       vad.current?.reset();
       sync();
     }, [output, sync]),
+    /**
+     * "I'm done" — the pause button. Sends what has been said right now rather
+     * than waiting out the second of silence that normally ends a sentence.
+     * False when nothing was being said, so the caller can end the call.
+     */
+    finishNow: useCallback((): boolean => {
+      if (seedTimer.current !== null) { window.clearTimeout(seedTimer.current); seedTimer.current = null; }
+      if (flushTimer.current !== null) { window.clearTimeout(flushTimer.current); flushTimer.current = null; }
+      if (!capturing.current && !seeded.current) return false;
+      vad.current?.reset();
+      void flush();
+      return true;
+    }, [flush]),
   };
 }

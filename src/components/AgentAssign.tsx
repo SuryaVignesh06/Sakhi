@@ -32,6 +32,10 @@ interface AgentInfo {
 const ROSTER: AgentInfo[] = SHARED.map((a) => ({ name: a.name, title: a.title, meta: a.meta, colors: a.colors }));
 const BY_NAME = new Map(ROSTER.map((a) => [a.name, a]));
 
+/** Sakhi's orb colours, blue into pink. */
+const SAKHI_ORB: [string, string] = ['#A9D8FF', '#F3B8DA'];
+const SHOW_ROSTER = false;
+
 /* The user's own agents arrive as "custom-<slug>". They have no fixed entry in
    the roster, so their title is read back from the id and their orb colour is
    picked from it — enough for the chip, which is all they need. */
@@ -169,14 +173,19 @@ export const AgentAssign: React.FC<{
           </span>
         )}
         <span className="aa-orb aa-orb--sm" key={current}>
-          <Orb agentState={working ? 'thinking' : null} colors={paint(info)} className="aa-orb-canvas" />
+          {/* Always Sakhi's own orb: one assistant, not a different coloured
+              creature per specialist (the desktop agent's mint read as a
+              glowing green ball while it worked). */}
+          <Orb agentState={working ? 'thinking' : null} colors={SAKHI_ORB} className="aa-orb-canvas" />
         </span>
         <span className="aa-trigger-name">{info.title} agent</span>
         <ChevronsUpDown size={14} className="aa-trigger-chev" aria-hidden="true" />
       </div>
 
       {/* The picker: open for the first assignment of a turn, then folded. */}
-      {first && !String(current).startsWith('custom-') && (
+      {/* The roster that scrolled through every agent while "deciding" is
+          kept off: for one request it was ceremony, not information. */}
+      {SHOW_ROSTER && first && !String(current).startsWith('custom-') && (
         <div className="aa-card" aria-hidden="true">
           <div className="aa-list" style={{ ['--aa-row' as any]: `${ROW_H}px` }}>
             <span className="aa-highlight" style={{ transform: `translateY(${glideTo * ROW_H}px)` }} />

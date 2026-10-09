@@ -1,6 +1,6 @@
 import { test, afterEach } from 'node:test';
 import assert from 'node:assert/strict';
-import { supervise } from '../agents/supervisor.js';
+import { supervise, needsPlan } from '../agents/supervisor.js';
 import { routeByKeywords } from '../agents/router.js';
 import { fakeHandle, fakeProvider, stubTools, systemOf, toolNames } from './helpers.js';
 
@@ -66,6 +66,24 @@ test('small talk gets a short reply with no tools offered', async () => {
   assert.equal(requests[0].tools, undefined, 'a greeting must not be handed tool schemas');
   assert.equal(stub.calls.length, 0);
   assert.match(out.text, /Hi/);
+});
+
+test('a short answer to a waiting form executes its route using the selected model', async () => {
+  const stub = stubTools(() => ({ success: true, complete: false, needsInput: true, reply: 'What email should I enter?' }));
+  restore = stub.restore;
+  const { provider, requests } = fakeProvider(() => ({ text: 'Yes, boss.' }), false);
+  const h = fakeHandle();
+  const goal = 'Fill the form on screen. Additional details: yes';
+  const routeHint = await routeByKeywords(goal);
+  const out = await supervise(h, { ...base, message: 'yes', rawMessage: 'yes', routeHint, provider, toolsAllowed: false });
+  assert.equal(stub.calls[0]?.args.action, 'screen_task');
+  assert.equal(stub.calls[0]?.args.goal, goal);
+  assert.equal(h.reasoner?.provider, provider);
+  assert.equal(h.reasoner?.model, base.model);
+  assert.equal(requests.length, 0, 'The screen controller owns the model decision');
+  assert.equal(out.text, 'What email should I enter?');
+  assert.deepEqual(h.events.find(e => e.type === 'clarify.required')?.payload,
+    { question: 'What email should I enter?', choices: [] }, 'Questions without preset options are emitted to the widget');
 });
 
 test('a knowledge question is answered directly, without a planning call', async () => {
@@ -147,4 +165,13 @@ test('a declined tool is reported as not done, never as success', async () => {
 
   assert.equal(stub.calls.length, 1);
   assert.doesNotMatch(out.text, /^Playing/);
+});
+
+test('one action goes straight to work; only chained actions are planned', () => {
+  for (const one of ['open my downloads folder', 'play some lofi music', 'remind me to call mom at 6', 'summarise this page']) {
+    assert.equal(needsPlan(one), false, one);
+  }
+  for (const many of ['open gmail, find the invoice from amazon and save it to downloads', 'search for flights to goa and then send the cheapest to my brother']) {
+    assert.equal(needsPlan(many), true, many);
+  }
 });

@@ -29,6 +29,12 @@ const NOTE_LINE =
 const NOTE_RULE =
   /^\s*[-*]\s*(?:use only the evidence|keep markdown tables compact|prefer primary sources|a source marked repeats|keep jurisdiction|do not call any tools|write for the user|this asks what is happening now|answer directly and concisely|write a structured research report)/i;
 
+/* The answer-shape template from `answerShape` (engine.ts), copied back as
+   content. gemma2:2b wrote "3 to 6 bullets, each one concrete fact…" as its
+   only key point, and it went into a PDF that way. */
+const TEMPLATE_ECHO =
+  /^\s*(?:[-*]|\d+\.)?\s*(?:\*\*[^*]+:\*\*\s*)?(?:\d+\s*(?:to|–|-)\s*\d+ (?:bullets|sentences|steps)|one or two sentences that directly answer|two to four sentences that directly answer|one line, only if|only if something is conflicting|only if any;|numbered, (?:concrete steps|each ending)|the number itself, with its unit|one sentence on what to do|common mistakes or requirements|definitions, revisions or differences|one bullet per option|the gaps, stated plainly|which option fits which need|\(\d+–\d+ rows of)/i;
+
 /** A source line from the note: "[S3] Title — domain · type · authority 4/5". */
 const NOTE_SOURCE = /^\s*\[S\d+\].*\bauthority \d\/5\b/i;
 const NOTE_URL_LINE = /^\s{2,}https?:\/\/\S+\s*$/;
@@ -38,7 +44,7 @@ export function looksRaw(text: string): boolean {
   const t = text.trim();
   if (!t) return true;
   const lines = t.split('\n');
-  const noteLines = lines.filter((l) => NOTE_LINE.test(l) || NOTE_RULE.test(l) || NOTE_SOURCE.test(l) || COVERAGE_LINE.test(l)).length;
+  const noteLines = lines.filter((l) => NOTE_LINE.test(l) || NOTE_RULE.test(l) || NOTE_SOURCE.test(l) || COVERAGE_LINE.test(l) || TEMPLATE_ECHO.test(l)).length;
   if (noteLines >= 2) return true;
   if (/\(passage E\d+/.test(t) && (t.match(/\(passage E\d+/g) ?? []).length >= 3) return true;
   if (/^Here is what was found for\b/i.test(t)) return true;
@@ -53,8 +59,28 @@ export function cleanAnswer(text: string, pkg: ResearchPackage): string {
 
   let out = text
     .split('\n')
-    .filter((l) => !NOTE_LINE.test(l) && !NOTE_RULE.test(l) && !NOTE_SOURCE.test(l) && !NOTE_URL_LINE.test(l) && !COVERAGE_LINE.test(l))
+    .filter((l) => !NOTE_LINE.test(l) && !NOTE_RULE.test(l) && !NOTE_SOURCE.test(l) && !NOTE_URL_LINE.test(l) && !COVERAGE_LINE.test(l) && !TEMPLATE_ECHO.test(l))
     .join('\n');
+
+  /* Small models repeat one fact as every bullet, and again as the caveat.
+     Each fact is kept once: a line whose words (citations aside) were
+     already said goes. */
+  const seen = new Set<string>();
+  const key = (l: string) => l.replace(/\[S\d+\]/g, '').replace(/^\s*(?:[-*•]|\d+[.)]|\*\*[^*]+:\*\*)\s*/, '').toLowerCase().replace(/[^a-z0-9₹$€£%]+/g, ' ').trim();
+  out = out
+    .split('\n')
+    .filter((l) => {
+      if (/^\s*#/.test(l)) return true;
+      const k = key(l);
+      if (k.length < 12) return true;
+      if (seen.has(k)) return false;
+      seen.add(k);
+      return true;
+    })
+    .join('\n');
+
+  /* A heading left with nothing under it once the echoes are gone. */
+  out = out.replace(/^#{2,4}[ \t]+[^\n]+(?:\n(?:\s*\n)*(?=#{2,4}[ \t]|\s*(?![\s\S]))|(?![\s\S]))/gm, '').trim();
 
   out = out
     // "(passage E3, 2026-09-24)" labels copied from the note
@@ -83,7 +109,7 @@ export function cleanAnswer(text: string, pkg: ResearchPackage): string {
 }
 
 /** Phrases of an answer that gave up while the research had the data. */
-const GAVE_UP = /\b(no (?:specific|current|relevant) (?:data|information|recommendation)|(?:data|information) (?:is |was )?not (?:provided|available)|does not (?:establish|provide)|cannot (?:provide|determine|recommend)|not enough (?:data|information)|research brief)\b/i;
+const GAVE_UP = /\b(no (?:specific|current|relevant) (?:data|information|recommendation)|(?:data|information) (?:is |was )?not (?:provided|available)|does not (?:establish|provide)|do not (?:offer|provide|contain|give) (?:a |any )?(?:definitive |clear |direct )?(?:answer|information)|cannot (?:provide|determine|recommend)|not enough (?:data|information)|research brief)\b/i;
 
 function goodEnough(text: string, pkg: ResearchPackage): boolean {
   if (looksRaw(text)) return false;
@@ -230,23 +256,35 @@ export function composeFromPackage(pkg: ResearchPackage): string {
   }
 
   const top = findings[0];
-  lines.push(`**Answer:** ${lead(top.text, 320)} [${top.sourceId}]`, '');
+  lines.push('### Overview', '', `${lead(top.text, 320)} [${top.sourceId}]`, '');
   if (findings.length > 1) {
-    lines.push('### Key findings', '');
+    lines.push('### Key Insights & Verified Findings', '');
     for (const e of findings.slice(1)) {
       const s = byId.get(e.sourceId);
       lines.push(`- ${lead(e.text)} [${e.sourceId}]${s?.published ? ` _(${day(s.published)})_` : ''}`);
     }
   }
 
+  // Add structured evidence summary table if sources exist
+  const validSources = pkg.sources.filter((s) => s.retrieval !== 'failed').slice(0, 6);
+  if (validSources.length >= 2) {
+    lines.push('', '### Evidence & Sources Matrix', '');
+    lines.push('| Ref | Source / Domain | Type | Coverage |');
+    lines.push('|---|---|---|---|');
+    for (const s of validSources) {
+      const title = s.title ? s.title.replace(/[[\]|]/g, ' ').slice(0, 35) : s.domain;
+      lines.push(`| [${s.id}] | ${title} (${s.domain}) | ${s.typeLabel} | Authority ${s.authority}/5 |`);
+    }
+  }
+
   const open = pkg.coverage.filter((c) => c.status === 'INSUFFICIENT_EVIDENCE');
   const conflicts = pkg.conflicts;
   if (conflicts.length) {
-    lines.push('', '### Where sources disagree', '');
-    for (const c of conflicts) lines.push(`- ${c.topic}: ${c.values.map((v) => `${v.value} [${v.sourceId}]`).join(' vs ')} — likely a different period or definition.`);
+    lines.push('', '### Discrepancies & Conflicting Data', '');
+    for (const c of conflicts) lines.push(`- **${c.topic}**: ${c.values.map((v) => `${v.value} [${v.sourceId}]`).join(' vs ')} — check definitions or reporting periods.`);
   }
   if (open.length) {
-    lines.push('', '### Not established', '');
+    lines.push('', '### Unverified Points & Gaps', '');
     for (const c of open) lines.push(`- ${c.question}`);
   }
   return lines.join('\n');

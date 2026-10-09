@@ -1,4 +1,5 @@
 import { providers } from '../providers/manager.js';
+import { parseTransport } from '../remote/mediaSession.js';
 import type { ChatMessage, ProviderId } from '../providers/types.js';
 import { actionCatalogue } from '../remote/registry.js';
 
@@ -139,6 +140,32 @@ function onScreenCommand(m: string, hint: QuickHint, message: string): Plan | nu
   const act = (action: string, fields: Record<string, unknown> = {}): Plan =>
     ({ steps: [{ intent: 'DESKTOP_ACTION', fields: { action, ...fields } }] });
 
+  const raw = message.trim().replace(/^(?:hey\s+|ok\s+|sakhi[,\s]+)+/i, '')
+    .replace(/^(?:can|could|would|will)\s+you\s+(?:please\s+)?/i, '').replace(/^please\s+/i, '');
+  // Literal writing is parsed before compound commands so "and" in the
+  // dictated text, its capitalization, and its punctuation stay intact.
+  if (!/^fill\b[\s\S]*\s+(?:and(?:\s+then)?|then)\s+fill\b/i.test(raw)) {
+    const submitMatch = raw.match(/\s+and\s+(?:press|hit)\s+enter[.!]?$/i);
+    const writing = submitMatch ? raw.slice(0, submitMatch.index) : raw;
+    const fill = writing.match(/^fill\s+(?:the\s+)?(.+?)\s+(?:with|as)\s+([\s\S]+)$/i);
+    const named = writing.match(/^(?:type|write|enter|put)\s+([\s\S]+?)\s+(?:in|into)\s+(?:the\s+)?(.+?)\s+(?:field|box|input|editor)$/i);
+    const focused = writing.match(/^(?:type|enter)\s+([\s\S]+)$/i) ||
+      writing.match(/^write\s+["“]([\s\S]+)["”]$/i);
+    const text = fill?.[2] ?? named?.[1] ?? focused?.[1];
+    if (text !== undefined) {
+      const field = (fill?.[1] ?? named?.[2] ?? '').replace(/\s+(?:field|box|input|editor)$/i, '').trim();
+      const literal = text.replace(/^(?:"([\s\S]*)"|“([\s\S]*)”)$/, (_all, plain, curly) => plain ?? curly);
+      return hint.site
+        ? act('page.type', { text: literal, ...(field ? { field } : {}), submit: Boolean(submitMatch) })
+        : act('screen.type', { text: literal, ...(field ? { target: `the ${field} field` } : {}), submit: Boolean(submitMatch) });
+    }
+  }
+
+  /* "Continue the video", "pause the music", "skip ahead 10 seconds": the
+     player that is actually playing on the laptop (remote/mediaSession.ts). */
+  const tr = parseTransport(message);
+  if (tr) return act('media.session', { op: tr.op, hint: tr.hint ?? '', seconds: tr.seconds ?? 0 });
+
   const ord = m.match(new RegExp(
     `^(?:please\\s+)?(?:open|play|click(?:\\s+on)?|watch|select|tap(?:\\s+on)?|choose|pick|go\\s+to|start|show(?:\\s+me)?)\\s+` +
     `(?:the\\s+)?(${ORD_WORDS})\\s+(${COUNT_WORDS})s?\\b`));
@@ -150,6 +177,8 @@ function onScreenCommand(m: string, hint: QuickHint, message: string): Plan | nu
   if (/^(?:please\s+)?(?:go\s+)?back(?:\s+(?:a\s+)?page)?$/.test(m)) return act('page.back');
   const scroll = m.match(/^(?:please\s+)?scroll\s+(up|down)(?:\s+(?:a\s+(?:bit|little)|more))?$|^(?:please\s+)?scroll\s+to\s+the\s+(top|bottom)$/);
   if (scroll) return act('page.scroll', { direction: scroll[1] ?? scroll[2] });
+  const pageScroll = m.match(/^scroll\s+(?:the\s+)?(?:page|screen)\s+(up|down)$|^scroll\s+(up|down)\s+(\d+(?:\.\d+)?)\s+(?:pages?|screens?)$/);
+  if (pageScroll) return act('page.scroll', { direction: pageScroll[1] ?? pageScroll[2], amount: pageScroll[3] ? Math.min(10, Math.max(.1, Number(pageScroll[3]))) : 1 });
 
   if (/^(?:please\s+)?(?:pause|stop)(?:\s+(?:the\s+)?(?:video|music|song|it|this|playback))?$/.test(m)) return act('page.media', { command: 'pause' });
   if (/^(?:please\s+)?(?:resume|continue|unpause|play)(?:\s+(?:the\s+)?(?:video|music|song|it|this))?$/.test(m)) return act('page.media', { command: 'play' });
@@ -175,10 +204,14 @@ function onScreenCommand(m: string, hint: QuickHint, message: string): Plan | nu
       : act('screen.click', { target: click[1].trim() });
   }
 
-  const type = m.match(/^(?:please\s+)?type\s+(.{1,200}?)(\s+and\s+(?:press\s+enter|search|send|submit|hit\s+enter))?$/);
-  if (type && hint.site && !/\s+(?:in|into)\s+[a-z]+$/.test(type[1])) {
-    return act('page.type', { text: message.trim().replace(/^(?:please\s+)?type\s+/i, '').replace(/\s+and\s+(?:press\s+enter|search|send|submit|hit\s+enter)$/i, ''), submit: Boolean(type[2]) });
+  /* "open my channel" / "go to my channel" on YouTube */
+  if (
+    /^(?:in\s+(?:the\s+)?(?:current\s+)?(?:youtube|yt)\s+(?:page|tab|site)\s+)?(?:open|go\s+to|show|navigate\s+to)\s+(?:my\s+channel|your\s+channel|channel)$/i.test(m) ||
+    (/^(?:open|go\s+to|show|navigate\s+to)\s+(?:my\s+channel|your\s+channel|channel)$/i.test(m) && hint.site && /youtube/.test(hint.site))
+  ) {
+    return act('page.navigate', { url: 'https://www.youtube.com/feed/you' });
   }
+
   return null;
 }
 
@@ -191,13 +224,14 @@ function onScreenCommand(m: string, hint: QuickHint, message: string): Plan | nu
  */
 function compoundCommand(m: string, hint: QuickHint): Plan | null {
   if (!/\b(?:and|then)\b/.test(m)) return null;
-  const parts = m.split(/\s*,?\s*\b(?:and\s+then|and|then)\b\s*/).map((x) => x.trim()).filter(Boolean);
+  const parts = m.split(/\s*,?\s*\b(?:and\s+then|and|then)\b\s*/i).map((x) => x.trim()).filter(Boolean);
   if (parts.length < 2 || parts.length > 4) return null;
   const steps: PlannedStep[] = [];
   let site = hint.site ?? null;
   let acted = false;
   for (const part of parts) {
-    const onScreen = onScreenCommand(part, { site }, part);
+    const onScreen = onScreenCommand(part.toLowerCase(), { site }, part);
+    if (onScreen?.steps[0]?.fields.action === 'screen.type' && steps[0]?.fields.action === 'system.openApplication' && !site) return null;
     const plan = onScreen ?? quickClassify(part, { site });
     if (!plan || plan.steps.length !== 1 || plan.steps[0].intent !== 'DESKTOP_ACTION') return null;
     if (onScreen) acted = true;
@@ -211,23 +245,54 @@ function compoundCommand(m: string, hint: QuickHint): Plan | null {
 }
 
 export function quickClassify(message: string, hint: QuickHint = {}): Plan | null {
-  const m = message.trim().toLowerCase().replace(/^(hey |ok |sakhi[,\s]+)+/g, '').trim().replace(/[.!]+$/, '');
+  const m = message.trim().toLowerCase().replace(/^(hey |ok |sakhi[,\s]+)+/g, '').trim().replace(/[.!?]+$/, '')
+    .replace(/^(?:can|could|would|will)\s+you\s+(?:please\s+)?/, '').replace(/\s+(?:please|for me)$/, '')
+    /* Ads are skipped on their own after "play X"; saying so is not part of the song name. */
+    .replace(/\s+and\s+(?:also\s+)?skip\s+(?:the\s+|any\s+)?ads?$/, '');
   if (!m) return null;
+
+  if (/^(?:please\s+)?skip\s+(?:the\s+|this\s+)?(?:ad|ads|advert|adverts|advertisement)$/.test(m)) {
+    return { steps: [{ intent: 'DESKTOP_ACTION', fields: { action: 'youtube.skipAd' } }] };
+  }
+  if (/^(?:please\s+)?(?:skip\s+(?:this|the)\s+(?:video|song)|play\s+(?:the\s+)?next(?:\s+(?:video|song))?)$/.test(m)) {
+    return { steps: [{ intent: 'DESKTOP_ACTION', fields: { action: 'page.media', command: 'next' } }] };
+  }
 
   /* Compound first: "search for jazz and play the second video" is two
      things, and the site-search pattern would otherwise swallow it whole. A
      compound only stands when every clause parses, so "search for rock and
      roll" still falls through to one search. */
-  const compound = compoundCommand(m, hint);
+  const writing = /^(?:(?:can|could|would|will)\s+you\s+)?(?:please\s+)?(?:type|enter|write|fill|put)\b/i.test(message.trim())
+    ? onScreenCommand(m, hint, message) : null;
+  if (writing) return writing;
+  const compound = compoundCommand(message.trim(), hint);
   if (compound) return compound;
   const onScreen = onScreenCommand(m, hint, message);
   if (onScreen) return onScreen;
 
+  /* "open notepad and type hello" — open an app and write into it. The
+     desktop's own workflow (intents/tasks.ts) does the launching, waiting for
+     the window, typing and saving; this only routes the phone to it. It used
+     to fall into openApplication as an app called "notepad and type hello". */
+  const openAndWrite = m.match(/^(?:please\s+)?(?:open|launch|start)\s+(?:up\s+)?(?:the\s+|a\s+new\s+|my\s+)?([a-z0-9 .+#-]{2,30}?)[.,]?\s+(?:and\s+(?:then\s+)?|then\s+)?(?:type|write|enter)\s+(.+)$/i);
+  if (openAndWrite) {
+    const original = message.trim().replace(/^(hey |ok |sakhi[,\s]+)+/gi, '').trim();
+    const textAt = original.search(/\b(?:type|write|enter)\s+/i);
+    const text = textAt >= 0 ? original.slice(textAt).replace(/^(?:type|write|enter)\s+/i, '') : openAndWrite[2];
+    return { steps: [{ intent: 'DESKTOP_ACTION', fields: { action: 'app.write', application: openAndWrite[1].trim(), text } }] };
+  }
+
   /* "open spotify and play X" / "open <app> and play <query>" */
-  const openAndPlay = m.match(/^(?:please\s+)?open\s+(spotify|[a-z0-9 .+#-]{2,30}?)\s+(?:and\s+)?(?:play|search)\s+(.+)$/i);
+  const openAndPlay = m.match(/^(?:please\s+)?(?:open|go to|launch)\s+(spotify|[a-z0-9 .+#-]{2,30}?)\s+(?:and\s+)?(?:play|search)\s+(.+)$/i);
   if (openAndPlay) {
     const app = openAndPlay[1].trim();
     const query = openAndPlay[2].trim();
+    /* "open youtube and play X" is a request to play X, not to open YouTube's
+       search page: launching "YouTube" as an app with a query only ever
+       landed on the results list. */
+    if (/^(?:youtube|you tube|yt|youtube music)$/i.test(app) && /\bplay\b/i.test(m)) {
+      return { steps: [{ intent: 'DESKTOP_ACTION', fields: { action: 'browser.playVideo', query } }] };
+    }
     return { steps: [{ intent: 'DESKTOP_ACTION', fields: { action: 'system.openApplication', application: app, query } }] };
   }
 
@@ -269,7 +334,26 @@ export function quickClassify(message: string, hint: QuickHint = {}): Plan | nul
     return { steps: [{ intent: 'DESKTOP_ACTION', fields: { action: 'browser.search', query: webSearch[1].trim() } }] };
   }
 
-  const open = m.match(/^(?:please\s+)?open (?:up )?(?:my )?([a-z0-9 .+#-]{2,30}?)(?: on (?:my )?(?:desktop|computer|pc|laptop))?$/);
+  /* "open/launch <folder/project> in <app>" e.g. "launching portfolio folder in vc code" */
+  const openInApp = m.match(/^(?:please\s+)?(?:open|launch|launching|start)\s+(?:the\s+|my\s+)?(.+?)\s+(?:folder\s+|project\s+|directory\s+|file\s+)?in\s+([a-z0-9 .+#-]{2,30})$/i);
+  if (openInApp) {
+    const target = openInApp[1].trim();
+    const app = openInApp[2].trim();
+    return { steps: [{ intent: 'DESKTOP_ACTION', fields: { action: 'system.openApplication', application: app, query: target } }] };
+  }
+
+  // Split explicit app lists before the single-app matcher. Never send the
+  // entire sentence to Windows as one executable name.
+  const appList = m.match(/^(?:please\s+)?(?:open|launch|start)\s+(.+?)(?:\s+(?:all\s+)?(?:at once|at the same time|together))?$/);
+  if (appList && /,|\band\b/.test(appList[1])) {
+    const names = appList[1].split(/\s*,\s*(?:and\s+)?|\s+and\s+/).map(name => name.trim()).filter(Boolean);
+    const apps = /^(?:vs\s*code|visual studio code|vscode|code|spotify|whatsapp|chrome|google chrome|notepad|discord|slack|edge|firefox|terminal)$/;
+    if (names.length > 1 && names.length <= 10 && names.every(name => apps.test(name))) {
+      return { steps: names.map(application => ({ intent: 'DESKTOP_ACTION', fields: { action: 'system.openApplication', application } })) };
+    }
+  }
+
+  const open = m.match(/^(?:please\s+)?(?:open|launch|launching|start)\s+(?:up\s+)?(?:my\s+)?([a-z0-9 .+#-]{2,30}?)(?: on (?:my )?(?:desktop|computer|pc|laptop))?$/);
   if (open) {
     const what = open[1].trim();
     /* "open the …", "open that …" points at something, not an app by name —

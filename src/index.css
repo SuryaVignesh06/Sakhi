@@ -9330,3 +9330,6 @@ html[data-sakhi-mobile], html[data-sakhi-mobile] body {
   cursor: pointer;
 }
 .chat-menu-pop .profile-menu-item svg { flex-shrink: 0; color: var(--text-2); }
+
+/* PixelSwap glyphs in the theme toggler: opaque, so the old icon never shows through the pixels. */
+.toggler-pixelswap .toggler-glyph { display: grid; place-items: center; width: 100%; height: 100%; background: var(--pl-surface-0, #000); color: currentColor; }

@@ -1203,3 +1203,14 @@
 @media (max-width: 767px) {
   .books-note { margin: 0 18px 12px; }
 }
+
+/* Light mode: the ring's centre was left near-black (#17171A) with dark
+   text on it, so the percentage could not be read. It takes the page colour
+   instead, and the unfilled track becomes a dark hairline rather than a
+   white one that vanishes on white. */
+:root[data-theme='light'] .books-ring {
+  background: conic-gradient(var(--accent) var(--pct, 0deg), rgba(0, 0, 0, 0.08) 0);
+}
+:root[data-theme='light'] .books-ring::after { background: #ffffff; }
+:root[data-theme='light'] .books-ring span { color: #1d1d1f; }
+:root[data-theme='light'] .books-ring span i { color: #6e6e73; }

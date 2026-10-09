@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { pixelThemeSwap } from './pixelThemeSwap';
 
 /**
  * Theme, in one place.
@@ -52,11 +53,17 @@ export function useTheme() {
     }
   });
   const [applied, setApplied] = useState<AppliedTheme>(() => resolveTheme(preference));
+  const firstPaint = useRef(true);
 
   useEffect(() => {
     const next = resolveTheme(preference);
     setApplied(next);
-    paint(next);
+    /* The first paint is instant; every switch after it is a pixel swap,
+       in either direction (see pixelThemeSwap). */
+    const current = document.documentElement.dataset.theme;
+    if (firstPaint.current || current === next) paint(next);
+    else pixelThemeSwap(next, () => paint(next));
+    firstPaint.current = false;
     try {
       localStorage.setItem(STORE, preference);
     } catch {

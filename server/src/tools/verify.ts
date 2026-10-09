@@ -37,6 +37,7 @@ const PROCESS_NAMES: Record<string, { win32: string[]; darwin: string[]; linux: 
   chrome: { win32: ['chrome.exe'], darwin: ['Google Chrome'], linux: ['chrome', 'google-chrome'] },
   firefox: { win32: ['firefox.exe'], darwin: ['firefox'], linux: ['firefox'] },
   code: { win32: ['Code.exe'], darwin: ['Code'], linux: ['code'] },
+  whatsapp: { win32: ['WhatsApp.exe', 'WhatsApp.Root.exe'], darwin: ['WhatsApp'], linux: ['whatsapp'] },
   notepad: { win32: ['notepad.exe'], darwin: ['TextEdit'], linux: ['gedit'] },
   calculator: {
     win32: ['CalculatorApp.exe', 'Calculator.exe', 'win32calc.exe'],
@@ -96,7 +97,8 @@ export async function verifyLaunch(
 ): Promise<Verification> {
   if (args.action !== 'launch_app') return { verified: true, evidence: 'No launch to verify.' };
 
-  const key = String(args.app_name ?? '').trim().toLowerCase();
+  const rawKey = String(args.app_name ?? '').trim().toLowerCase();
+  const key = /^(vs\s*code|visual studio code|vscode)$/.test(rawKey) ? 'code' : rawKey;
   const entry = PROCESS_NAMES[key] ?? PROCESS_NAMES[key.replace(/^google\s*/, '')];
   if (!entry) {
     /* Unknown to the table. Saying so beats reporting a confident pass. */
@@ -207,7 +209,11 @@ export async function verifyFilesystem(
   /* For a move or copy the thing to check is where it was supposed to END UP.
      Verifying the source would pass for a move that silently did nothing. */
   const target = args.destination ?? args.path;
-  const r = resolvePath(String(target ?? ''), false);
+  /* Resolved the way the tool resolved it, so "Desktop/notes.txt" is checked
+     where it was written — the real Desktop — and not at a stub path. */
+  const { standardFolders } = await import('../gateway/gateway.js');
+  const { mapKnownFolder } = await import('../gateway/catalog.js');
+  const r = resolvePath(mapKnownFolder(String(target ?? ''), (await standardFolders()) as Record<string, string>), false);
   if (!r.ok) return { verified: true, evidence: 'Path was refused before writing.' };
   return fileLandedAt(r.path, args.content?.length);
 }
@@ -279,6 +285,7 @@ export const LAUNCH_RECOVERY: Recovery[] = [
 export const BROWSER_RECOVERY: Recovery[] = [
   {
     label: 'reload and wait for the full load event',
+    as: (args) => ({ ...(args as object), action: 'open' }),
     run: async (args, ctx) => {
       const { runBrowser } = await import('./browser.js');
       return runBrowser({ ...(args as object), action: 'open' } as never, ctx);

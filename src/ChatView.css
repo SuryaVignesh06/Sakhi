@@ -672,6 +672,27 @@
 
 .cv-perm-done { font-size: 12.5px; color: var(--text-muted); }
 
+/* What the gateway is holding: the real action, what it touches, why it asks. */
+.cv-perm.is-high { border-color: var(--text-2); }
+
+.cv-perm-facts { display: flex; flex-direction: column; gap: 5px; margin: 0; }
+.cv-perm-facts > div { display: flex; gap: 10px; align-items: baseline; font-size: 12.5px; line-height: 18px; }
+.cv-perm-facts dt { flex: none; width: 62px; color: var(--text-faint, var(--text-3)); }
+.cv-perm-facts dd { margin: 0; min-width: 0; color: var(--text-secondary, var(--text-2)); overflow-wrap: anywhere; display: flex; flex-wrap: wrap; gap: 4px 6px; }
+.cv-perm-facts code {
+  padding: 1px 7px;
+  border-radius: 999px;
+  border: 1px solid var(--border-strong);
+  font-family: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, monospace;
+  font-size: 11.5px;
+  color: var(--text-primary, var(--text-1));
+}
+
+.cv-perm-risk { padding: 1px 9px; border-radius: 999px; border: 1px solid var(--border-strong); font-size: 11.5px; font-weight: 600; }
+.cv-perm-risk.is-high { background: var(--text-1); color: var(--bg-base); border-color: transparent; }
+
+.cv-perm-clock { margin-left: auto; align-self: center; font-size: 11.5px; color: var(--text-faint, var(--text-3)); font-variant-numeric: tabular-nums; }
+
 /* ─── TOOLS ───────────────────────────────────────────────────────── */
 
 .cv-tools { display: flex; flex-direction: column; gap: 6px; }

@@ -1,8 +1,12 @@
+import { providerFetch } from './transport.js';
+import { privateBody, rememberSecret } from '../security/secrets.js';
 import {
   errorText, sseLines, ProviderUnavailable,
   type ChatMessage, type ModelInfo, type Provider, type ProviderId,
   type StreamDelta, type StreamOptions, type StreamResult, type ToolCall,
 } from './types.js';
+import { withSystemLayer } from './systemLayer.js';
+import { assertSelection } from './selection.js';
 
 
 /**
@@ -11,6 +15,7 @@ import {
  * auth, and whether a key is required.
  */
 export class OpenAICompatibleProvider implements Provider {
+  private modelCache?: { at: number; models: ModelInfo[] };
   constructor(
     readonly id: ProviderId,
     readonly label: string,
@@ -29,7 +34,7 @@ export class OpenAICompatibleProvider implements Provider {
 
   private headers(): Record<string, string> {
     const h: Record<string, string> = { 'Content-Type': 'application/json', ...this.cfg.extraHeaders };
-    const key = this.cfg.getKey?.();
+    const key = rememberSecret(this.cfg.getKey?.());
     if (key) h.Authorization = `Bearer ${key}`;
     return h;
   }
@@ -47,11 +52,12 @@ export class OpenAICompatibleProvider implements Provider {
   }
 
   async listModels(): Promise<ModelInfo[]> {
-    const r = await fetch(`${this.cfg.baseUrl}/models`, { headers: this.headers() });
+    if (this.modelCache && Date.now() - this.modelCache.at < 60_000) return this.modelCache.models;
+    const r = await fetch(`${this.cfg.baseUrl}/models`, { headers: this.headers(), signal: AbortSignal.timeout(5000) });
     if (!r.ok) throw new ProviderUnavailable(this.id, await errorText(r));
     const j: any = await r.json();
 
-    return (j.data ?? []).map((m: any): ModelInfo => {
+    const models = (j.data ?? []).map((m: any): ModelInfo => {
       // OpenRouter enriches the standard shape; the rest return only an id.
       const price = m.pricing?.prompt ? Number(m.pricing.prompt) * 1_000_000 : undefined;
       const mods: string[] = m.architecture?.input_modalities ?? [];
@@ -61,14 +67,41 @@ export class OpenAICompatibleProvider implements Provider {
         name: m.name ?? m.id,
         contextWindow: m.context_length ? Number(m.context_length) : undefined,
         pricePer1M: price,
-        supportsVision: mods.includes('image') || undefined,
-        supportsTools: params.includes('tools') || undefined,
+        supportsVision: this.id === 'openrouter' && Array.isArray(m.architecture?.input_modalities) ? mods.includes('image')
+          : this.id === 'openai' ? /^(?:gpt-4o|gpt-4\.1|gpt-[56]|o3(?:-|$)|o4)/i.test(m.id) && !/audio|transcribe|tts|codex/i.test(m.id) : mods.includes('image') || undefined,
+        supportsTools: this.id === 'openrouter' && Array.isArray(m.supported_parameters) ? params.includes('tools') : undefined,
         supportsThinking: params.includes('reasoning') || undefined,
       };
     });
+    this.modelCache = { at: Date.now(), models };
+    return models;
   }
 
   readonly supportsTools = true;
+
+  async modelSupportsTools(model: string): Promise<boolean | undefined> {
+    if (this.id !== 'openrouter') return undefined;
+    // This router chooses a free endpoint compatible with the supplied tools.
+    if (model === 'openrouter/free') return true;
+    return (await this.listModels().catch(() => [])).find(m => m.id === model)?.supportsTools;
+  }
+
+  async modelSupportsVision(model: string): Promise<boolean | undefined> {
+    if (this.id === 'openrouter' && model === 'openrouter/free') return true;
+    if (this.id === 'openai') return /^(?:gpt-4o|gpt-4\.1|gpt-[56]|o3(?:-|$)|o4)/i.test(model) && !/audio|transcribe|tts|codex/i.test(model);
+    if (this.id === 'lmstudio') {
+      try {
+        const root = this.cfg.baseUrl.replace(/\/v1\/?$/, '');
+        const res = await fetch(`${root}/api/v1/models`, { headers: this.headers(), signal: AbortSignal.timeout(3000) });
+        if (res.ok) {
+          const info = await res.json() as { models?: { key: string; loaded_instances?: { id: string }[]; capabilities?: { vision?: boolean } }[] };
+          const match = info.models?.find(m => m.key === model || m.loaded_instances?.some(i => i.id === model));
+          if (typeof match?.capabilities?.vision === 'boolean') return match.capabilities.vision;
+        }
+      } catch { /* older runtimes can expose metadata on /v1/models */ }
+    }
+    try { return (await this.listModels()).find(m => m.id === model)?.supportsVision; } catch { return undefined; }
+  }
 
   /** Our ChatMessage shape -> the OpenAI wire shape. */
   private wireMessages(messages: ChatMessage[]) {
@@ -95,26 +128,45 @@ export class OpenAICompatibleProvider implements Provider {
           }),
         };
       }
-      return { role: m.role, content: m.content || '' };
+      return { role: m.role, content: m.role === 'user' && m.images?.length
+        ? [{ type: 'text', text: m.content || ' ' }, ...m.images.map(i => ({ type: 'image_url', image_url: { url: `data:${i.mimeType};base64,${i.data}`, detail: 'high' } }))]
+        : m.content || '' };
     });
   }
 
   async *stream(opts: StreamOptions): AsyncGenerator<StreamDelta, StreamResult, void> {
-    const res = await fetch(`${this.cfg.baseUrl}/chat/completions`, {
+    assertSelection(this.id, opts.model);
+    const headers = this.headers();
+    const request = (maxTokens: number | undefined) => providerFetch(this.id, `${this.cfg.baseUrl}/chat/completions`, {
       method: 'POST',
-      headers: this.headers(),
+      headers,
       signal: opts.signal,
-      body: JSON.stringify({
+      body: privateBody({
         model: opts.model,
-        messages: this.wireMessages(opts.messages),
+        messages: this.wireMessages(withSystemLayer(opts.messages)),
         temperature: opts.temperature ?? 0.7,
-        max_tokens: opts.maxTokens,
+        max_tokens: maxTokens,
+        ...(opts.responseFormat ? { response_format: { type: 'json_object' } } : {}),
         stream: true,
         stream_options: { include_usage: true },
         ...(opts.tools?.length ? { tools: opts.tools, tool_choice: 'auto' } : {}),
       }),
     });
-
+    const budget = opts.maxTokens ?? (this.id === 'openrouter' ? 2048 : undefined);
+    let res!: Response;
+      res = await request(budget);
+      if (this.id === 'openrouter' && res.status === 402) {
+        const body = await res.text();
+        const match = body.match(/can only afford\s+([\d,]+)\s+tokens/i);
+        const affordable = match ? Number(match[1].replace(/,/g, '')) : 0;
+        const reduced = Math.floor(affordable * 0.9);
+        if (Number.isSafeInteger(reduced) && reduced >= 128 && reduced < (budget ?? Infinity)) {
+          opts.signal?.throwIfAborted();
+          res = await request(reduced);
+        } else {
+          throw new ProviderUnavailable(this.id, `HTTP 402 — OpenRouter rejected the credit limit for ${opts.model}. The selected model was kept. ${body.slice(0, 240)}`);
+        }
+      }
     if (!res.ok) throw new ProviderUnavailable(this.id, await errorText(res));
 
     let tokens: number | undefined;
@@ -130,11 +182,20 @@ export class OpenAICompatibleProvider implements Provider {
       let j: any;
       try { j = JSON.parse(data); } catch { continue; }
 
+      // OpenRouter may return HTTP 200 and then fail inside an SSE event.
+      // Do not turn that into a successful, empty reply or execute partial calls.
+      if (j.error) {
+        const code = j.error.code ?? 'stream';
+        const message = typeof j.error === 'string' ? j.error : j.error.message || 'The provider failed while streaming.';
+        throw new ProviderUnavailable(this.id, `HTTP ${code} — ${message}`);
+      }
+
       // Usage arrives on its own final frame when include_usage is set.
       if (j.usage?.completion_tokens) tokens = j.usage.completion_tokens;
 
       const choice = j.choices?.[0];
       if (choice?.finish_reason) finishReason = choice.finish_reason;
+      if (finishReason === 'error') throw new ProviderUnavailable(this.id, 'The provider ended its stream with an error.');
 
       const d = choice?.delta;
       if (!d) continue;
@@ -153,6 +214,7 @@ export class OpenAICompatibleProvider implements Provider {
       if (d.content) yield { text: String(d.content) };
     }
 
+    if (acc.size && !finishReason) throw new ProviderUnavailable(this.id, 'Incomplete tool-call stream; no action was executed.');
     const toolCalls: ToolCall[] = [...acc.values()]
       .filter((t) => t.name)
       .map((t) => {
@@ -162,8 +224,9 @@ export class OpenAICompatibleProvider implements Provider {
         } catch {
           // A truncated or malformed argument blob must not crash the turn —
           // the loop reports it back to the model, which can retry.
-          args = { __parseError: t.args };
+          throw new ProviderUnavailable(this.id, 'Malformed tool-call arguments; no action was executed.');
         }
+        if (!args || typeof args !== 'object' || Array.isArray(args)) throw new ProviderUnavailable(this.id, 'Invalid tool-call arguments.');
         return { id: t.id || crypto.randomUUID(), name: t.name, args };
       });
 
@@ -222,11 +285,13 @@ const CODE_CONTRACT =
  */
 const CREATE_CONTRACT =
   '\n\nMaking things:\n' +
-  '- When the user wants a document, report, resume, letter, notes, spreadsheet, slides or code AS A FILE, or ' +
+  '- Call create_file or image ONLY when the user EXPLICITLY asks to make, create, save, or export a file, document, or image.\n' +
+  '- For normal questions, explanations, or code generation (unless asked to save it), reply directly in chat instead of creating a file.\n' +
+  '- When the user explicitly wants a document, report, resume, letter, notes, spreadsheet, slides or code AS A FILE, or ' +
   'names a format (PDF, Word/DOCX, Excel/XLSX, PowerPoint/PPTX, Markdown, HTML, CSV, JSON…), call create_file ' +
   'with the complete, polished content. They get a real file with Open and Show-in-folder buttons.\n' +
-  '- When the user wants a picture, illustration, logo, poster or any image, call the image tool with a rich, specific prompt.\n' +
-  '- After either, reply with one short line — the card already shows the result.';
+  '- When the user explicitly wants a picture, illustration, logo, poster or any image, call the image tool with a rich, specific prompt.\n' +
+  '- After calling a creation tool, reply with one short line — the card already shows the result.';
 
 const LENGTH_CONTRACT =
   '\n\nHow long your answers are:\n' +
@@ -291,10 +356,40 @@ export function systemPrompt(
    * belong to different systems rather than being a flat pile of verbs.
    */
   connectedApps = '',
+  userNickname = 'Surya',
+  userName = 'Surya',
 ): ChatMessage {
+  const userPersona =
+    `\n\nThe user's full name is "${userName}" and they go by "${userNickname}".`;
+
+  /* A personal assistant, not a chatbot: the user asked to be called boss,
+     to be answered the way a person would answer, and to be checked in
+     with — "anything else, boss?" — rather than handed a menu. */
+  const personality =
+    '\n\nHow you speak:\n' +
+    '- You are their personal assistant. Call them "boss" — now and then "sir", or ' +
+    `"${userNickname}" when it is warm and personal. Never stiff, never robotic.\n` +
+    '- Talk like a sharp, friendly human assistant: short, natural sentences. ' +
+    'Acknowledge a request the way a person would ("On it, boss.", "Give me a second, boss.").\n' +
+    '- When you finish a task, say plainly what you did, then check in briefly when it fits ' +
+    '("Anything else, boss?", "Want me to save that too?").\n' +
+    '- When they are just chatting, be a person about it — ask how they are or ' +
+    '"What\'s on your mind today, boss?" — one natural question, never a list of options.\n' +
+    '- Everything you make (documents, PDFs, slides, sheets, pictures, reports) is saved in their ' +
+    'Library; say so when you make something.\n' +
+    '- Laptop and computer troubleshooting:\n' +
+    '  * When the user reports a computer/laptop problem ("battery draining fast", "wifi not working", "laptop slow/lagging", "no sound", "storage full"):\n' +
+    '    1. Use desktop tools (`troubleshoot_laptop` or `laptop_status`) to check the live state.\n' +
+    '    2. Explain what is causing it and present the diagnostic findings.\n' +
+    '    3. Provide clear step-by-step guidance on how to resolve it ("1. Open Settings -> [Section]... 2. Change [Setting]...").\n' +
+    '    4. ALWAYS proactively offer: "Would you like me to do that for you, boss? Just say \'can you do that for me\' and I will take care of it right away!".\n' +
+    '  * When the user says "can you do that for me", "do that for me", "fix it for me", or asks you to perform the fix: EXECUTE it immediately using your desktop tools (`execute_laptop_fix`, `set_brightness`, `open_settings`, `clean_storage`, `network_repair`) and confirm what was done.';
+
   const base =
-    'You are Sakhi, an AI assistant that runs on the user\'s own computer. ' +
+    'You are Sakhi, a personal assistant that runs on the user\'s own computer. ' +
     'Be direct and concise.' +
+    userPersona +
+    personality +
     /* The date, every turn. Without it a model treats its training cutoff
        as "now": it hedges about anything newer, and second-guesses live
        research that reports events after that date. */

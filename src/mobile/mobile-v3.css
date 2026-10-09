@@ -1,0 +1,269 @@
+/* ─── MOBILE v3: grouped lists, aligned rows, calendar ───────────────
+   Rows used to be bare lines with the icon, text and chevron each on their
+   own baseline, so folders and files looked broken. Every list is now one
+   rounded glass group; a row is icon tile · text · trailing control, all
+   centred on one axis. Imported after glass.css so it wins ties. */
+:root:not(#sk-glass) .mb-root .mb-page-head h1 { font-size: 28px; font-weight: 600; letter-spacing: -0.02em; }
+:root:not(#sk-glass) .mb-root .mb-list {
+  margin: 0 0 18px;
+  padding: 0 14px;
+  border: 1px solid var(--wg-edge);
+  border-radius: 24px;
+  background: var(--wg-fill);
+  box-shadow: var(--wg-shadow);
+  overflow: hidden;
+}
+:root:not(#sk-glass) .mb-root .mb-list > li { min-height: 60px; padding: 10px 0; gap: 12px; align-items: center; }
+:root:not(#sk-glass) .mb-root .mb-list > li:last-child { border-bottom: 0; }
+:root:not(#sk-glass) .mb-root .mb-list > li.mb-empty { justify-content: center; color: var(--text-3, #6E6E6E); font-size: 13px; }
+:root:not(#sk-glass) .mb-root .mb-list-open { align-items: center; gap: 12px; min-height: 40px; }
+:root:not(#sk-glass) .mb-root .mb-list-body { justify-content: center; }
+:root:not(#sk-glass) .mb-root .mb-list-body > span:first-child {
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; line-height: 1.3;
+}
+:root:not(#sk-glass) .mb-root .mb-dev-icon {
+  width: 38px; height: 38px;
+  border-radius: 13px;
+  background: color-mix(in srgb, var(--text-1, #fff) 6%, transparent);
+  color: var(--text-1, #fff);
+}
+:root:not(#sk-glass) .mb-root .mb-files-chev { align-self: center; margin-left: 4px; }
+:root:not(#sk-glass) .mb-root .mb-list > li > .mb-icon-btn { margin-right: -6px; }
+:root:not(#sk-glass) .mb-root .mb-block-title { margin: 22px 4px 10px; }
+:root:not(#sk-glass) .mb-root .mb-seg button { border-radius: 999px; }
+:root:not(#sk-glass) .mb-root .mb-seg button.is-on { background: color-mix(in srgb, var(--text-1, #fff) 8%, transparent); }
+:root:not(#sk-glass) .mb-root .mb-danger { border-radius: 999px; }
+:root:not(#sk-glass) .mb-root .mb-quickadd { min-height: 50px; border-radius: 999px !important; margin-bottom: 16px; }
+:root:not(#sk-glass) .mb-root .mb-crumbs { margin-bottom: 12px; }
+
+/* Calendar */
+.mb-cal-head { justify-content: space-between; }
+.mb-cal-today, .mb-cal-add {
+  display: inline-flex; align-items: center; gap: 6px;
+  min-height: 36px; padding: 0 16px;
+  border: 1px solid var(--wg-edge, #2E2E2E); border-radius: 999px;
+  background: var(--wg-fill, transparent); color: var(--text-1, #fff);
+  font: inherit; font-size: 13px; cursor: pointer;
+}
+.mb-cal-month {
+  padding: 14px 12px 12px;
+  border: 1px solid var(--wg-edge, #2E2E2E);
+  border-radius: 26px;
+  background: var(--wg-fill, transparent);
+  box-shadow: var(--wg-shadow, none);
+}
+.mb-cal-nav { display: flex; align-items: center; justify-content: space-between; padding: 0 4px 10px; font-size: 15px; font-weight: 600; }
+.mb-cal-nav button {
+  display: grid; place-items: center; width: 34px; height: 34px;
+  border: 0; border-radius: 50%; background: transparent; color: var(--text-2, #A0A0A0); cursor: pointer;
+}
+.mb-cal-nav button:active { background: color-mix(in srgb, var(--text-1, #fff) 8%, transparent); }
+.mb-cal-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; justify-items: center; }
+.mb-cal-wd { display: grid; place-items: center; height: 26px; font-size: 11px; font-weight: 600; color: var(--text-3, #6E6E6E); }
+.mb-cal-day {
+  position: relative;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  width: 42px; height: 42px;
+  border: 0; border-radius: 50%;
+  background: transparent; color: var(--text-1, #fff);
+  font: inherit; font-size: 14px; font-variant-numeric: tabular-nums; cursor: pointer;
+}
+.mb-cal-day.is-out { color: var(--text-3, #6E6E6E); opacity: 0.5; }
+.mb-cal-day.is-today span { color: var(--wg-accent, #7dd3fc); font-weight: 700; }
+.mb-cal-day.is-sel { background: var(--text-1, #fff); }
+.mb-cal-day.is-sel span { color: var(--bg-base, #000); font-weight: 700; }
+.mb-cal-dots { position: absolute; bottom: 5px; display: flex; gap: 2px; font-style: normal; }
+.mb-cal-dots b { width: 4px; height: 4px; border-radius: 50%; background: var(--wg-accent-2, #f9a8d4); }
+.mb-cal-day.is-sel .mb-cal-dots b { background: var(--bg-base, #000); }
+
+.mb-cal-dayhead { display: flex; align-items: center; justify-content: space-between; margin: 22px 4px 12px; }
+.mb-cal-dayhead h2 { margin: 0; font-size: 20px; font-weight: 600; letter-spacing: -0.01em; }
+
+.mb-cal-form {
+  display: flex; flex-direction: column; gap: 10px;
+  margin-bottom: 14px; padding: 12px;
+  border: 1px solid var(--wg-edge, #2E2E2E); border-radius: 24px;
+  background: var(--wg-fill, transparent);
+}
+.mb-cal-input {
+  width: 100%; min-height: 46px; padding: 0 16px;
+  border: 1px solid var(--line, #1F1F1F); border-radius: 999px;
+  background: transparent; color: var(--text-1, #fff); font: inherit; font-size: 16px;
+}
+.mb-cal-input:focus { outline: none; border-color: var(--wg-accent, #7dd3fc); }
+.mb-cal-form-row { display: flex; align-items: center; gap: 8px; }
+.mb-cal-kind { flex: 1; margin: 0; }
+.mb-cal-kind button { min-height: 38px; }
+.mb-cal-time {
+  display: inline-flex; align-items: center; gap: 6px; min-height: 38px; padding: 0 12px;
+  border: 1px solid var(--line, #1F1F1F); border-radius: 999px; color: var(--text-2, #A0A0A0);
+}
+.mb-cal-time input { border: 0; background: transparent; color: var(--text-1, #fff); font: inherit; font-size: 14px; color-scheme: dark; }
+.mb-cal-save {
+  min-height: 38px; padding: 0 16px; border: 0; border-radius: 999px;
+  background: var(--text-1, #fff); color: var(--bg-base, #000); font: inherit; font-size: 13px; font-weight: 600; cursor: pointer;
+}
+.mb-cal-save:disabled { opacity: 0.4; }
+.mb-cal-error { margin: 0; font-size: 12px; color: var(--danger, #ff6b6b); }
+
+.mb-cal-agenda {
+  margin: 0 0 12px; padding: 6px 12px;
+  list-style: none;
+  border: 1px solid var(--wg-edge, #2E2E2E); border-radius: 24px;
+  background: var(--wg-fill, transparent);
+}
+.mb-cal-item { display: flex; align-items: center; gap: 12px; min-height: 58px; padding: 6px 0; }
+.mb-cal-item + .mb-cal-item { border-top: 1px solid var(--line, #1F1F1F); }
+.mb-cal-when {
+  flex: none; width: 64px;
+  display: flex; flex-direction: column; gap: 1px;
+  font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums; color: var(--text-1, #fff);
+}
+.mb-cal-when small { font-size: 11px; font-weight: 400; color: var(--text-3, #6E6E6E); }
+.mb-cal-bar { flex: none; width: 3px; align-self: stretch; margin: 6px 0; border-radius: 3px; background: var(--wg-accent, #7dd3fc); }
+.mb-cal-item.is-event .mb-cal-bar { background: var(--wg-accent-2, #f9a8d4); }
+.mb-cal-body {
+  flex: 1; min-width: 0;
+  display: flex; flex-direction: column; align-items: flex-start; gap: 3px;
+  padding: 0; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer;
+}
+.mb-cal-body:disabled { cursor: default; opacity: 1; }
+.mb-cal-title { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; color: var(--text-1, #fff); }
+.mb-cal-meta { display: inline-flex; align-items: center; gap: 4px; font-size: 11.5px; color: var(--text-3, #6E6E6E); }
+.mb-cal-item.is-done .mb-cal-title { text-decoration: line-through; color: var(--text-3, #6E6E6E); }
+.mb-cal-item.is-done .mb-cal-bar { opacity: 0.35; }
+.mb-cal-del {
+  flex: none; display: grid; place-items: center; width: 34px; height: 34px;
+  border: 0; border-radius: 50%; background: transparent; color: var(--text-3, #6E6E6E); cursor: pointer;
+}
+.mb-cal-agenda > .mb-empty { padding: 18px 0; text-align: center; list-style: none; }
+:root[data-theme='light'] .mb-cal-time input { color-scheme: light; }
+
+/* Room for the floating tab bar, so the last row can scroll clear of it. */
+:root:not(#sk-glass) .mb-root .mb-page { padding-bottom: calc(env(safe-area-inset-bottom, 0px) + 120px); }
+
+/* The Connect orb on the phone pairing screen. */
+.mb-pair-orb { display: flex; justify-content: center; margin: 8px 0 18px; }
+
+/* ─── OUTLINES: the desktop's blue → pink line ───────────────────────
+   The tab bar carries the chat box's moving sweep (pink · white · blue
+   turning around it); every card carries the same colours as a still
+   hairline, brighter at the corners — so the phone reads as the same app as
+   the desktop without a dozen animations running on a battery. Drawn as a
+   masked ::before, so each surface keeps its own glass fill and radius. */
+@property --mb-sweep {
+  syntax: '<angle>';
+  inherits: false;
+  initial-value: 0deg;
+}
+
+:root:not(#sk-glass) .mb-root :is(.mb-device, .mb-exec, .mb-media, .mb-win, .mb-quickadd, .mb-pair-card,
+  .mb-pair-host, .mb-glances, .mb-list, .mb-cal-month, .mb-cal-agenda, .mb-cal-form, .mb-notice),
+:root:not(#sk-glass) .mb-root .mb-tabs {
+  position: relative;
+  border-color: transparent !important;
+}
+:root:not(#sk-glass) .mb-root :is(.mb-device, .mb-exec, .mb-media, .mb-win, .mb-quickadd, .mb-pair-card,
+  .mb-pair-host, .mb-glances, .mb-list, .mb-cal-month, .mb-cal-agenda, .mb-cal-form, .mb-notice)::before,
+:root:not(#sk-glass) .mb-root .mb-tabs::before {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  z-index: 0;
+  border-radius: inherit;
+  padding: 1px;
+  pointer-events: none;
+  background: linear-gradient(135deg,
+    rgba(125, 211, 252, 0.75), rgba(196, 181, 253, 0.28) 38%, rgba(196, 181, 253, 0.28) 62%, rgba(249, 168, 212, 0.75));
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  mask-composite: exclude;
+}
+
+/* The tab bar: the moving sweep over a faint full outline. */
+:root:not(#sk-glass) .mb-root .mb-tabs::before {
+  background: conic-gradient(from var(--mb-sweep),
+    transparent 0deg, #f9a8d4 40deg, #ffffff 150deg, #7dd3fc 260deg, transparent 300deg);
+  animation: mb-sweep 9s linear infinite;
+}
+:root:not(#sk-glass) .mb-root .mb-tabs::after {
+  content: '';
+  position: absolute;
+  inset: -1px;
+  z-index: 0;
+  border-radius: inherit;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  pointer-events: none;
+}
+:root:not(#sk-glass) .mb-root .mb-tab { position: relative; z-index: 1; }
+@keyframes mb-sweep { to { --mb-sweep: 360deg; } }
+
+/* The tab bar's own alignment: centred icons and labels, equal columns. */
+:root:not(#sk-glass) .mb-root .mb-tabs { align-items: stretch; }
+:root:not(#sk-glass) .mb-root .mb-tab span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+:root[data-theme='light']:not(#sk-glass) .mb-root :is(.mb-device, .mb-exec, .mb-media, .mb-win, .mb-quickadd, .mb-pair-card,
+  .mb-pair-host, .mb-glances, .mb-list, .mb-cal-month, .mb-cal-agenda, .mb-cal-form, .mb-notice)::before {
+  background: linear-gradient(135deg, rgba(56, 189, 248, 0.55), rgba(167, 139, 250, 0.2) 40%, rgba(167, 139, 250, 0.2) 60%, rgba(244, 114, 182, 0.55));
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root:not(#sk-glass) .mb-root .mb-tabs::before { animation: none; }
+}
+/* Lists clip their rows to the rounded corners, which would clip a line
+   drawn outside them — theirs is drawn just inside. */
+:root:not(#sk-glass) .mb-root .mb-list::before { inset: 0; }
+
+/* ─── The pairing scanner ─── */
+.mb-pair-scan-btn { display: inline-flex; align-items: center; justify-content: center; gap: 8px; margin: 6px 0 4px; }
+.mb-scan {
+  position: fixed;
+  inset: 0;
+  z-index: 50;
+  background: #000;
+  display: grid;
+  place-items: center;
+}
+.mb-scan-video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+.mb-scan-frame {
+  position: relative;
+  width: min(68vw, 280px);
+  aspect-ratio: 1;
+  border-radius: 28px;
+  box-shadow: 0 0 0 100vmax rgba(0, 0, 0, 0.55);
+}
+.mb-scan-frame i { position: absolute; width: 34px; height: 34px; border: 3px solid #fff; }
+.mb-scan-frame i:nth-child(1) { top: 0; left: 0; border-right: 0; border-bottom: 0; border-radius: 28px 0 0 0; border-color: #7dd3fc; }
+.mb-scan-frame i:nth-child(2) { top: 0; right: 0; border-left: 0; border-bottom: 0; border-radius: 0 28px 0 0; border-color: #c4b5fd; }
+.mb-scan-frame i:nth-child(3) { bottom: 0; left: 0; border-right: 0; border-top: 0; border-radius: 0 0 0 28px; border-color: #c4b5fd; }
+.mb-scan-frame i:nth-child(4) { bottom: 0; right: 0; border-left: 0; border-top: 0; border-radius: 0 0 28px 0; border-color: #f9a8d4; }
+.mb-scan-hint {
+  position: absolute;
+  left: 24px; right: 24px;
+  bottom: calc(env(safe-area-inset-bottom, 0px) + 96px);
+  margin: 0;
+  text-align: center;
+  font-size: 15px;
+  line-height: 1.45;
+  color: #fff;
+}
+.mb-scan-close {
+  position: absolute;
+  top: calc(env(safe-area-inset-top, 0px) + 16px);
+  right: 16px;
+  width: 44px; height: 44px;
+  display: grid; place-items: center;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  border-radius: 50%;
+  background: rgba(0, 0, 0, 0.45);
+  color: #fff;
+}
+
+/* Waiting for the laptop to be unlocked: a slow, quiet pulse. */
+.mb-screen-wait-dot {
+  width: 10px; height: 10px; margin: 6px auto 0; border-radius: 50%;
+  background: linear-gradient(135deg, #7dd3fc, #f9a8d4);
+  animation: mb-wait 1.6s ease-in-out infinite;
+}
+@keyframes mb-wait { 50% { transform: scale(1.6); opacity: 0.45; } }

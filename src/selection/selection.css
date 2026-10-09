@@ -500,16 +500,58 @@
 }
 .ctx-panel--float .ctx-head:active { cursor: grabbing; }
 
-.ctx-spark {
-  width: 20px;
-  height: 20px;
-  border-radius: 999px;
-  display: grid;
-  place-items: center;
-  color: #fff;
-  background: linear-gradient(135deg, #7c9cff, #b07cff);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.4);
+/* Dark: Apple-style liquid glass. A thin black tint over a heavy blur, so
+   the page behind is refracted rather than hidden; a bright specular rim that
+   catches light at the top-left and fades round the sides; and an inner
+   top highlight that gives the sheet its thickness. */
+:root:not([data-theme='light']) .ctx-panel.ctx-panel--float {
+  --g-hover: rgba(255, 255, 255, 0.06);
+  --g-press: rgba(255, 255, 255, 0.12);
+  --g-line: rgba(255, 255, 255, 0.08);
+  border-radius: 28px;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.07), rgba(255, 255, 255, 0.015) 40%, rgba(0, 0, 0, 0) 100%),
+    rgba(8, 8, 10, 0.38);
+  backdrop-filter: blur(34px) saturate(190%) brightness(0.9) !important;
+  -webkit-backdrop-filter: blur(34px) saturate(190%) brightness(0.9) !important;
+  box-shadow:
+    0 24px 60px -12px rgba(0, 0, 0, 0.65),
+    0 4px 14px rgba(0, 0, 0, 0.35),
+    inset 0 1px 0 rgba(255, 255, 255, 0.22),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.05);
 }
+/* The rim. `.sk-glass` draws it 1px outside the box, which this panel's
+   `overflow: hidden` clipped away — hence no outline. Drawn inside instead. */
+:root:not([data-theme='light']) .ctx-panel.ctx-panel--float::before {
+  inset: 0;
+  background: linear-gradient(
+    150deg,
+    rgba(255, 255, 255, 0.55),
+    rgba(255, 255, 255, 0.14) 30%,
+    rgba(255, 255, 255, 0.06) 60%,
+    rgba(255, 255, 255, 0.22)
+  );
+}
+:root:not([data-theme='light']) .ctx-panel.ctx-panel--float::after {
+  background: radial-gradient(90% 45% at 15% 0%, rgba(255, 255, 255, 0.08), transparent 70%);
+}
+:root:not([data-theme='light']) .ctx-panel--float .ctx-head { border-bottom-color: rgba(255, 255, 255, 0.07); }
+
+/* The quoted selection looks like your own message in the chat. */
+:root:not([data-theme='light']) .ctx-panel--float .ctx-quote {
+  background: #1c1c1c;
+  border: 1px solid var(--hairline, rgba(255, 255, 255, 0.08));
+  border-radius: 14px;
+}
+:root:not([data-theme='light']) .ctx-panel--float .ctx-quote-text { color: #fff; }
+
+/* Chips and the composer: clear glass lozenges on the sheet. */
+:root:not([data-theme='light']) .ctx-panel--float :is(.ctx-suggest button, .ctx-composer) {
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}
+:root:not([data-theme='light']) .ctx-panel--float .ctx-suggest button:hover { background: rgba(255, 255, 255, 0.10); }
 
 .ctx-grip { color: var(--g-ink-3); margin-left: 4px; }
 

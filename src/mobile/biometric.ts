@@ -47,7 +47,7 @@ const keyFor = (desktopId: string) => `unlock:${desktopId}`;
 export const biometric = {
   /** Is there a strong biometric (fingerprint/face) the user can use right now? */
   async available(): Promise<{ available: boolean; reason?: string }> {
-    if (!bridge()) return { available: false, reason: 'Fingerprint unlock is only in the Sakhi app.' };
+    if (!bridge()) return { available: false, reason: 'Face and fingerprint unlock are only in the Sakhi app.' };
     try {
       return await call<{ available: boolean; reason?: string }>('available');
     } catch (e) {
@@ -70,8 +70,8 @@ export const biometric = {
     await call('store', {
       key: keyFor(desktopId),
       value: JSON.stringify(cred),
-      title: 'Save for fingerprint unlock',
-      subtitle: `Your ${cred.method === 'pin' ? 'PIN' : 'password'} stays on this phone, behind your fingerprint.`,
+      title: 'Save for face / fingerprint unlock',
+      subtitle: `Your ${cred.method === 'pin' ? 'PIN' : 'password'} stays on this phone, behind your face or fingerprint.`,
     });
   },
 

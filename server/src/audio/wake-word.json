@@ -1,0 +1,24 @@
+{
+  "$comment": "The one list of how speech recognisers write the name 'Sakhi' (sah-khee). Used by the server to spell the name right in every transcript, and by the desktop wake word to decide whether the name was called. Add a spelling here only after seeing a recogniser produce it for 'Sakhi'. Names of OTHER people go in 'reject' and never wake Sakhi, even if they sound close.",
+  "name": "Sakhi",
+  "accept": [
+    "sakhi", "sakhee", "sakhie", "sakhy", "sakhii",
+    "saakhi", "saakhee", "saakhie", "saakhy",
+    "sakai", "sakhai", "sakii",
+    "saki", "sakee", "sakey", "sakie", "sakky", "sakki", "sakkie", "saqi", "saqee",
+    "sokhi", "sokhee", "sokhie", "sokki",
+    "sakhe", "sackey", "sackie", "sacky",
+    "sarkhi", "sarkee", "sahki", "sahkee", "sahkhi"
+  ],
+  "acceptPhrases": [
+    "sa khi", "sa khee", "sa kee", "saa khi", "saa khee", "saa kee",
+    "sah key", "sah kee", "sah khi", "sock ee", "sock he", "sa key", "sa ki"
+  ],
+  "reject": [
+    "sakshi", "sachi", "sachin", "sukhi", "sukki", "suki", "sakura", "sakina", "shakti", "shaki",
+    "sati", "sadhi", "saathi", "sathi", "sakthi", "sarkar", "sally", "lucky", "sake", "sack", "sucky", "skee", "ski"
+  ],
+  "greetings": ["hey", "hei", "hay", "hej", "heya", "hiya", "hi", "hii", "hello", "hallo", "ok", "okay", "o", "oh", "oye", "hai", "yo", "dear", "ay", "aye", "ey", "eh"],
+  "maxWordsBeforeName": 1,
+  "maxWordsWithoutGreeting": 3
+}

@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import {
   AppWindow, RefreshCw, X, Chrome, Monitor, Smartphone,
-  Lock, Unlock, KeyRound, BellRing, MessageSquare, Clipboard, Check, Loader2,
+  Lock, Unlock, KeyRound, BellRing, MessageSquare, Clipboard, Check, Loader2, FolderOpen,
 } from 'lucide-react';
 import {
   fetchWindows, closeDesktopWindow, closeDesktopApp, type DesktopWindow,
@@ -9,6 +9,7 @@ import {
 import { connect, type Device } from './connect/api';
 import { apiUrl } from './api';
 import PhoneScreen from './components/PhoneScreen';
+import PhoneFiles from './components/PhoneFiles';
 import './RemoteView.css';
 
 interface LockInfo {
@@ -33,6 +34,7 @@ export default function RemoteView() {
   // Mobile Device Controls & Lock state
   const [locks, setLocks] = useState<Record<string, LockInfo>>({});
   const [feedbacks, setFeedbacks] = useState<Record<string, string>>({});
+  const [filesFor, setFilesFor] = useState<{ id: string; name: string } | null>(null);
   const [passkeyModal, setPasskeyModal] = useState<{ deviceId: string; deviceName: string; autoLock?: boolean } | null>(null);
   const [alertModal, setAlertModal] = useState<{ deviceId: string; deviceName: string } | null>(null);
 
@@ -297,15 +299,6 @@ export default function RemoteView() {
                       </span>
 
                       <div className="remote-badges-wrap">
-                        {lock?.locked ? (
-                          <span className="remote-badge is-locked">
-                            <Lock size={12} /> App Locked
-                          </span>
-                        ) : (
-                          <span className="remote-badge is-unlocked">
-                            <Unlock size={12} /> Unlocked
-                          </span>
-                        )}
                         <span className={`remote-dot ${d.online ? 'is-on' : ''}`} aria-hidden="true" />
                       </div>
                     </div>
@@ -314,24 +307,13 @@ export default function RemoteView() {
                     <div className="remote-ctrl-group">
                       <button
                         type="button"
-                        className={`remote-ctrl-btn ${lock?.locked ? 'is-success' : 'is-warn'}`}
-                        onClick={() => void handleToggleLock(d)}
-                        disabled={actionLoading}
-                        title={lock?.locked ? 'Unlock mobile app' : 'Lock mobile app behind passkey'}
-                      >
-                        {lock?.locked ? <Unlock size={13} /> : <Lock size={13} />}
-                        <span>{lock?.locked ? 'Unlock App' : 'Lock App'}</span>
-                      </button>
-
-                      <button
-                        type="button"
                         className="remote-ctrl-btn"
-                        onClick={() => setPasskeyModal({ deviceId: d.id, deviceName: d.name })}
-                        disabled={actionLoading}
-                        title="Set or update passkey"
+                        onClick={() => setFilesFor({ id: d.id, name: d.name })}
+                        disabled={!d.online}
+                        title={d.online ? "Browse this phone's files" : 'Open Sakhi on the phone first'}
                       >
-                        <KeyRound size={13} />
-                        <span>{lock?.hasPasskey ? 'Change Passkey' : 'Set Passkey'}</span>
+                        <FolderOpen size={13} />
+                        <span>Files</span>
                       </button>
 
                       <button
@@ -381,11 +363,13 @@ export default function RemoteView() {
       </div>
 
       {/* Passkey Setup Modal */}
+      {filesFor ? <PhoneFiles deviceId={filesFor.id} name={filesFor.name} onClose={() => setFilesFor(null)} /> : null}
+
       {passkeyModal && (
         <div className="remote-modal-backdrop" role="dialog" aria-modal="true">
           <div className="remote-modal-card">
             <div className="remote-modal-head">
-              <h3><KeyRound size={18} color="#38bdf8" /> Set Mobile Passkey</h3>
+              <h3><KeyRound size={18} color="#38bdf8" /> Set Mobile PIN</h3>
               <button
                 type="button"
                 className="remote-modal-close"
@@ -395,16 +379,16 @@ export default function RemoteView() {
               </button>
             </div>
             <p className="remote-modal-desc">
-              Choose a secure 4-8 digit passkey for <b>{passkeyModal.deviceName}</b>. When locked from this laptop, the mobile app cannot be opened without entering this passkey.
+              Choose a PIN for <b>{passkeyModal.deviceName}</b> — at least 4 characters; letters, numbers and symbols all work, like a Windows Hello PIN. When locked from this laptop, the phone opens only with its face, fingerprint or this PIN.
             </p>
             <input
               type="password"
               className="remote-modal-input"
               value={inputPasskey}
               onChange={(e) => setInputPasskey(e.target.value)}
-              placeholder="Enter 4-8 digit passkey (e.g. 1234)"
+              placeholder="PIN (letters, numbers, symbols)"
               autoFocus
-              maxLength={8}
+              maxLength={64}
             />
             <div className="remote-modal-actions">
               <button
@@ -420,7 +404,7 @@ export default function RemoteView() {
                 onClick={() => void handleSavePasskey()}
                 disabled={actionLoading || inputPasskey.trim().length < 4}
               >
-                {actionLoading ? <Loader2 size={14} className="animate-spin" /> : 'Save Passkey'}
+                {actionLoading ? <Loader2 size={14} className="animate-spin" /> : 'Save PIN'}
               </button>
             </div>
           </div>

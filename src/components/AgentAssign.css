@@ -22,7 +22,7 @@
   color: var(--pl-text-1, #fafafa);
   font-size: 13px;
   opacity: 0;
-  transform: translateY(4px) scale(0.98);
+  transform: translateY(4px);
   transition: opacity 260ms var(--aa-ease), transform 320ms var(--aa-spring);
 }
 .aa-root.is-folded .aa-trigger { opacity: 1; transform: none; }
@@ -52,7 +52,13 @@
 }
 .aa-orb--sm { width: 26px; height: 26px; animation: aa-pop 420ms var(--aa-spring) both; }
 .aa-orb-canvas { position: absolute; inset: 0; }
-.aa-orb-canvas canvas { border-radius: 50%; }
+/* The Orb's canvas is sized from a getBoundingClientRect measurement, which
+   includes transforms — measured mid-pop (scale 0.4) it stayed a quarter-size
+   drawing pinned to the top-left corner. Forcing the element to fill its box
+   keeps it centred whatever size the buffer was allocated at. */
+.aa-orb-canvas > div,
+.aa-orb-canvas canvas { width: 100% !important; height: 100% !important; }
+.aa-orb-canvas canvas { display: block; border-radius: 50%; }
 
 /* ─── Picker card ─── */
 .aa-card {
@@ -120,9 +126,10 @@
   from { opacity: 0; transform: scale(0.96) translateY(-4px); }
   to { opacity: 1; transform: none; }
 }
+/* Opacity only: a scale here is what the canvas measured itself against. */
 @keyframes aa-pop {
-  from { transform: scale(0.4); opacity: 0; }
-  to { transform: none; opacity: 1; }
+  from { opacity: 0; }
+  to { opacity: 1; }
 }
 
 @media (prefers-reduced-motion: reduce) {

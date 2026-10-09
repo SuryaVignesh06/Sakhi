@@ -1,4 +1,6 @@
 import React, { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useOutline } from './settingsStore';
+import { ComputerUseDebugger } from './components/ComputerUseDebugger';
 import {
   AlertTriangle, AudioLines, Check, ChevronDown, ChevronRight, Clipboard, Code2, Copy, Eye, FolderOpen,
   Globe, HardDrive, Loader2, Mic, Monitor, RotateCcw, Search, Send, Share2, Shield,
@@ -23,7 +25,8 @@ import { LocalMemoryIndicator } from './components/search-trace/LocalMemoryIndic
 import { Markdown, cleanChatText, type Citations } from './AssistantStream';
 import { speak as speakNow, stopSpeaking } from './speech';
 import { ShimmeringText } from './components/ui/shimmering-text';
-import PlusMenu, { type Attachment } from './PlusMenu';
+import PlusMenu, { type Attachment, type ImageMode } from './PlusMenu';
+import AttachmentChips from './components/AttachmentChips';
 import { LiveWaveform } from './components/ui/LiveWaveform';
 import VoicePill from './components/reactbits/VoicePill';
 import ShineBorder from '@/registry/magicui/shine-border';
@@ -289,15 +292,7 @@ const AssistantMessage = memo(function AssistantMessage({
     }
   };
 
-  /* The question is the card's heading, so it is not printed twice: once in
-     the reply and again above the options. */
-  const shownText = useMemo(() => {
-    const q = m.question?.trim();
-    const t = m.text.trim();
-    if (!q || !m.choices?.length) return m.text;
-    if (t === q) return '';
-    return t.endsWith(q) ? t.slice(0, -q.length).trim() : m.text;
-  }, [m.text, m.question, m.choices]);
+  const shownText = m.text;
 
   const handleVote = (type: 'up' | 'down') => {
     const next = vote === type ? null : type;
@@ -348,9 +343,7 @@ const AssistantMessage = memo(function AssistantMessage({
 
           {m.artifacts && m.artifacts.length > 0 && <ArtifactCards items={m.artifacts} />}
 
-          {m.choices && m.choices.length > 0 && (
-            <QuestionCard question={m.question} choices={m.choices} onChoose={onChoose} />
-          )}
+          {/* Active questions are asked above the chat bar with chat bar width in liquid glass effect */}
 
           {m.research && (
             <ResearchChip pkg={m.research} onOpen={() => onOpenResearchDetail?.({ research: m.research, messageId: m.id })} />
@@ -428,8 +421,11 @@ export function ComposerShiningLine() {
 function Composer({
   value, onChange, onSend, onStop, busy, focused, setFocused, textareaRef,
   onAttach, webSearch, onToggleWebSearch, voiceActive, onToggleVoice, onOpenSettings,
-  offlineMode,
+  offlineMode, attachments = [], onRemoveAttachment, onOpenIntegrations, getTranscript,
+  imageMode, onImageMode,
 }: {
+  imageMode?: ImageMode | null;
+  onImageMode?: (m: ImageMode | null) => void;
   value: string;
   onChange: (v: string) => void;
   onSend: () => void;
@@ -446,7 +442,13 @@ function Composer({
   onOpenSettings?: () => void;
   /** Offline keeps recognition on the local Moonshine model. */
   offlineMode: boolean;
+  attachments?: Attachment[];
+  onRemoveAttachment?: (id: string) => void;
+  onOpenIntegrations?: () => void;
+  getTranscript?: () => string;
 }) {
+  /* The outline colours chosen in Settings → Appearance. */
+  const outline = useOutline();
   const localRef = useRef<HTMLTextAreaElement>(null);
   const ta = textareaRef ?? localRef;
 
@@ -510,7 +512,7 @@ function Composer({
     el.style.height = `${Math.min(el.scrollHeight, 200)}px`;
   }, [value, dictation.recording, ta]);
 
-  const ready = value.trim().length > 0 || voiceActive;
+  const ready = value.trim().length > 0 || attachments.length > 0 || voiceActive;
 
   return (
     <div
@@ -530,7 +532,8 @@ function Composer({
           surface wants a line and nothing else. */}
       <ShineBorder
         className="composer-shine"
-        shineColor={["#F9A8D4", "#FFFFFF", "#7DD3FC"]}
+        shineColor={outline ?? ["#F9A8D4", "#FFFFFF", "#7DD3FC"]}
+        style={outline ? undefined : { display: 'none' }}
         borderRadius={32}
         borderWidth={1}
         duration={9}
@@ -557,6 +560,7 @@ function Composer({
         </div>
       ) : (
         <div className="cv-input-stack">
+          <AttachmentChips items={attachments} onRemove={(id) => onRemoveAttachment?.(id)} />
           {!dictation.recording && (
             <textarea
               ref={ta}
@@ -593,6 +597,10 @@ function Composer({
           webSearch={webSearch}
           onToggleWebSearch={onToggleWebSearch}
           onOpenSettings={onOpenSettings}
+          onOpenIntegrations={onOpenIntegrations}
+          getTranscript={getTranscript}
+          imageMode={imageMode}
+          onImageMode={onImageMode}
         />
 
         {/* While dictating, the chat box itself becomes the waveform: the
@@ -717,6 +725,8 @@ export default function ChatView({
   logoSrc, textareaRef, composerFocused, setComposerFocused,
   voiceActive, onToggleVoice, onAttach, webSearch, onToggleWebSearch, onOpenSettings,
   offlineMode = false,
+  attachments, onRemoveAttachment, onOpenIntegrations, getTranscript,
+  imageMode, onImageMode,
   activeProject,
   bare,
   conversationId,
@@ -724,6 +734,8 @@ export default function ChatView({
   provider,
   onOpenResearchDetail,
 }: {
+  imageMode?: ImageMode | null;
+  onImageMode?: (m: ImageMode | null) => void;
   offlineMode?: boolean;
   messages: ChatMessageItem[];
   session: SessionState;
@@ -746,6 +758,10 @@ export default function ChatView({
   webSearch: boolean;
   onToggleWebSearch: (b: boolean) => void;
   onOpenSettings?: () => void;
+  attachments?: Attachment[];
+  onRemoveAttachment?: (id: string) => void;
+  onOpenIntegrations?: () => void;
+  getTranscript?: () => string;
   activeProject?: Project | null;
   /** Rendered inside a project workspace, which draws its own header and panel. */
   bare?: boolean;
@@ -796,6 +812,32 @@ export default function ChatView({
     [session.toolOrder, session.tools]
   );
 
+  const [dismissedQuestion, setDismissedQuestion] = useState<string | null>(null);
+
+  /* Reset dismissed question when a new turn starts or messages change */
+  useEffect(() => {
+    setDismissedQuestion(null);
+  }, [messages.length]);
+
+  /** Active question/clarification waiting for user input, shown above the chat bar in liquid glass */
+  const activeClarify = useMemo(() => {
+    if (busy) return null;
+    const lastMsg = messages[messages.length - 1];
+    if (lastMsg && lastMsg.sender === 'assistant' && lastMsg.choices && lastMsg.choices.length > 0) {
+      if (dismissedQuestion && (dismissedQuestion === lastMsg.id || dismissedQuestion === (lastMsg.question ?? '__active__'))) {
+        return null;
+      }
+      return { question: lastMsg.question, choices: lastMsg.choices, id: lastMsg.id };
+    }
+    if (session.clarify && session.clarify.choices?.length > 0) {
+      if (dismissedQuestion && dismissedQuestion === (session.clarify.question ?? '__active__')) {
+        return null;
+      }
+      return { question: session.clarify.question, choices: session.clarify.choices, id: '__session__' };
+    }
+    return null;
+  }, [busy, messages, session.clarify, dismissedQuestion]);
+
   const empty = messages.length === 0;
 
   /**
@@ -837,7 +879,11 @@ export default function ChatView({
 
   const chatContent = (
     <>
-      <div className="cv-scroll" ref={scrollRef}>
+      <div
+        className="cv-scroll"
+        ref={scrollRef}
+        style={activeClarify ? ({ '--cv-composer-space': '280px' } as React.CSSProperties) : undefined}
+      >
         <div className="cv-thread">
           {/* An empty thread was rendering literally nothing — a full frame of
               blank page above the composer. `SUGGESTIONS` and the `.cv-empty`
@@ -862,7 +908,6 @@ export default function ChatView({
                 logoSrc={logoSrc}
                 promptText={prevUserMessage}
                 onRegenerate={(t) => onSend(t)}
-                onChoose={i === messages.length - 1 && !busy ? (label) => onSend(label) : undefined}
                 onOpenResearchDetail={onOpenResearchDetail}
               />
             );
@@ -908,6 +953,7 @@ export default function ChatView({
             </div>
           )}
 
+          <ComputerUseDebugger session={session} />
           {session.notices.length > 0 && (
             <div className="cv-notices">
               {session.notices.map((n) => (
@@ -943,6 +989,17 @@ export default function ChatView({
           </div>
         )}
 
+        {/* Liquid Glass Question Card placed above the chat bar spanning chat bar width */}
+        {activeClarify && (
+          <QuestionCard
+            question={activeClarify.question}
+            choices={activeClarify.choices}
+            onChoose={(label) => onSend(label)}
+            onDismiss={() => setDismissedQuestion(activeClarify.id ?? activeClarify.question ?? '__active__')}
+            docked={true}
+          />
+        )}
+
         <Composer
           value={chatInput}
           onChange={setChatInput}
@@ -959,6 +1016,12 @@ export default function ChatView({
           onToggleVoice={onToggleVoice}
           onOpenSettings={onOpenSettings}
           offlineMode={offlineMode}
+          attachments={attachments}
+          onRemoveAttachment={onRemoveAttachment}
+          onOpenIntegrations={onOpenIntegrations}
+          getTranscript={getTranscript}
+          imageMode={imageMode}
+          onImageMode={onImageMode}
         />
       </div>
     </>
