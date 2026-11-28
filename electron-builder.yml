@@ -18,6 +18,12 @@ extraResources:
       - '**/*'
       - '!**/*.tmp*'
       - '!**/.cache/**'
+  - from: .release-app/server/node_modules
+    to: app/server/node_modules
+    filter:
+      - '**/*'
+      - '.prisma/**/*'
+      - '!**/*.tmp*'
 win:
   target:
     - target: nsis
