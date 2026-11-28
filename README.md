@@ -25,8 +25,6 @@ The installer is written to `release/`. The build includes the web UI, backend,
 native Windows helper, production dependencies, and a fresh empty database.
 Application data is kept in your Windows user profile across updates.
 
-### Development
-
 ### Docker (web app and backend)
 
 Install Docker Desktop with Linux containers, then run `docker compose up --build -d`.
@@ -41,6 +39,8 @@ Docker runs chat and supported backend features. The Windows Island, screen
 capture, microphone integration, native desktop controls and Windows pairing
 features require the desktop installer. Browser automation needs a separately
 configured browser runtime; model weights are not included in the image.
+
+### Development
 
 ```bash
 npm run setup      # installs both halves, generates the Prisma client, creates the DB
