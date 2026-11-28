@@ -16,6 +16,15 @@
   and authenticated access to the conversations endpoint.
 - OCR routes now require authentication; the desktop OCR request supplies its session.
 
+## Validation results
+
+- Production build: passed (TypeScript, Vite, IPC bindings, mock-content scan).
+- Backend suite: 716 tests, 711 passed, 5 skipped, 0 failed.
+- Packaged executable: startup and backend health passed in an isolated profile;
+  a 1920x1080 screenshot was captured and inspected.
+- Docker: Linux image build and authenticated web/API smoke checks passed in
+  [GitHub Actions](https://github.com/SuryaVignesh06/Sakhi/actions/runs/46168847231).
+
 ## Mocked and external features
 
 The release uses the production build with mock content checks enabled. Model
