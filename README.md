@@ -10,6 +10,38 @@ The design goal it is built around: **you say what you want, not how to do it.**
 
 ## Running it
 
+### Windows desktop download
+
+Download the latest **Sakhi-Setup-1.0.0-x64.exe** from
+[GitHub Releases](https://github.com/SuryaVignesh06/Sakhi/releases/latest),
+run it, and use the desktop or Start menu shortcut. No separate Node.js
+installation is required. Add your own model connection in Settings.
+The installer is unsigned; Windows may display a publisher warning.
+
+### Build a Windows installer
+
+On Windows with Node.js installed, run `npm run setup`, then `npm run dist:win`.
+The installer is written to `release/`. The build includes the web UI, backend,
+native Windows helper, production dependencies, and a fresh empty database.
+Application data is kept in your Windows user profile across updates.
+
+### Development
+
+### Docker (web app and backend)
+
+Install Docker Desktop with Linux containers, then run `docker compose up --build -d`.
+Open [Sakhi sign in](http://localhost:5173/desktop-login). Get the local session
+credential with `docker compose exec sakhi cat /data/.data/desktop-session`,
+paste it into the sign-in form, then open [Sakhi](http://localhost:5173).
+Data persists in the `sakhi-data` volume. Stop it with `docker compose down`.
+The service is published on this computer only. To reach a model running on
+the host, use `http://host.docker.internal:11434` for Ollama.
+
+Docker runs chat and supported backend features. The Windows Island, screen
+capture, microphone integration, native desktop controls and Windows pairing
+features require the desktop installer. Browser automation needs a separately
+configured browser runtime; model weights are not included in the image.
+
 ```bash
 npm run setup      # installs both halves, generates the Prisma client, creates the DB
 npm run dev        # UI on :5173, backend on :3007
@@ -20,8 +52,12 @@ npm run dev        # UI on :5173, backend on :3007
 | `npm run dev` | Both halves together (what you usually want). Stops any stale Sakhi backend still holding `:3007` first, so a previous session can never leave the UI saying "backend not connected". |
 | `npm run dev:web` | UI only |
 | `npm run dev:server` | Backend only |
-| `npm start` | Electron desktop app, dev mode |
-| `npm run electron:start` | Build, then run as a packaged desktop app |
+| `npm start` | Run Sakhi Island in Electron development mode |
+| `npm run electron:start` | Build and run Sakhi Island in Electron |
+
+The Island opens at the top of the screen. Click the black notch or choose
+**Open Sakhi** from the tray to expand Home. The expanded Island uses dark
+glass for its cards and controls, and the assistant opens inside the Island.
 
 Add an API key under **Settings → AI Models** — Gemini, OpenAI, Anthropic or
 OpenRouter — or point it at a local Ollama / LM Studio and pay nothing.

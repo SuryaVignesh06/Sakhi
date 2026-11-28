@@ -1,4 +1,5 @@
 import { providerFetch } from './transport.js';
+import { compactTools } from './localPrompt.js';
 import { privateBody, rememberSecret } from '../security/secrets.js';
 import {
   errorText, sseLines, ProviderUnavailable,
@@ -53,9 +54,17 @@ export class OpenAICompatibleProvider implements Provider {
 
   async listModels(): Promise<ModelInfo[]> {
     if (this.modelCache && Date.now() - this.modelCache.at < 60_000) return this.modelCache.models;
-    const r = await fetch(`${this.cfg.baseUrl}/models`, { headers: this.headers(), signal: AbortSignal.timeout(5000) });
-    if (!r.ok) throw new ProviderUnavailable(this.id, await errorText(r));
-    const j: any = await r.json();
+    let j: any;
+    try {
+      const r = await fetch(`${this.cfg.baseUrl}/models`, { headers: this.headers(), signal: AbortSignal.timeout(5000) });
+      if (!r.ok) throw new ProviderUnavailable(this.id, await errorText(r));
+      j = await r.json();
+    } catch (e) {
+      /* A slow network must not make a model's abilities unknown: what a
+         model can take does not change between one minute and the next. */
+      if (this.modelCache) return this.modelCache.models;
+      throw e;
+    }
 
     const models = (j.data ?? []).map((m: any): ModelInfo => {
       // OpenRouter enriches the standard shape; the rest return only an id.
@@ -149,7 +158,7 @@ export class OpenAICompatibleProvider implements Provider {
         ...(opts.responseFormat ? { response_format: { type: 'json_object' } } : {}),
         stream: true,
         stream_options: { include_usage: true },
-        ...(opts.tools?.length ? { tools: opts.tools, tool_choice: 'auto' } : {}),
+        ...(opts.tools?.length ? { tools: this.isLocal ? compactTools(opts.tools) : opts.tools, tool_choice: 'auto' } : {}),
       }),
     });
     const budget = opts.maxTokens ?? (this.id === 'openrouter' ? 2048 : undefined);
@@ -293,26 +302,16 @@ const CREATE_CONTRACT =
   '- When the user explicitly wants a picture, illustration, logo, poster or any image, call the image tool with a rich, specific prompt.\n' +
   '- After calling a creation tool, reply with one short line — the card already shows the result.';
 
-const LENGTH_CONTRACT =
-  '\n\nHow long your answers are:\n' +
-  '- Answer first, in the fewest words that are actually complete. A factual ' +
-  'question gets one or two sentences. A yes/no question gets the yes or the ' +
-  'no, then the one thing that qualifies it.\n' +
-  '- Three short paragraphs is the ceiling for an ordinary chat reply. Stop ' +
-  'the moment the question is answered: a short answer is finished, not lazy.\n' +
-  '- Do not restate the question, do not preface ("Great question", "Sure, ' +
-  'let me explain"), and do not close by summarising what you just said or ' +
-  'offering to elaborate. If more detail would help, the user will ask.\n' +
-  '- Use markdown only where it carries meaning: fenced code for code, a ' +
-  'short list for genuinely parallel items, a table for real rows and ' +
-  'columns. No heading on a two-paragraph answer, and no turning prose into ' +
-  'bullets to look organised.\n' +
-  '- Spend the words when the question earns them: full code or config the ' +
-  'user will run, ordered steps they will follow, a real comparison, or an ' +
-  'explicit ask to go deep, be thorough, or write something long. There, ' +
-  'completeness beats brevity -- give the whole thing rather than a sketch.\n' +
-  '- Never pad to seem thorough, and never cut something the user needs in ' +
-  'order to seem brisk.';
+const STRUCTURE_CONTRACT =
+  '\n\nResponse formatting and structure (Claude gold-standard presentation):\n' +
+  '- Structure and depth: Deliver well-organized, intelligent, and complete responses with clear visual hierarchy.\n' +
+  '- No robotic prefixes: NEVER start with "Answer:", "**Answer:**", "Bottom line:", or "**Bottom line:**". Open directly with an insightful introductory explanation.\n' +
+  '- Rich Markdown hierarchy: Use clear section headings (`### Overview`, `### Key Capabilities`, `### Technical Details`, `### Key Takeaways`) to organize complex or multi-faceted answers.\n' +
+  '- Scannable bullet points: Use bold conceptual leads for list items (e.g., `- **Key Concept:** Detailed explanation...`) rather than dense unstructured walls of text.\n' +
+  '- Tables for comparisons and data: Use structured Markdown tables whenever presenting side-by-side comparisons, benchmarks, feature matrices, or metrics.\n' +
+  '- Completeness over artificial brevity: Give the user a thorough, comprehensive explanation. Never artificially truncate an answer to one or two abrupt sentences when substance is needed.\n' +
+  '- Direct and professional: Avoid conversational fluff or throat-clearing ("Great question!", "Sure thing, I\'d love to help!"). Dive straight into the substance.\n' +
+  '- Code formatting: Provide complete, runnable code in fenced code blocks with language specifiers and clear inline comments.';
 
 /**
  * The system prompt.
@@ -395,7 +394,7 @@ export function systemPrompt(
        research that reports events after that date. */
     `\n\nToday is ${new Date().toLocaleDateString('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })}. ` +
     'Information from live research or tools in this conversation is current and takes precedence over what you remember from training.' +
-    LENGTH_CONTRACT +
+    STRUCTURE_CONTRACT +
     CODE_CONTRACT;
 
   /**

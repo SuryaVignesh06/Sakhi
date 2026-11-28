@@ -6,6 +6,7 @@ import {
   type StreamDelta, type StreamOptions, type StreamResult, type ToolCall,
 } from './types.js';
 import { withSystemLayer } from './systemLayer.js';
+import { compactTools, contextFor, currentContext, estimateTokens } from './localPrompt.js';
 import { assertSelection } from './selection.js';
 
 /**
@@ -119,7 +120,9 @@ export class OllamaProvider implements Provider {
       const r = await fetch(`${this.root}/api/generate`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: privateBody({ model, prompt: '', stream: false, keep_alive: this.keepAlive }),
+        /* Loaded at the window the turns will ask for, or Ollama loads the
+           weights a second time for the first real request. */
+        body: privateBody({ model, prompt: '', stream: false, keep_alive: this.keepAlive, options: { num_ctx: currentContext(model) } }),
         signal: AbortSignal.any([controller.signal, AbortSignal.timeout(60_000)]),
       });
       return r.ok;
@@ -251,13 +254,19 @@ export class OllamaProvider implements Provider {
     assertSelection(this.id, opts.model);
     this.active.set(opts.model, (this.active.get(opts.model) || 0) + 1);
     try {
+    const messages = withSystemLayer(opts.messages);
+    const tools = opts.tools?.length ? compactTools(opts.tools) : undefined;
+    const answerTokens = opts.maxTokens ?? 2048;
+    /* Without this Ollama uses a 4,096-token window and silently keeps only
+       the end of a longer prompt — the rules and the tool list are lost. */
+    const numCtx = contextFor(opts.model, estimateTokens(messages, tools), answerTokens);
     const res = await providerFetch(this.id, `${this.root}/api/chat`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       signal: opts.signal,
       body: privateBody({
         model: opts.model,
-        messages: this.wireMessages(withSystemLayer(opts.messages)),
+        messages: this.wireMessages(messages),
         stream: true,
         // Avoid minutes of hidden reasoning before a short desktop command.
         think: process.env.OLLAMA_THINK === 'true',
@@ -266,11 +275,12 @@ export class OllamaProvider implements Provider {
         ...(opts.responseFormat ? { format: opts.responseFormat } : {}),
         options: {
           temperature: opts.temperature ?? 0.7,
-          num_predict: opts.maxTokens ?? 2048,
+          num_predict: answerTokens,
+          num_ctx: numCtx,
         },
-        ...(opts.tools?.length
+        ...(tools
           ? {
-              tools: opts.tools.map((t) => ({
+              tools: tools.map((t) => ({
                 type: 'function',
                 function: {
                   name: t.function.name,

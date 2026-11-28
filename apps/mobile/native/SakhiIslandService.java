@@ -133,17 +133,18 @@ public class SakhiIslandService extends Service {
     if (stopped) return;
     boolean online = false; String name = "Desktop";
     SharedPreferences session = getSharedPreferences("sakhi.session", MODE_PRIVATE);
-    String host = session.getString("sakhi.desktop.host", ""), token = session.getString("sakhi.device.token", "");
-    if (!host.isEmpty() && !token.isEmpty()) {
+    String host = session.getString("sakhi.desktop.host", ""), pinned = session.getString("sakhi.desktop.key", "");
+    if (!host.isEmpty() && !pinned.isEmpty()) {
       HttpURLConnection connection = null;
       try {
-        connection = (HttpURLConnection) new URL(host + "/api/connect/devices/me").openConnection();
-        connection.setConnectTimeout(2500); connection.setReadTimeout(2500); connection.setRequestProperty("Authorization", "Bearer " + token);
+        /* The public key only: nothing of this phone's is sent, and the answer counts only if it is the pinned key. */
+        connection = (HttpURLConnection) new URL(host + "/sc/key").openConnection();
+        connection.setConnectTimeout(2500); connection.setReadTimeout(2500);
         if (connection.getResponseCode() == 200) {
           try (BufferedReader reader = new BufferedReader(new InputStreamReader(connection.getInputStream(), "UTF-8"))) {
             StringBuilder body = new StringBuilder(); String line; while ((line = reader.readLine()) != null) body.append(line);
-            JSONObject device = new JSONObject(body.toString()).optJSONObject("desktop");
-            if (device != null) { name = device.optString("name", "Desktop"); online = device.optBoolean("online"); }
+            JSONObject answer = new JSONObject(body.toString());
+            if (pinned.equals(answer.optString("key"))) { name = answer.optString("name", "Desktop"); online = true; }
           }
         }
       } catch (Exception ignored) {} finally { if (connection != null) connection.disconnect(); }

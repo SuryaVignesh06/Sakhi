@@ -112,9 +112,9 @@ export const trustApi = {
   setVoiceOnly: (enabled: boolean, proof?: string) => call<{ ok: boolean; status: TrustStatus }>('POST', '/voice-only', { enabled, proof }),
 
   /** Releases a held request. The chat is told a turn is starting, so the answer lands in the conversation. */
-  async resumePending(id: string, proof: string) {
+  async resumePending(id: string, proof: string, unlock = false) {
     window.dispatchEvent(new Event('sakhi:turn-starting'));
-    try { return await call<{ accepted: boolean; requestId: string | null; message: string }>('POST', `/pending/${id}/resume`, { proof }); }
+    try { return await call<{ accepted: boolean; requestId: string | null; message: string }>('POST', `/pending/${id}/resume`, { proof, unlock }); }
     catch (e) { window.dispatchEvent(new Event('sakhi:turn-aborted')); throw e; }
   },
   cancelPending: (id: string) => call<{ ok: boolean }>('POST', `/pending/${id}/cancel`),

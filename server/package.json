@@ -5,7 +5,8 @@
   "type": "module",
   "scripts": {
     "dev": "node --watch --import tsx src/index.ts",
-    "test": "node --import tsx --test --test-reporter=spec \"src/__tests__/*.test.ts\"",
+    "serve": "node --import tsx src/index.ts",
+    "test": "node --import ./src/__tests__/isolate.mjs --import tsx --test --test-timeout=60000 --test-reporter=spec \"src/__tests__/*.test.ts\"",
     "build": "tsc",
     "start": "node dist/index.js",
     "db:push": "prisma db push",

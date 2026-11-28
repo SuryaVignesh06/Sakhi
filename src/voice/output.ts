@@ -24,12 +24,12 @@ import { API_BASE } from '../api';
 
 /* Start a hair in the future so the first buffer is scheduled rather than
    raced against the audio clock, which clicks. */
-const LEAD_S = 0.04;
+const LEAD_S = 0.015;
 
 /* A model that writes without punctuation would otherwise never emit a
    "complete" sentence and would stay silent to the end of the turn. Past this
    many characters the buffer is cut at the last sensible break instead. */
-const FORCE_SPLIT_AT = 180;
+const FORCE_SPLIT_AT = 96;
 
 /* ─── GAPLESS PLAYBACK ────────────────────────────────────────────── */
 
@@ -82,6 +82,7 @@ export class AudioSink {
   push(pcm: Float32Array, rate: number): { at: number; ms: number } | null {
     if (!pcm.length) return null;
     const ctx = this.ensure();
+    if (ctx.state === 'suspended') void ctx.resume().catch(() => {});
 
     const buf = ctx.createBuffer(1, pcm.length, rate);
     // `set` rather than copyToChannel: the latter's typing rejects a view over
@@ -209,11 +210,11 @@ export function takeSentences(buffer: string, flush = false): { ready: string[];
   let rest = buffer.slice(start);
 
   /* No punctuation in sight and the buffer is getting long: cut at the last
-     comma or space so something gets spoken rather than nothing. */
+     clause or space so first audio arrives immediately rather than waiting. */
   if (!flush && rest.length > FORCE_SPLIT_AT) {
     const head = rest.slice(0, FORCE_SPLIT_AT);
-    const cut = Math.max(head.lastIndexOf(', '), head.lastIndexOf('; '), head.lastIndexOf(' '));
-    if (cut > 40) {
+    const cut = Math.max(head.lastIndexOf(', '), head.lastIndexOf('; '), head.lastIndexOf(' — '), head.lastIndexOf(' '));
+    if (cut > 28) {
       ready.push(rest.slice(0, cut + 1).trim());
       rest = rest.slice(cut + 1);
     }
@@ -291,6 +292,16 @@ export class VoiceOutput {
   get speaking() { return this.speakingFlag; }
   /** How much audio is still scheduled — lets a caller wait out the tail. */
   get queuedSeconds() { return this.sink.queuedSeconds; }
+
+  setVoice(voice?: string): void {
+    this.opts.voice = voice || undefined;
+  }
+
+  setSpeed(speed?: number): void {
+    if (typeof speed === 'number' && Number.isFinite(speed)) {
+      this.opts.speed = Math.max(0.7, Math.min(1.6, speed));
+    }
+  }
 
   private setSpeaking(next: boolean) {
     if (this.speakingFlag === next) return;
@@ -464,7 +475,8 @@ export class VoiceOutput {
     } catch (e) {
       if ((e as Error).name === 'AbortError' || this.generation !== mine) return;
       if (!receivedAudio && typeof window.speechSynthesis !== 'undefined') {
-        this.opts.onError?.(new Error('Using the system voice while the speech engine is unavailable.'));
+        const reason = (e as Error)?.message || 'unavailable';
+        this.opts.onError?.(new Error(`Kokoro TTS unavailable (${reason}); falling back to system voice.`));
         // Let previously queued model audio finish before the system voice
         // begins; the two playback engines cannot share an audio schedule.
         if (this.sink.queuedSeconds > 0) await new Promise<void>(resolve => {

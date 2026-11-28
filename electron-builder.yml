@@ -1,0 +1,32 @@
+appId: com.sakhi.desktop
+productName: Sakhi
+directories:
+  app: .release-app
+  output: release
+asar: false
+npmRebuild: false
+files:
+  - '**/*'
+  - '!**/*.map'
+  - '!**/*.tmp*'
+  - '!**/.cache/**'
+  - '!server/**/*'
+extraResources:
+  - from: .release-app/server
+    to: app/server
+    filter:
+      - '**/*'
+      - '!**/*.tmp*'
+      - '!**/.cache/**'
+win:
+  target:
+    - target: nsis
+      arch: [x64]
+  signAndEditExecutable: false
+artifactName: Sakhi-Setup-${version}-${arch}.${ext}
+nsis:
+  oneClick: false
+  perMachine: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true

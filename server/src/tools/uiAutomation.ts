@@ -27,7 +27,7 @@ const IS_WIN = process.platform === 'win32';
 const lit = (s: string) => `'${String(s).replace(/'/g, "''")}'`;
 
 /** Shared prologue: find the app's main window and wake its accessibility tree. */
-function prologue(app: string): string {
+function prologue(app: string, foregroundPid?: number): string {
   return `
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName UIAutomationClient, UIAutomationTypes
@@ -36,6 +36,9 @@ using System;
 using System.Text;
 using System.Runtime.InteropServices;
 public class SkUia {
+  [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
+  [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h, out uint pid);
+  public static uint ForegroundPid() { uint pid; GetWindowThreadProcessId(GetForegroundWindow(), out pid); return pid; }
   public delegate bool EnumProc(IntPtr h, IntPtr l);
   [DllImport("user32.dll")] public static extern bool EnumChildWindows(IntPtr p, EnumProc cb, IntPtr l);
   [DllImport("user32.dll")] public static extern int GetClassName(IntPtr h, StringBuilder s, int n);
@@ -67,6 +70,7 @@ $app = ${lit(app)}
 $proc = Get-Process | Where-Object { $_.MainWindowHandle -ne 0 -and ($_.ProcessName -like "*$app*" -or $_.MainWindowTitle -like "*$app*") } | Select-Object -First 1
 if (-not $proc) { @{ ok = $false; error = "no open window for $app" } | ConvertTo-Json -Compress; exit }
 $h = $proc.MainWindowHandle
+${foregroundPid === undefined ? '' : `if ([SkUia]::ForegroundPid() -ne ${foregroundPid}) { throw 'Foreground application changed' }; $h = [SkUia]::GetForegroundWindow()`}
 $woke = [SkUia]::Wake($h)
 if ($woke -gt 0) { Start-Sleep -Milliseconds 450 }
 $root = [System.Windows.Automation.AutomationElement]::FromHandle($h)
@@ -86,11 +90,11 @@ while ($woke -gt 0 -and $all.Count -ne $prev -and $tries -lt 4) {
 `;
 }
 
-async function runPs(script: string, timeout = 20_000): Promise<any> {
+async function runPs(script: string, timeout = 20_000, signal?: AbortSignal): Promise<any> {
   const { stdout } = await execFileAsync(
     'powershell.exe',
     ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-Command', script],
-    { windowsHide: true, timeout, maxBuffer: 8 * 1024 * 1024 }
+    { windowsHide: true, timeout, signal, maxBuffer: 8 * 1024 * 1024 }
   );
   const line = stdout.trim().split(/\r?\n/).filter(Boolean).pop() ?? '';
   try { return JSON.parse(line); } catch { return { ok: false, error: line.slice(0, 300) || 'no output' }; }
@@ -111,21 +115,23 @@ async function ensureApp(app: string): Promise<{ ok: boolean; error?: string }> 
 export interface UiElement { name: string; type: string }
 
 /** What can be clicked or typed into in an app — for the model to look before acting. */
-export async function listElements(app: string, opts: { focus?: boolean } = {}): Promise<{ ok: boolean; elements?: UiElement[]; error?: string }> {
+export async function listElements(app: string, opts: { focus?: boolean; foregroundPid?: number; signal?: AbortSignal; includeText?: boolean } = {}): Promise<{ ok: boolean; elements?: UiElement[]; error?: string }> {
+  if (opts.foregroundPid !== undefined && (!Number.isInteger(opts.foregroundPid) || opts.foregroundPid <= 0)) return { ok: false, error: 'Invalid foreground process.' };
   if (!IS_WIN) return { ok: false, error: 'In-app control is available on Windows only.' };
   if (opts.focus !== false) {
     const opened = await ensureApp(app);
     if (!opened.ok) return { ok: false, error: opened.error };
   }
-  const script = prologue(app) + `
+  const script = prologue(app, opts.foregroundPid) + `
 $want = @('Button','Hyperlink','ListItem','MenuItem','TabItem','TreeItem','Edit','Document','CheckBox','ComboBox','RadioButton')
+${opts.includeText ? "$want += 'Text'" : ''}
 $seen = @{}
 $out = New-Object System.Collections.ArrayList
 foreach ($e in $all) {
   try {
     $n = $e.Current.Name
     $t = $e.Current.ControlType.ProgrammaticName -replace 'ControlType.', ''
-    if (-not $n -or $n.Length -gt 80 -or $e.Current.IsOffscreen) { continue }
+    if (-not $n -or $n.Length -gt ${opts.includeText ? 2000 : 80} -or $e.Current.IsOffscreen) { continue }
     if ($want -notcontains $t) { continue }
     $k = "$t|$n"
     if ($seen.ContainsKey($k)) { continue }
@@ -136,7 +142,7 @@ foreach ($e in $all) {
 }
 @{ ok = $true; elements = $out } | ConvertTo-Json -Compress -Depth 4
 `;
-  return runPs(script);
+  return runPs(script, 20_000, opts.signal);
 }
 
 /**
@@ -246,4 +252,23 @@ try { $best.SetFocus() } catch {
     await sendKey('enter');
   }
   return { ok: true, field: found.field || 'text box' };
+}
+
+/**
+ * Presses one button, found by its exact name, in the window in front — and
+ * only if exactly one enabled, visible button has that name. For the autopilot
+ * (remote/autopilot.ts), which calls it only after the gateway allowed this
+ * exact press. No fuzzy matching, no coordinates.
+ */
+export async function invokeExact(app: string, foregroundPid: number, name: string, signal?: AbortSignal): Promise<{ ok: boolean; error?: string }> {
+  if (!IS_WIN) return { ok: false, error: 'In-app control is available on Windows only.' };
+  if (!Number.isInteger(foregroundPid) || foregroundPid <= 0) return { ok: false, error: 'Invalid foreground process.' };
+  const script = prologue(app, foregroundPid) + `
+$target = ${lit(name)}
+$hits = @($all | Where-Object { try { (-not $_.Current.IsOffscreen) -and $_.Current.IsEnabled -and ($_.Current.Name -ceq $target) -and ($_.Current.ControlType.ProgrammaticName -match 'Button') } catch { $false } })
+if ($hits.Count -ne 1) { @{ ok = $false; error = "$($hits.Count) buttons have exactly that name" } | ConvertTo-Json -Compress; exit }
+try { $hits[0].GetCurrentPattern([System.Windows.Automation.InvokePattern]::Pattern).Invoke(); @{ ok = $true } | ConvertTo-Json -Compress }
+catch { @{ ok = $false; error = 'the button cannot be invoked' } | ConvertTo-Json -Compress }
+`;
+  return runPs(script, 15_000, signal);
 }

@@ -56,7 +56,7 @@ function useAct(refresh: () => Promise<void> | void) {
 
 /* ─── OVERVIEW ──────────────────────────────────────────────────────── */
 
-function Overview({ status, refresh, go, onOpenLogs }: { status: TrustStatus; refresh: () => Promise<void>; go: (t: Tab) => void; onOpenLogs?: () => void }) {
+function Overview({ status, refresh, go, onOpenLogs, hidePin }: { status: TrustStatus; refresh: () => Promise<void>; go: (t: Tab) => void; onOpenLogs?: () => void; hidePin?: boolean }) {
   const { busy, error, act } = useAct(refresh);
   const copy = STATE_COPY[status.state];
   const ownerCards = (status.approvals ?? []).filter((a) => a.ownerAuth);
@@ -68,7 +68,7 @@ function Overview({ status, refresh, go, onOpenLogs }: { status: TrustStatus; re
         <p>{copy.line}</p>
         {status.storage === 'unavailable' && <p className="sec-error">Sakhi cannot read its protected PIN storage. Nothing can be verified until it is restored.</p>}
         <div className="sec-actions">
-          {!status.protection && <button type="button" className="sec-btn sec-btn--primary sec-btn--sm" onClick={() => go('voice')}><Lock size={13} /> Set up a PIN</button>}
+          {!status.protection && !hidePin && <button type="button" className="sec-btn sec-btn--primary sec-btn--sm" onClick={() => go('voice')}><Lock size={13} /> Set up a PIN</button>}
           {status.protection && !status.locked && (
             <button type="button" className="sec-btn sec-btn--ghost sec-btn--sm" disabled={busy} onClick={() => act(() => trustApi.lock())}><Lock size={13} /> Lock Sakhi now</button>
           )}
@@ -822,15 +822,16 @@ function Away() {
 
 /* ─── THE PANEL ─────────────────────────────────────────────────────── */
 
-export function SecurityPanel({ inline, onClose, onOpenLogs, initialTab = 'overview' }: { inline?: boolean; onClose?: () => void; onOpenLogs?: () => void; initialTab?: Tab }) {
+/** `hidePin`: the PIN is managed by the panel above this one (Settings → Privacy & Security). */
+export function SecurityPanel({ inline, onClose, onOpenLogs, initialTab = 'overview', hidePin }: { inline?: boolean; onClose?: () => void; onOpenLogs?: () => void; initialTab?: Tab; hidePin?: boolean }) {
   const { status, refresh, error } = useTrust();
   const [tab, setTab] = useState<Tab>(initialTab);
   const copy = STATE_COPY[status?.state ?? 'UNPROTECTED'];
   const attention = (status?.pending.length ?? 0) + (status?.approvals ?? []).filter((a) => a.ownerAuth).length;
 
   const tabs = useMemo(() => ([
-    ['overview', 'Overview', ShieldCheck], ['voice', 'Voice & PIN', Mic], ['guest', 'Guest', Users], ['rules', 'Rules', Sparkles], ['away', 'While you’re away', Clock],
-  ] as const), []);
+    ['overview', 'Overview', ShieldCheck], ['voice', hidePin ? 'Voice' : 'Voice & PIN', Mic], ['guest', 'Guest', Users], ['rules', 'Rules', Sparkles], ['away', 'While you’re away', Clock],
+  ] as const), [hidePin]);
 
   return (
     <div className={`sec-center sk-glass ${inline ? 'is-inline' : ''}`} role={inline ? undefined : 'dialog'} aria-modal={inline ? undefined : true} aria-label="Security">
@@ -854,8 +855,8 @@ export function SecurityPanel({ inline, onClose, onOpenLogs, initialTab = 'overv
 
       <div className="sec-body">
         {!status ? <div className="sec-empty">{error ?? 'Loading…'}</div>
-          : tab === 'overview' ? <Overview status={status} refresh={refresh} go={setTab} onOpenLogs={onOpenLogs} />
-          : tab === 'voice' ? <><PinCard status={status} refresh={refresh} /><VoiceCard status={status} refresh={refresh} /></>
+          : tab === 'overview' ? <Overview status={status} refresh={refresh} go={setTab} onOpenLogs={onOpenLogs} hidePin={hidePin} />
+          : tab === 'voice' ? <>{!hidePin && <PinCard status={status} refresh={refresh} />}<VoiceCard status={status} refresh={refresh} /></>
           : tab === 'guest' ? <Guest status={status} refresh={refresh} />
           : tab === 'rules' ? <Rules status={status} />
           : <Away />}

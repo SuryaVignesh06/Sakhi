@@ -4,7 +4,7 @@ import {
   FolderOpen, StickyNote, CalendarDays, ArrowLeft, X, ShieldAlert, HardDrive, MonitorPlay, Bell,
   ScreenShare,
 } from 'lucide-react';
-import { connect, clearToken, storedIdentity, type Note, type Project, type Task } from '../connect/api';
+import { connect, clearToken, storedIdentity, storedToken, type Note, type Project, type Task } from '../connect/api';
 import { useWorkspace, isPaired } from '../connect/useWorkspace';
 import { useCommand } from './useCommand';
 import { useMobileVoice, voiceUnavailableReason } from './useMobileVoice';
@@ -14,18 +14,26 @@ import PairScreen from './PairScreen';
 import FilesTab from './FilesTab';
 import WindowsCard from './WindowsCard';
 import { SecurityCard } from './SecurityCard';
+import AccessRequestCard from './AccessRequestCard';
+import { ApprovalNotice, SakhiLockNotice, type WaitingApproval } from './LaptopNotices';
+import { armNotifications, clearNotification, postNotification, takePairLink } from './nativeSession';
+import { readPairingLink } from './QrScan';
+import { findDesktop, originsFor, rememberOrigins } from '../connect/rediscover';
 import { isPackaged, storedPin } from '../connect/host';
 import { installSecureFetch } from '../connect/secure/channel';
 
 /* Before anything is fetched: in the installed app every request to the
    paired computer goes through the encrypted channel, and a plain-HTTP
-   request to any other machine on the network is refused outright. */
-if (isPackaged()) installSecureFetch(storedPin);
+   request to any other machine on the network is refused outright.
+   main.tsx has already done this by the time the app loads; it is repeated
+   here so the phone client is safe however it comes to be mounted. */
+if (isPackaged()) installSecureFetch(storedPin, storedToken);
 import { PinHost } from '../security/PinPrompt';
 import ScreenTab from './ScreenTab';
 import MobileIsland from './MobileIsland';
 import { allowPhoneFiles, answerFilesRequest } from './phoneFiles';
 import MobileCalendar from './MobileCalendar';
+import { ActivityCard, LaptopGlance } from './ActivityCard';
 import { usePhoneMirror } from './usePhoneMirror';
 import logoUrl from '../logo.png';
 import './mobile.css';
@@ -74,6 +82,10 @@ export function MobileApp() {
   const [tab, setTab] = useState<Tab>('home');
   const [ringBanner, setRingBanner] = useState<string | null>(null);
   const [alertBanner, setAlertBanner] = useState<string | null>(null);
+  const [securityAlert, setSecurityAlert] = useState<{ title: string; message: string; at: string; asking?: boolean } | null>(null);
+  const [approval, setApproval] = useState<WaitingApproval | null>(null);
+  /* True while the phone is searching the network for a laptop that stopped answering. */
+  const [looking, setLooking] = useState(false);
   const myIdentity = useMemo(() => storedIdentity(), []);
 
   /**
@@ -90,9 +102,70 @@ export function MobileApp() {
   const ws = useWorkspace({ enabled: paired });
   useEffect(() => {
     if (!paired) return;
-    connect.me().catch((e: { status?: number }) => {
+    connect.me().then((r) => {
+      /* Every address the laptop has right now is one it may be found at later. */
+      const here = storedPin()?.origin;
+      rememberOrigins([...(here ? [here] : []), ...originsFor(r.addresses)]);
+    }).catch((e: { status?: number }) => {
       if (e?.status === 401) { clearToken(); setPaired(false); }
     });
+    /* Asked once the phone is paired: Android's permission to notify, and a
+       link that stays up while the app is in the background, so a question
+       waiting on the laptop reaches the notification shade. */
+    void armNotifications(true);
+  }, [paired]);
+
+  /* The laptop stopped answering: look for it. It has usually moved — another
+     wifi, this phone's hotspot, a new address from the same router — and is
+     found by the key pinned at pairing (connect/rediscover.ts), so nothing
+     has to be scanned again. Found somewhere new, the app reloads onto it. */
+  useEffect(() => {
+    if (!paired || !isPackaged() || ws.connection === 'online') { setLooking(false); return; }
+    let stopped = false;
+    let attempt = 0;
+    let timer: ReturnType<typeof setTimeout>;
+    const look = async () => {
+      if (stopped) return;
+      if (document.visibilityState === 'visible') {
+        setLooking(true);
+        const before = storedPin()?.origin;
+        const found = await findDesktop({ scan: true }).catch(() => null);
+        if (stopped) return;
+        setLooking(false);
+        if (found && found !== before) { window.location.reload(); return; }
+        if (found) void ws.refresh();
+      }
+      timer = setTimeout(() => void look(), attempt++ < 3 ? 4000 : 20_000);
+    };
+    timer = setTimeout(() => void look(), 2500);
+    return () => { stopped = true; clearTimeout(timer); setLooking(false); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [paired, ws.connection]);
+
+  /* The laptop's QR, scanned by a phone that is already paired with it: no
+     second pairing — the code just says where the laptop is now. A code from
+     a different computer is not followed; this phone is paired with one. */
+  useEffect(() => {
+    if (!paired || !isPackaged()) return;
+    let alive = true;
+    const take = async () => {
+      const text = await takePairLink();
+      const link = text ? readPairingLink(text) : null;
+      const pin = storedPin();
+      if (!alive || !link || !pin) return;
+      if (link.key !== pin.key) {
+        setAlertBanner('That code is from a different computer. To pair with it, disconnect this phone first (Laptop → Disconnect).');
+        setTimeout(() => setAlertBanner(null), 9000);
+        return;
+      }
+      rememberOrigins(link.origins);
+      const found = await findDesktop({ scan: false }).catch(() => null);
+      if (alive && found && found !== pin.origin) window.location.reload();
+    };
+    void take();
+    const again = () => { void take(); };
+    window.addEventListener('sakhiPairLink', again);
+    return () => { alive = false; window.removeEventListener('sakhiPairLink', again); };
   }, [paired]);
 
   /* The laptop browsing this phone's files: answered here, with the phone's
@@ -106,15 +179,49 @@ export function MobileApp() {
       const data = custom.detail;
       if (!data) return;
       if (data.deviceId && myIdentity?.id && data.deviceId !== myIdentity.id) return;
+      /* With the app in the background the banner is not seen; the phone's own notification is. */
+      const away = (id: string, title: string, text: string) => { if (document.visibilityState !== 'visible') void postNotification({ id, title, text, urgent: true }); };
 
       if (data.command === 'files.request') {
         void answerFilesRequest(data.payload, () => setFilesAsk(true));
+      } else if (data.command === 'alert' && data.payload?.kind === 'approval') {
+        const p = data.payload;
+        const next: WaitingApproval = {
+          id: String(p.id), title: String(p.title || 'Sakhi is waiting for your approval'),
+          message: String(p.message || 'Something on your laptop is waiting for a yes or a no.'),
+          canApprove: p.canApprove === true, actionId: typeof p.actionId === 'string' ? p.actionId : undefined,
+        };
+        setApproval(next);
+        try { navigator.vibrate?.([200, 100, 200]); } catch { /* no vibration here */ }
+        away(`approval:${next.id}`, next.title, next.message);
+      } else if (data.command === 'alert' && data.payload?.kind === 'approval-resolved') {
+        const id = String(data.payload.id);
+        setApproval((a) => (a?.id === id ? null : a));
+        void clearNotification(`approval:${id}`);
       } else if (data.command === 'ring') {
         playRingAudio();
         setRingBanner(data.payload?.message || 'Laptop is ringing this device');
+        away('ring', 'Your laptop is ringing this phone', String(data.payload?.message || 'Open Sakhi to stop it.'));
+      } else if (data.command === 'alert' && data.payload?.kind === 'access-request') {
+        /* The card that answers it is on every tab (AccessRequestCard); this only makes it appear now. */
+        window.dispatchEvent(new Event('sakhi:access-request'));
+        try { navigator.vibrate?.([240, 120, 240]); } catch { /* no vibration here */ }
+        away(`access:${String(data.payload.requestId ?? '')}`, String(data.payload.title || 'Your laptop is asking to be unlocked'), String(data.payload.message || 'Open Sakhi to answer.'));
+      } else if (data.command === 'alert' && data.payload?.kind === 'wrong-pin') {
+        /* Not a passing notice: it stays until it is read, and the phone buzzes. */
+        const asking = data.payload.kind === 'access-request';
+        setSecurityAlert({
+          title: String(data.payload.title || (asking ? 'Someone is asking for access to your laptop' : 'Wrong Sakhi PIN on your laptop')),
+          message: String(data.payload.message || (asking ? 'Approve or deny it under Security.' : 'Someone entered a wrong PIN on your laptop.')),
+          at: typeof data.payload.at === 'string' ? data.payload.at : new Date().toISOString(),
+          asking,
+        });
+        try { navigator.vibrate?.([240, 120, 240]); } catch { /* no vibration here */ }
+        away('wrong-pin', String(data.payload.title || 'Wrong Sakhi PIN on your laptop'), String(data.payload.message || 'Someone entered a wrong PIN on your laptop.'));
       } else if (data.command === 'alert') {
         setAlertBanner(data.payload?.message || 'Notification from laptop');
         setTimeout(() => setAlertBanner(null), 6000);
+        away('alert', 'Sakhi', String(data.payload?.message || 'Notification from your laptop'));
       } else if (data.command === 'clipboard' && data.payload?.text) {
         try { navigator.clipboard.writeText(String(data.payload.text)); } catch {}
       }
@@ -135,7 +242,24 @@ export function MobileApp() {
 
   return (
     <div className="mb-root">
-      <MobileIsland ws={ws} paired notice={ringBanner || alertBanner} dismissNotice={() => { setRingBanner(null); setAlertBanner(null); }} activity={islandActivity} />
+      <MobileIsland ws={ws} paired notice={ringBanner || alertBanner || securityAlert?.title || null} dismissNotice={() => { setRingBanner(null); setAlertBanner(null); }} activity={islandActivity} />
+      <div className="mb-notices">
+        {securityAlert ? (
+          <div className="mb-security-alert" role="alert">
+            <span className="mb-security-alert-icon" aria-hidden="true">!</span>
+            <div>
+              <b>{securityAlert.title}</b>
+              <p>{securityAlert.message}</p>
+              <small>{new Date(securityAlert.at).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })} · {securityAlert.asking ? 'The laptop stays locked until you answer under Security.' : 'If this was not you, lock Sakhi from Security.'}</small>
+            </div>
+            <button type="button" onClick={() => setSecurityAlert(null)} aria-label="Dismiss security alert">Got it</button>
+          </div>
+        ) : null}
+        <AccessRequestCard />
+        {approval
+          ? <ApprovalNotice approval={approval} onDone={() => { void clearNotification(`approval:${approval.id}`); setApproval(null); }} />
+          : <SakhiLockNotice enabled={ws.connection === 'online'} />}
+      </div>
       {/* Never silent. A phone that is being watched says so on its own
           screen, for as long as it is — and the stop is on the phone,
           because the person holding it is the one who consented. */}
@@ -166,7 +290,7 @@ export function MobileApp() {
       <PinHost />
 
       <main className="mb-main">
-        {tab === 'home' ? <Home ws={ws} go={setTab} onActivity={setIslandActivity} />
+        {tab === 'home' ? <Home ws={ws} go={setTab} onActivity={setIslandActivity} looking={looking} />
           : tab === 'screen' ? <ScreenTab desktopName={ws.desktop?.name ?? 'Your computer'} />
           : tab === 'calendar' ? <MobileCalendar ws={ws} />
           : tab === 'tasks' ? <TaskList ws={ws} />
@@ -205,7 +329,7 @@ export function MobileApp() {
 
 type Ws = ReturnType<typeof useWorkspace>;
 
-function Home({ ws, go, onActivity }: { ws: Ws; go: (tab: Tab) => void; onActivity: (text: string | null) => void }) {
+function Home({ ws, go, onActivity, looking }: { ws: Ws; go: (tab: Tab) => void; onActivity: (text: string | null) => void; looking: boolean }) {
   const conversationId = useRef<string | undefined>(undefined);
   const { turns, busy, send, answerPermission } = useCommand(conversationId);
   const [draft, setDraft] = useState('');
@@ -246,7 +370,7 @@ function Home({ ws, go, onActivity }: { ws: Ws; go: (tab: Tab) => void; onActivi
         <span className={`mb-conn mb-conn--${ws.connection}`}>
           <span className="mb-conn-dot" aria-hidden="true" />
           {ws.connection === 'online' ? (ws.desktop?.online ? 'Desktop connected' : 'Desktop offline')
-            : ws.connection === 'connecting' ? 'Connecting' : 'Offline'}
+            : looking ? 'Looking for your laptop' : ws.connection === 'connecting' ? 'Connecting' : 'Offline'}
         </span>
       </header>
 
@@ -285,6 +409,10 @@ function Home({ ws, go, onActivity }: { ws: Ws; go: (tab: Tab) => void; onActivi
                 the same thing — something to tell Sakhi — in chip form. */}
             <QuickCommands onPick={(text) => void submit(text)} busy={busy} />
 
+            {/* Is the laptop okay, and is Sakhi busy on it — at a glance. */}
+            <LaptopGlance online={ws.connection === 'online' && !!ws.desktop?.online}
+              busy={ws.liveActions[0]?.title ?? null} onOpen={() => go('laptop')} />
+
             {voice.error ? (
               <div className="mb-notice">
                 <ShieldAlert size={14} strokeWidth={1.5} />
@@ -311,6 +439,9 @@ function Home({ ws, go, onActivity }: { ws: Ws; go: (tab: Tab) => void; onActivi
 
             {/* Today, only when there is something due. The laptop itself,
                 its windows and power live in the Laptop tab. */}
+            {/* What Sakhi has been doing on the laptop, in plain words. */}
+            <ActivityCard online={ws.connection === 'online'} />
+
             {overdue.length + due.length ? (
               <div className="mb-glances">
                 <Glance
@@ -670,6 +801,7 @@ function LaptopTab({ ws, go, onUnpair }: { ws: Ws; go: (tab: Tab) => void; onUnp
       {/* Sakhi's trust state, guest mode, rules and tasks — for a phone the
           desktop has allowed to manage security. */}
       {ws.desktop?.online ? <SecurityCard /> : null}
+      <ActivityCard online={ws.connection === 'online'} full />
       <DevicePanel onUnpair={onUnpair} embedded />
     </div>
   );

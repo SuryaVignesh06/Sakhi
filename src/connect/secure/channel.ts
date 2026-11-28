@@ -35,6 +35,23 @@ export class ChannelError extends Error {
 interface Live extends SessionKeys { seq: number }
 type Fetch = typeof fetch;
 
+/**
+ * The platform's own fetch, taken when this module first loads — before
+ * anything in the app has had a chance to wrap `fetch`.
+ *
+ * The channel must travel on this and nothing else. A wrapper that decorates
+ * requests to the desktop (a session cookie, an Authorization header) would
+ * otherwise decorate the channel's own records too: the device token would
+ * leave the phone outside the ciphertext, and a WebView refuses the reply
+ * anyway — a credentialed request cannot be answered with the listener's
+ * `Access-Control-Allow-Origin: *` — which the app can only report as "the
+ * computer is not reachable".
+ */
+const platformFetch: Fetch | null = typeof globalThis.fetch === 'function' ? globalThis.fetch.bind(globalThis) : null;
+
+/** How every record leaves the phone: no cookie, no HTTP credential, no cached copy. Everything that matters is inside the ciphertext. */
+const WIRE = { credentials: 'omit', cache: 'no-store' } as const;
+
 const FORWARD = ['authorization', 'content-type', 'accept', 'range'];
 const IDENTITY_MESSAGE =
   'This is not the computer this phone was paired with, or its identity was reset. Nothing was sent. Pair again from the computer\'s screen.';
@@ -48,7 +65,7 @@ export class Channel {
 
   constructor(
     readonly pin: Pin,
-    private net: Fetch = globalThis.fetch.bind(globalThis),
+    private net: Fetch = platformFetch ?? globalThis.fetch.bind(globalThis),
     private Socket: typeof WebSocket = globalThis.WebSocket,
   ) {}
 
@@ -62,10 +79,10 @@ export class Channel {
       let res: Response;
       try {
         res = await this.net(`${this.pin.origin}/sc/hello`, {
-          method: 'POST', headers: { 'Content-Type': 'application/json' },
+          ...WIRE, method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ v: 1, e: b64u.enc(E), k: this.pin.key }),
         });
-      } catch { throw new ChannelError('The computer is not reachable. Check that both are on the same wifi.', 'NETWORK'); }
+      } catch (err) { throw new ChannelError(`The computer is not reachable. Check that both are on the same wifi. [${(err as Error)?.message ?? 'no detail'}]`, 'NETWORK'); }
       if (res.status === 409) throw new ChannelError(IDENTITY_MESSAGE, 'IDENTITY');
       if (!res.ok) throw new ChannelError('The computer refused the secure connection.', 'NETWORK');
       const body = (await res.json()) as { f?: string; c?: string };
@@ -96,7 +113,7 @@ export class Channel {
       const s = await this.handshake();
       const req = await this.sealRequest(s, T.REQUEST, { m: method, p: path, h: headers }, body);
       let res: Response;
-      try { res = await this.net(`${this.pin.origin}/sc/call`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: req.bytes as BodyInit, signal }); }
+      try { res = await this.net(`${this.pin.origin}/sc/call`, { ...WIRE, method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: req.bytes as BodyInit, signal }); }
       catch (e) { if ((e as Error).name === 'AbortError') throw e; throw new ChannelError('The computer is not reachable.', 'NETWORK'); }
       if (res.status === 401 && attempt === 0) { this.live = null; continue; }   // the desktop restarted or the session aged out
       if (!res.ok) throw new ChannelError('The computer refused the request.', 'REJECTED');
@@ -131,7 +148,7 @@ export class Channel {
     (async () => {
       const s = await this.handshake();
       const req = await this.sealRequest(s, T.REQUEST, { m: 'GET', p: path, h: headers });
-      const res = await this.net(`${this.pin.origin}/sc/stream`, { method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: req.bytes as BodyInit, signal: abort.signal });
+      const res = await this.net(`${this.pin.origin}/sc/stream`, { ...WIRE, method: 'POST', headers: { 'Content-Type': 'application/octet-stream' }, body: req.bytes as BodyInit, signal: abort.signal });
       if (res.status === 401) { this.live = null; throw new ChannelError('The secure session ended.', 'NETWORK'); }
       if (!res.ok || !res.body) throw new ChannelError('The computer refused the stream.', 'REJECTED');
       const reader = res.body.getReader();
@@ -176,11 +193,24 @@ export class SecureSocket {
   binaryType: 'arraybuffer' | 'blob' = 'arraybuffer';
   onopen: (() => void) | null = null;
   onmessage: ((ev: { data: string | ArrayBuffer }) => void) | null = null;
-  onclose: (() => void) | null = null;
+  private _onclose: (() => void) | null = null;
   onerror: (() => void) | null = null;
   private ws: WebSocket | null = null;
   private s: Live | null = null;
   private out: Promise<unknown> = Promise.resolve();
+  private closeListeners = new Set<() => void>();
+
+  /* Callers treat this as a WebSocket, and a WebSocket can be listened to as
+     well as assigned to: the live screen re-opens itself from a `close`
+     listener. Without this the mirror ran, and then never came back after
+     its first drop. Only `close` is listened for anywhere. */
+  get onclose(): (() => void) | null { return this._onclose; }
+  set onclose(fn: (() => void) | null) { this._onclose = fn; }
+  addEventListener(type: string, fn: () => void) { if (type === 'close') this.closeListeners.add(fn); }
+  removeEventListener(type: string, fn: () => void) { if (type === 'close') this.closeListeners.delete(fn); }
+  private closed() {
+    try { this._onclose?.(); } finally { for (const fn of [...this.closeListeners]) { try { fn(); } catch { /* one listener's fault is not another's */ } } }
+  }
 
   constructor(channel: Channel, path: string, query: Record<string, string>, headers: Record<string, string>, Socket: typeof WebSocket) {
     (async () => {
@@ -202,9 +232,9 @@ export class SecureSocket {
           else if (r.type === T.WS_BINARY) this.onmessage?.({ data: r.plaintext.slice().buffer as ArrayBuffer });
         }).catch(() => this.close());
       };
-      ws.onclose = () => { if (this.readyState !== 3) { this.readyState = 3; this.onclose?.(); } };
+      ws.onclose = () => { if (this.readyState !== 3) { this.readyState = 3; this.closed(); } };
       ws.onerror = () => this.onerror?.();
-    })().catch(() => { this.readyState = 3; this.onerror?.(); this.onclose?.(); });
+    })().catch(() => { this.readyState = 3; this.onerror?.(); this.closed(); });
   }
 
   send(data: string | ArrayBuffer | Uint8Array) {
@@ -219,7 +249,7 @@ export class SecureSocket {
     if (this.readyState === 3) return;
     this.readyState = 3;
     try { this.ws?.close(); } catch { /* already closed */ }
-    this.onclose?.();
+    this.closed();
   }
 }
 
@@ -268,12 +298,10 @@ export class SecureEventSource {
 /* ─── ONE CHANNEL FOR THE APP, AND NO WAY ROUND IT ─────────────────── */
 
 let current: { pin: Pin; channel: Channel } | null = null;
-/** The platform's own fetch, kept from before `installSecureFetch` replaced it: what the channel itself travels on. */
-let nativeFetch: Fetch | null = null;
 
 export function channelFor(pin: Pin): Channel {
   if (!current || current.pin.origin !== pin.origin || current.pin.key !== pin.key) {
-    current = { pin, channel: new Channel(pin, nativeFetch ?? globalThis.fetch.bind(globalThis)) };
+    current = { pin, channel: new Channel(pin) };
   }
   return current.channel;
 }
@@ -287,12 +315,16 @@ const isLoopbackHost = (h: string) => h === 'localhost' || h === '127.0.0.1' || 
  *
  * It replaces `fetch` rather than asking each caller to opt in, so a call
  * site added later cannot quietly talk to the desktop in the clear.
+ *
+ * `getToken` is this phone's device token. A request that does not name the
+ * device itself gets it here — as a header of the request that is encrypted,
+ * never of the record that carries it.
  */
-export function installSecureFetch(getPin: () => Pin | null): void {
+export function installSecureFetch(getPin: () => Pin | null, getToken?: () => string | null): void {
   const w = globalThis as typeof globalThis & { __sakhiSecureFetch?: boolean };
   if (w.__sakhiSecureFetch) return;
   w.__sakhiSecureFetch = true;
-  const native = nativeFetch = globalThis.fetch.bind(globalThis);
+  const native = platformFetch ?? globalThis.fetch.bind(globalThis);
 
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const raw = typeof input === 'string' ? input : input instanceof URL ? input.href : input.url;
@@ -304,7 +336,10 @@ export function installSecureFetch(getPin: () => Pin | null): void {
       const merged: RequestInit = typeof input === 'object' && !(input instanceof URL)
         ? { method: input.method, headers: input.headers, body: init?.body ?? (input.method !== 'GET' && input.method !== 'HEAD' ? await input.clone().arrayBuffer() : undefined), signal: input.signal, ...init }
         : init ?? {};
-      return channelFor(pin).fetch(url.pathname + url.search, merged);
+      const headers = new Headers(merged.headers);
+      const token = getToken?.();
+      if (token && !headers.has('authorization')) headers.set('authorization', `Bearer ${token}`);
+      return channelFor(pin).fetch(url.pathname + url.search, { ...merged, headers });
     }
     /* The channel's own handshake and records travel as plain HTTP — they are ciphertext. Nothing else may. */
     const ownChannel = pin && url.origin === pin.origin && url.pathname.startsWith('/sc/');
@@ -312,6 +347,7 @@ export function installSecureFetch(getPin: () => Pin | null): void {
     if (url.protocol === 'http:' && !isLoopbackHost(url.hostname) && !ownChannel && !keyProbe) {
       throw new TypeError('Blocked: this app does not send unencrypted requests over the network.');
     }
-    return native(input, init);
+    /* Asking a machine on the network for its public key carries nothing of this phone's with it. */
+    return native(input, keyProbe || ownChannel ? { ...init, ...WIRE } : init);
   }) as typeof fetch;
 }

@@ -57,6 +57,20 @@ export default function ModelSelector({
 
   const localKeys = getKeys();
 
+  /* Smart model switching, server-side (providers/autoRoute.ts). */
+  const [smart, setSmart] = useState(true);
+  useEffect(() => {
+    void fetch(`${API_BASE}/api/models/auto-switch`).then((r) => r.json()).then((j) => setSmart(j.on !== false)).catch(() => {});
+  }, []);
+  const toggleSmart = async () => {
+    const next = !smart;
+    setSmart(next);
+    try {
+      const r = await fetch(`${API_BASE}/api/models/auto-switch`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ on: next }) });
+      setSmart((await r.json()).on !== false);
+    } catch { setSmart(!next); }
+  };
+
   useEffect(() => {
     const selected = getSelected();
     if (selected?.provider === 'local') {
@@ -239,7 +253,7 @@ export default function ModelSelector({
           chipColor="var(--bg-active)"
           activeColor="var(--text-1)"
           textColor="var(--text-2)"
-          activeTextColor="var(--bg-base)"
+          activeTextColor="var(--text-on-active, #090a0f)"
         />
 
           <div className="ms-bar">
@@ -340,7 +354,7 @@ export default function ModelSelector({
             chipColor="var(--bg-active)"
             activeColor="var(--text-1)"
             textColor="var(--text-2)"
-            activeTextColor="var(--bg-base)"
+            activeTextColor="var(--text-on-active, #090a0f)"
           />
 
           <div className="ms-list">
@@ -394,6 +408,10 @@ export default function ModelSelector({
 
         <div className="ms-foot">
           <span>{shown.length} of {models.length} models</span>
+          <button type="button" className={`ms-smart ${smart ? 'is-on' : ''}`} onClick={() => void toggleSmart()}
+            title="When a task needs something your model can't do — see the screen, use tools, reason harder — Sakhi uses a better model for that task and tells you.">
+            <span className="ms-smart-dot" aria-hidden="true" />Smart switching {smart ? 'on' : 'off'}
+          </button>
           <span>Esc to close</span>
         </div>
       </div>

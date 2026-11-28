@@ -677,8 +677,16 @@ try {
   $beforePercent = $pattern.Current.VerticalScrollPercent
   if ($p.direction -eq 'top') { $pattern.SetScrollPercent([Windows.Automation.ScrollPattern]::NoScroll, 0) }
   elseif ($p.direction -in @('up','down')) {
-   $amount = if ($p.direction -eq 'up') { [Windows.Automation.ScrollAmount]::LargeDecrement } else { [Windows.Automation.ScrollAmount]::LargeIncrement }
-   $pattern.Scroll([Windows.Automation.ScrollAmount]::NoAmount, $amount)
+   $view = $pattern.Current.VerticalViewSize
+   if ($view -gt 0 -and $view -lt 100) {
+    $fraction = if ($p.amount) { [Math]::Max(0.25, [Math]::Min(1, [double]$p.amount)) } else { 0.75 }
+    $delta = 100 * $view / (100 - $view) * $fraction
+    if ($p.direction -eq 'up') { $delta = -$delta }
+    $pattern.SetScrollPercent([Windows.Automation.ScrollPattern]::NoScroll, [Math]::Max(0, [Math]::Min(100, $beforePercent + $delta)))
+   } else {
+    $amount = if ($p.direction -eq 'up') { [Windows.Automation.ScrollAmount]::LargeDecrement } else { [Windows.Automation.ScrollAmount]::LargeIncrement }
+    $pattern.Scroll([Windows.Automation.ScrollAmount]::NoAmount, $amount)
+   }
   } else { Send-Result @{ ok = $false; error = 'invalid_direction' } }
   $afterPercent = $beforePercent
   for ($retry = 0; $retry -lt 8 -and [Math]::Abs($afterPercent - $beforePercent) -lt 0.01; $retry++) {

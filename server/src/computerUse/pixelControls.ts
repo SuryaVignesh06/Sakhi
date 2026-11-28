@@ -51,6 +51,9 @@ export function pixelFields(pixels: Uint8Array, width: number, height: number, c
   const color = (x: number, y: number) => { const at = (y * width + x) * channels; return [pixels[at], pixels[at + 1], pixels[at + 2]]; };
   for (const line of lines) {
     if (!line.words.length || CONTROL_GLYPH.test(line.text.trim())) continue;
+    // A previously detected field's value is not the label of the next box.
+    if (fields.some(f => line.words.every(w => w.x + w.w / 2 >= f.bounds.x && w.x + w.w / 2 <= f.bounds.x + f.bounds.w
+      && w.y + w.h / 2 >= f.bounds.y && w.y + w.h / 2 <= f.bounds.y + f.bounds.h))) continue;
     const x = Math.min(...line.words.map(w => w.x)), bottom = Math.max(...line.words.map(w => w.y + w.h));
     const left = Math.max(0, Math.floor(x - 24)), right = Math.min(width, Math.ceil(x + 720));
     const top = Math.max(0, Math.floor(bottom - 2)), end = Math.min(height, Math.ceil(bottom + 110));
@@ -83,11 +86,16 @@ export function pixelFields(pixels: Uint8Array, width: number, height: number, c
     }
     if (boxes.length !== 1) continue;
     const bounds = boxes[0];
-    const inside = lines.flatMap(l => l.words).filter(w => w.x >= bounds.x + 2 && w.x + w.w <= bounds.x + bounds.w - 2
+    // Windows OCR may extend a glyph box a few pixels beyond the border.
+    const inside = lines.flatMap(l => l.words).filter(w => w.x >= bounds.x - 4 && w.x + w.w <= bounds.x + bounds.w + 4
       && w.y >= bounds.y + 2 && w.y + w.h <= bounds.y + bounds.h - 2).sort((a, b) => a.y - b.y || a.x - b.x);
     // Centered button captions are not editable values. Unsupported styles
     // retain their native/vision path instead of receiving guessed typing.
     if (inside.length && Math.min(...inside.map(w => w.x)) - bounds.x > Math.max(24, bounds.w * 0.15)) continue;
+    if (inside.length) {
+      const leftText = Math.min(...inside.map(w => w.x)), rightText = Math.max(...inside.map(w => w.x + w.w));
+      if (leftText - bounds.x > 6 && Math.abs((leftText + rightText) / 2 - (bounds.x + bounds.w / 2)) < Math.max(5, bounds.w * 0.05)) continue;
+    }
     const value = inside.map(w => w.text).join(' ');
     fields.push({ type: 'edit', label: line.text, context: line.text, value, bounds });
   }

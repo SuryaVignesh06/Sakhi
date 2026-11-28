@@ -1,4 +1,6 @@
 import fs from 'node:fs';
+import net from 'node:net';
+import { isBlockedAddress } from '../security/netGuard.js';
 import os from 'node:os';
 import path from 'node:path';
 import { securityDir } from './context.js';
@@ -209,7 +211,9 @@ export type UrlVerdict =
   | { kind: 'blocked'; reason: string; rule: string };
 
 function privateHost(host: string): boolean {
-  const h = host.toLowerCase().replace(/^\[|\]$/g, '');
+  /* "localhost." and "127.0.0.1." are the same hosts as without the dot. */
+  const h = host.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
+  if (net.isIP(h)) return isBlockedAddress(h);
   if (h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.local') || h.endsWith('.internal')) return true;
   if (h === '::1' || h === '::' || h.startsWith('fe80:') || h.startsWith('fc') || h.startsWith('fd')) return true;
   if (h.startsWith('::ffff:')) return privateHost(h.slice(7));
@@ -225,7 +229,8 @@ function privateHost(host: string): boolean {
 }
 
 const loopbackHost = (host: string): boolean => {
-  const h = host.toLowerCase().replace(/^\[|\]$/g, '');
+  const h = host.toLowerCase().replace(/^\[|\]$/g, '').replace(/\.+$/, '');
+  if (net.isIP(h) && isBlockedAddress(h) && (/^127\./.test(h) || /^::(ffff:)?(7f|1$)/.test(h))) return true;
   return h === 'localhost' || h.endsWith('.localhost') || h === '::1' || h === '0.0.0.0' || /^127\./.test(h) || h === '::ffff:127.0.0.1';
 };
 

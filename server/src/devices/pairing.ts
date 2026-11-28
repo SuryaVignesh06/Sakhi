@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { db } from '../db/client.js';
-import { WORKSPACE_ID, lanAddresses } from '../workspace/identity.js';
+import { WORKSPACE_ID, lanAddresses, networkFacts } from '../workspace/identity.js';
 import { createDevice } from './registry.js';
 import { DEFAULT_GRANTS, type ScopeGrants } from './permissions.js';
 import { audit } from '../workspace/audit.js';
@@ -44,6 +44,13 @@ export interface PairingView {
   /** The desktop key's fingerprint, shown on screen for a phone that typed the address instead of scanning. */
   fingerprint?: string;
   port?: number;
+  /**
+   * Whether a phone can reach this computer at all right now: `lan` when it is
+   * on a wifi or wired network, `vpn-only` when the only address it has
+   * belongs to a VPN tunnel, `none` when it has no network. `vpn` names a
+   * connected VPN, which commonly stops other devices reaching this one.
+   */
+  network: { reach: 'lan' | 'vpn-only' | 'none'; vpn: string | null };
 }
 
 /**
@@ -76,8 +83,13 @@ let secure: { port: number; key: string; fingerprint: string } | null = null;
 export function setPairingIdentity(v: typeof secure) { secure = v; }
 
 function pairingUrl(code: string): string | null {
-  const ips = lanAddresses();
-  if (!ips.length || !secure) return null;
+  const net = networkFacts();
+  /* Only with a real network address first in the list. A QR that leads with
+     a VPN adapter's address sends the phone's camera to a page that cannot
+     load; no QR, and the reason on screen, is the honest answer until this
+     computer is on a network the phone can join. */
+  if (!net.lan.length || !secure) return null;
+  const ips = [...net.lan, ...net.tunnel];
   /* Not a web link on purpose: it is read by the Sakhi app's own scanner, and
      a phone camera has nothing to open. The key is what lets the app know —
      before it sends the code or anything else — that it is talking to the
@@ -108,6 +120,10 @@ function view(row: {
     addresses: lanAddresses(),
     fingerprint: secure?.fingerprint,
     port: secure?.port,
+    network: (() => {
+      const n = networkFacts();
+      return { reach: n.lan.length ? 'lan' as const : n.tunnel.length ? 'vpn-only' as const : 'none' as const, vpn: n.vpn };
+    })(),
   };
 }
 

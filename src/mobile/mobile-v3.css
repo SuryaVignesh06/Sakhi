@@ -267,3 +267,70 @@
   animation: mb-wait 1.6s ease-in-out infinite;
 }
 @keyframes mb-wait { 50% { transform: scale(1.6); opacity: 0.45; } }
+
+/* ─── The laptop's lock screen asking this phone ─── */
+/* Every notice from the laptop sits in one column, so two at once stack
+   instead of one hiding the other (and its Approve button) underneath. */
+.mb-notices {
+  position: fixed; left: 12px; right: 12px; top: calc(env(safe-area-inset-top, 0px) + 64px); z-index: 81;
+  display: flex; flex-direction: column; gap: 8px;
+  max-height: calc(100dvh - 180px); overflow-y: auto; pointer-events: none;
+}
+.mb-notices > * { pointer-events: auto; }
+.mb-notices .mb-access, .mb-notices .mb-security-alert { position: static; }
+.mb-access {
+  position: fixed; left: 12px; right: 12px; top: calc(env(safe-area-inset-top, 0px) + 64px); z-index: 81;
+  display: flex; align-items: flex-start; gap: 12px; padding: 14px;
+  border-radius: 22px; color: #fff; background: #0b0b10;
+  box-shadow: inset 0 0 0 1px rgba(125, 211, 252, 0.55), 0 18px 40px -16px rgba(0, 0, 0, 0.9);
+}
+.mb-access-icon { flex: none; width: 30px; height: 30px; border-radius: 999px; display: grid; place-items: center; color: #0b0b10; background: #7dd3fc; }
+.mb-access-body { flex: 1; min-width: 0; }
+.mb-access b { display: block; font-size: 14.5px; font-weight: 700; }
+.mb-access p { margin: 3px 0 5px; font-size: 13px; line-height: 1.45; color: rgba(255, 255, 255, 0.86); overflow-wrap: anywhere; }
+.mb-access small { display: block; font-size: 11.5px; line-height: 1.45; color: rgba(255, 255, 255, 0.62); }
+.mb-access-actions { display: flex; gap: 8px; margin-top: 10px; }
+.mb-access-actions button { flex: 1; border: 0; border-radius: 999px; padding: 10px 14px; font: inherit; font-size: 13.5px; font-weight: 700; color: #fff; background: rgba(255, 255, 255, 0.14); }
+.mb-access-actions button.is-yes { color: #0b0b10; background: #fff; }
+.mb-access-actions button:disabled { opacity: 0.4; }
+.mb-access-note { margin: 0; font-weight: 600; }
+
+/* ─── A wrong PIN on the laptop ─── */
+.mb-security-alert {
+  position: fixed; left: 12px; right: 12px; top: calc(env(safe-area-inset-top, 0px) + 64px); z-index: 80;
+  display: flex; align-items: flex-start; gap: 12px; padding: 14px;
+  border-radius: 22px; color: #fff; background: #1a0808;
+  box-shadow: inset 0 0 0 1px rgba(248, 113, 113, 0.6), 0 18px 40px -16px rgba(0, 0, 0, 0.9);
+}
+.mb-security-alert-icon { flex: none; width: 30px; height: 30px; border-radius: 999px; display: grid; place-items: center; font-weight: 800; color: #1a0808; background: #f87171; }
+.mb-security-alert div { flex: 1; min-width: 0; }
+.mb-security-alert b { display: block; font-size: 14.5px; font-weight: 700; }
+.mb-security-alert p { margin: 3px 0 5px; font-size: 13px; line-height: 1.45; color: rgba(255, 255, 255, 0.86); }
+.mb-security-alert small { font-size: 11.5px; color: rgba(255, 255, 255, 0.6); }
+.mb-security-alert button { flex: none; align-self: center; border: 0; border-radius: 999px; padding: 8px 14px; font: inherit; font-size: 12.5px; font-weight: 700; color: #1a0808; background: #fff; }
+
+/* ── Laptop at a glance + What Sakhi did (ActivityCard.tsx) ───────── */
+.mb-root .mb-glance-strip {
+  display: flex; flex-wrap: wrap; gap: 6px; width: 100%; margin: 14px 0 0; padding: 0;
+  border: 0; background: transparent; font: inherit; text-align: left; cursor: pointer;
+}
+.mb-root .mb-gs-item {
+  display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 12px; border-radius: 999px;
+  border: 1px solid var(--wg-edge, rgba(255, 255, 255, 0.12)); background: var(--wg-fill, rgba(255, 255, 255, 0.04));
+  font-size: 12.5px; color: var(--text-2, #c0c0c8); white-space: nowrap; max-width: 100%; overflow: hidden; text-overflow: ellipsis;
+}
+.mb-root .mb-gs-item.is-on svg { color: #6fcf8f; }
+.mb-root .mb-gs-item.is-off { color: var(--text-3, #8a8a92); }
+.mb-root .mb-gs-item.is-busy { color: var(--text-1, #fff); }
+.mb-root .mb-gs-pulse { width: 7px; height: 7px; border-radius: 50%; background: #7fb2f0; animation: mb-gs-pulse 1.4s ease-in-out infinite; }
+@keyframes mb-gs-pulse { 0%, 100% { opacity: 0.35; } 50% { opacity: 1; } }
+.mb-root .mb-activity-head { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
+.mb-root .mb-activity-sum { font-size: 12px; color: var(--text-3, #8a8a92); margin-right: 4px; }
+.mb-root .mb-activity .pa-row-btn { padding: 10px 12px; grid-template-columns: 30px minmax(0, 1fr); }
+.mb-root .mb-activity .pa-icon { width: 30px; height: 30px; }
+.mb-root .mb-activity .pa-tone { grid-column: 2; justify-self: start; height: 22px; }
+.mb-root .mb-activity-note { margin: 10px 4px 0; font-size: 12px; line-height: 1.45; color: var(--text-3, #8a8a92); }
+.mb-root .mb-activity-more {
+  display: block; margin: 10px auto 0; padding: 8px 16px; border-radius: 999px; font: inherit; font-size: 13px;
+  border: 1px solid var(--wg-edge, rgba(255, 255, 255, 0.12)); background: transparent; color: var(--text-2, #c0c0c8); cursor: pointer;
+}

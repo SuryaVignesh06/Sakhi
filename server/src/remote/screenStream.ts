@@ -44,6 +44,10 @@ const STILL_QUALITY = 80;
 
 interface Viewer {
   authorize: () => Promise<boolean>;
+  /** Asked before every input batch: the gateway's control window (screenInput.ts). */
+  authorizeInput: () => Promise<boolean>;
+  /** The phone watching, for judging its presses. Null: the desktop itself. */
+  deviceId: string | null;
   ws: WebSocket;
   width: number;
   /** Frames sent and frames drawn. */
@@ -75,13 +79,13 @@ class ScreenStream {
   private wss = new WebSocketServer({ noServer: true, maxPayload: 256 * 1024 });
 
   /** Takes over an upgrade already authorised by the caller. */
-  upgrade(req: IncomingMessage, socket: Duplex, head: Buffer, authorize: () => Promise<boolean>) {
+  upgrade(req: IncomingMessage, socket: Duplex, head: Buffer, authorize: () => Promise<boolean>, authorizeInput: () => Promise<boolean>, deviceId: string | null) {
     const width = clampWidth(new URL(req.url ?? '/', 'http://localhost').searchParams.get('w'));
-    this.wss.handleUpgrade(req, socket, head, (ws) => this.add(ws, width, authorize));
+    this.wss.handleUpgrade(req, socket, head, (ws) => this.add(ws, width, authorize, authorizeInput, deviceId));
   }
 
-  private add(ws: WebSocket, width: number, authorize: () => Promise<boolean>) {
-    const v: Viewer = { ws, width, authorize, sent: 0, drawn: 0, stale: true };
+  private add(ws: WebSocket, width: number, authorize: () => Promise<boolean>, authorizeInput: () => Promise<boolean>, deviceId: string | null) {
+    const v: Viewer = { ws, width, authorize, authorizeInput, deviceId, sent: 0, drawn: 0, stale: true };
     this.viewers.add(v);
     ws.on('message', (data: RawData, binary: boolean) => { if (!binary) this.onMessage(v, data.toString()); });
     ws.on('close', () => { this.viewers.delete(v); this.poke(); });
@@ -100,9 +104,9 @@ class ScreenStream {
       const w = clampWidth(m.w);
       if (w !== v.width) { v.width = w; v.stale = true; this.poke(); }
     } else if (m.t === 'input' && Array.isArray(m.events)) {
-      void v.authorize().then(allowed => {
-        if (!allowed) { v.ws.close(1008, 'Permission revoked'); return false; }
-        return applyScreenInput(m.events!.slice(0, 200));
+      void Promise.all([v.authorize(), v.authorizeInput()]).then(([allowed, gated]) => {
+        if (!allowed || !gated) { v.ws.close(1008, 'Permission revoked'); return false; }
+        return applyScreenInput(m.events!.slice(0, 200), { deviceId: v.deviceId });
       }).then(async (clicked) => {
         if (!clicked) return;
         await new Promise((r) => setTimeout(r, 180));

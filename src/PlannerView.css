@@ -677,7 +677,7 @@
   border-radius: 10px;
   font-size: 13.5px;
   font-weight: 500;
-  color: #FFFFFF;
+  color: var(--text-on-accent, #050508);
   background: var(--accent);
   transition: background 140ms var(--ease), opacity 140ms var(--ease);
 }

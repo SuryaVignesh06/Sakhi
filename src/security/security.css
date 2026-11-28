@@ -146,21 +146,57 @@
 .sec-chip.is-off i { background: var(--g-ink-3); }
 @keyframes sec-blink { 50% { opacity: 0.25; } }
 
+/* The node's box is exactly what layout() measures — sphere at the top, name
+   under it, no padding — so each line meets the sphere at its joint. The
+   hover pill is drawn outside that box and moves nothing. */
 .sec-node {
-  position: absolute; transform: translate(-50%, 0);
+  position: absolute; transform: translate(-50%, 0); isolation: isolate;
   display: flex; flex-direction: column; align-items: center; gap: 5px;
   padding: 0; border: 0; background: transparent; color: inherit; font: inherit; cursor: pointer;
+  transition: left 320ms cubic-bezier(0.2, 0.8, 0.2, 1), top 320ms cubic-bezier(0.2, 0.8, 0.2, 1);
+  animation: sec-node-in 460ms cubic-bezier(0.2, 0.8, 0.2, 1) both;
 }
+.sec-node::before {
+  content: ''; position: absolute; inset: -7px -5px -5px; z-index: -1; border-radius: 18px;
+  background: transparent; transition: background 160ms ease;
+}
+.sec-node:hover::before, .sec-node.is-on::before { background: rgba(255, 255, 255, 0.06); }
+@keyframes sec-node-in { from { opacity: 0; transform: translate(-50%, 8px) scale(0.9); } to { opacity: 1; transform: translate(-50%, 0); } }
+
+/* The agent's profile: its two colours turning slowly inside a lit sphere. */
 .sec-node-dot {
-  width: 44px; height: 44px; border-radius: 999px;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5), inset 0 -6px 12px rgba(0, 0, 0, 0.25), 0 8px 18px -8px rgba(0, 0, 0, 0.9);
+  --c0: #7dd3fc; --c1: #f9a8d4;
+  position: relative; flex: none; width: 44px; height: 44px; border-radius: 999px; overflow: hidden; isolation: isolate;
+  background: radial-gradient(circle at 50% 50%, var(--c1), var(--c0));
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.16), 0 8px 18px -8px rgba(0, 0, 0, 0.9);
   transition: transform 180ms cubic-bezier(0.2, 0.8, 0.2, 1), box-shadow 180ms ease;
 }
-.sec-node:hover .sec-node-dot, .sec-node.is-on .sec-node-dot { transform: translateY(-2px) scale(1.06); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.5), 0 0 0 2px rgba(125, 211, 252, 0.55), 0 10px 22px -8px rgba(0, 0, 0, 0.9); }
+.sec-node-dot::before {
+  content: ''; position: absolute; inset: -30%; z-index: 0;
+  background: conic-gradient(from 0deg, var(--c0), var(--c1), var(--c0), var(--c1), var(--c0));
+  filter: blur(5px);
+  animation: sec-swirl 9s linear infinite; animation-delay: inherit;
+}
+.sec-node-dot::after {
+  content: ''; position: absolute; inset: 0; z-index: 1; border-radius: inherit;
+  background:
+    radial-gradient(circle at 34% 27%, rgba(255, 255, 255, 0.72), rgba(255, 255, 255, 0) 28%),
+    radial-gradient(circle at 50% 56%, rgba(255, 255, 255, 0.3), rgba(255, 255, 255, 0) 52%),
+    radial-gradient(circle at 50% 50%, rgba(0, 0, 0, 0) 56%, rgba(0, 0, 0, 0.38) 100%);
+}
+@keyframes sec-swirl { to { transform: rotate(360deg); } }
+.sec-node:hover .sec-node-dot, .sec-node.is-on .sec-node-dot { transform: translateY(-2px) scale(1.07); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.22), 0 0 0 2px rgba(125, 211, 252, 0.6), 0 10px 22px -8px rgba(0, 0, 0, 0.9); }
 .sec-node.is-paused { opacity: 0.45; }
+.sec-node.is-paused .sec-node-dot::before { animation-play-state: paused; filter: blur(5px) grayscale(0.85); }
+/* Made by you: a small mark on the sphere's shoulder. */
+.sec-node-mine {
+  position: absolute; right: 1px; bottom: 1px; z-index: 2; width: 15px; height: 15px; border-radius: 999px;
+  display: grid; place-items: center; color: #050508; background: #fff; box-shadow: 0 0 0 2px #000;
+}
 .sec-node-name { font-size: 11.5px; font-weight: 650; color: var(--g-ink-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sec-node:hover .sec-node-name { color: var(--g-ink-1); }
 .sec-node--more .sec-node-dot { display: grid; place-items: center; font-size: 12px; font-weight: 700; color: var(--g-ink-2); background: var(--g-hover); box-shadow: inset 0 0 0 1px var(--g-line); }
+.sec-node--more .sec-node-dot::before, .sec-node--more .sec-node-dot::after { content: none; }
 
 .sec-gate {
   position: absolute; transform: translate(-50%, 0);
@@ -175,7 +211,7 @@
 .sec-map-caption { position: absolute; left: 0; right: 0; text-align: center; font-size: 11px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--g-ink-3); pointer-events: none; }
 
 @media (prefers-reduced-motion: reduce) {
-  .sec-flow, .sec-hub-orb::before, .sec-chip.is-warn i { animation: none; }
+  .sec-flow, .sec-hub-orb::before, .sec-chip.is-warn i, .sec-node, .sec-node-dot::before { animation: none; }
 }
 
 /* ─── The Security panel ─── */
@@ -277,16 +313,52 @@ select.sec-field { appearance: none; padding-right: 30px; cursor: pointer; }
 }
 
 /* Light theme: the same panels on white glass. */
-:root[data-theme='light'] .sec-pin, :root[data-theme='light'] .sec-center, :root[data-theme='light'] .sec-map {
+:root[data-theme='light'] .sec-pin, :root[data-theme='light'] .sec-center {
   --g-fill-top: rgba(255, 255, 255, 0.97); --g-fill-bottom: rgba(246, 246, 250, 0.96);
   --g-ink-1: #111114; --g-ink-2: rgba(20, 20, 30, 0.66); --g-ink-3: rgba(20, 20, 30, 0.44);
   --g-hover: rgba(0, 0, 0, 0.05); --g-press: rgba(0, 0, 0, 0.09); --g-line: rgba(0, 0, 0, 0.1);
 }
-:root[data-theme='light'] .sec-line { stroke: rgba(0, 0, 0, 0.14); }
+:root[data-theme='light'] .sec-map.sk-glass,
+:root[data-theme='light'] .sec-map {
+  --g-fill-top: rgba(255, 255, 255, 0.98);
+  --g-fill-bottom: rgba(246, 248, 252, 0.96);
+  --g-ink-1: #0f172a;
+  --g-ink-2: #475569;
+  --g-ink-3: #64748b;
+  --g-hover: rgba(15, 23, 42, 0.05);
+  --g-press: rgba(15, 23, 42, 0.08);
+  --g-line: rgba(15, 23, 42, 0.1);
+  background: #ffffff !important;
+  border: 1px solid rgba(15, 23, 42, 0.12) !important;
+  box-shadow: 0 8px 30px -10px rgba(15, 23, 42, 0.08) !important;
+}
+:root[data-theme='light'] .sec-line { stroke: rgba(15, 23, 42, 0.14); }
+:root[data-theme='light'] .sec-joint { fill: #ffffff; }
+:root[data-theme='light'] .sec-hub-name { color: #0f172a; }
+:root[data-theme='light'] .sec-chip {
+  background: rgba(15, 23, 42, 0.05);
+  box-shadow: inset 0 0 0 1px rgba(15, 23, 42, 0.12);
+  color: #0f172a;
+}
+:root[data-theme='light'] .sec-node-name { color: #334155; }
+:root[data-theme='light'] .sec-node:hover .sec-node-name,
+:root[data-theme='light'] .sec-node.is-on .sec-node-name { color: #0f172a; }
+:root[data-theme='light'] .sec-node::before { background: transparent; }
+:root[data-theme='light'] .sec-node:hover::before,
+:root[data-theme='light'] .sec-node.is-on::before { background: rgba(15, 23, 42, 0.06); }
+:root[data-theme='light'] .sec-gate {
+  background: #ffffff;
+  color: #0f172a;
+  box-shadow: inset 0 0 0 1px rgba(15, 23, 42, 0.12), 0 4px 14px rgba(15, 23, 42, 0.08);
+}
+:root[data-theme='light'] .sec-gate:hover {
+  box-shadow: inset 0 0 0 1px rgba(37, 99, 235, 0.4), 0 6px 18px rgba(15, 23, 42, 0.12);
+}
+:root[data-theme='light'] .sec-gate span { color: #475569; }
+:root[data-theme='light'] .sec-gate span + span::before { color: #94a3b8; }
+:root[data-theme='light'] .sec-map-caption { color: #64748b; }
 :root[data-theme='light'] .sec-card { background: rgba(0, 0, 0, 0.025); }
 :root[data-theme='light'] .sec-field, :root[data-theme='light'] .sec-pin-input, :root[data-theme='light'] .sec-list > li, :root[data-theme='light'] .sec-recovery { background: rgba(0, 0, 0, 0.04); }
-:root[data-theme='light'] .sec-gate { background: rgba(255, 255, 255, 0.9); box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.14); }
-:root[data-theme='light'] .sec-joint { fill: #fff; }
 :root[data-theme='light'] .sec-switch { background: rgba(0, 0, 0, 0.16); }
 
 /* ─── The pill at the top of the window: guest mode, or locked ─── */

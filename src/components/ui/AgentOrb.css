@@ -1,0 +1,31 @@
+/* ElevenLabs UI orb frame: bg-muted ring (p-1) with an inner shadow, around
+   a bg-background well with its own faint inner shadow. */
+.ao-bezel {
+  --ao-muted: var(--bg-elevated, #f1f1f4);
+  --ao-well: var(--bg-base, #ffffff);
+  position: relative; display: inline-block; flex: none; box-sizing: border-box; border-radius: 50%;
+  padding: 4px; background: var(--ao-muted);
+  box-shadow: inset 0 2px 8px rgba(0, 0, 0, 0.1);
+}
+.ao-bezel.is-small { padding: 2px; }
+.ao-bezel.is-fill { position: absolute; inset: 0; }
+.ao-well {
+  position: relative; display: block; width: 100%; height: 100%; overflow: hidden; border-radius: 50%;
+  background: var(--ao-well); box-shadow: inset 0 0 12px rgba(0, 0, 0, 0.05);
+}
+.ao-canvas, .ao-canvas > div, .ao-canvas canvas { position: absolute !important; inset: 0; width: 100% !important; height: 100% !important; display: block; border-radius: 50%; }
+[data-theme='dark'] .ao-bezel, html:not([data-theme]) .ao-bezel { --ao-muted: #1d1d21; --ao-well: #050506; box-shadow: inset 0 2px 8px rgba(0, 0, 0, 0.5); }
+[data-theme='dark'] .ao-well, html:not([data-theme]) .ao-well { box-shadow: inset 0 0 12px rgba(0, 0, 0, 0.3); }
+
+/* The still stand-in: the orb's two colours, softly lit, slowly turning. */
+.ao-still {
+  position: absolute; inset: 0; border-radius: 50%;
+  background:
+    radial-gradient(circle at 30% 26%, rgba(255, 255, 255, 0.85), transparent 38%),
+    radial-gradient(circle at 70% 75%, var(--ao-c2), transparent 62%),
+    radial-gradient(circle at 40% 45%, var(--ao-c1), var(--ao-c2) 85%);
+  filter: saturate(1.05);
+}
+.ao-still.is-thinking, .ao-still.is-talking, .ao-still.is-listening { animation: ao-turn 6s linear infinite; }
+@keyframes ao-turn { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .ao-still { animation: none !important; } }

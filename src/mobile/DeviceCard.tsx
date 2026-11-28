@@ -5,6 +5,7 @@ import {
   Fingerprint, Hash, ScanFace,
 } from 'lucide-react';
 import { connect, ApiError, type PowerOperation, type RemoteAction, type UnlockMethod } from '../connect/api';
+import { approveAsOwner } from './ownerApproval';
 import { biometric } from './biometric';
 import {
   formatBytes, formatUptime, rememberPowerIntent, stateExplanation,
@@ -227,12 +228,20 @@ export function DeviceCard({ desktopId, desktopName, onMirror }: { desktopId: st
     setProblem(null);
     setPending(operation);
     try {
-      /* `confirmed: true` because the confirmation already happened, here, on
-         the device holding the machine's fate. Sending it again through the
-         desktop's high-risk gate would ask the same person the same question
-         twice, on a screen they are not looking at. */
-      const { action } = await connect.runAction(ACTION_FOR[operation], {}, { confirmed: true });
-      const settled = await settle(action);
+      /* The phone asks; it does not approve what it asked for. Switching the
+         computer off or restarting it waits for the owner — the PIN, entered
+         here if this phone may manage security, or a click at the computer. */
+      const { action } = await connect.runAction(ACTION_FOR[operation], {});
+      let settled = await settle(action);
+      if (settled.state === 'waiting_for_permission') {
+        const approved = await approveAsOwner(settled);
+        if (!approved.ok) {
+          if (approved.cancelled) void connect.cancelAction(settled.id).catch(() => {});
+          setProblem(approved.message);
+          return;
+        }
+        settled = await settle(settled);
+      }
 
       if (settled.state === 'failed') {
         setProblem(settled.error ?? 'That did not work.');
@@ -596,7 +605,9 @@ async function settle(action: RemoteAction, timeoutMs = 12_000): Promise<RemoteA
   const deadline = Date.now() + timeoutMs;
   let current = action;
 
-  while (!['completed', 'failed', 'cancelled'].includes(current.state)) {
+  /* Waiting for the owner is somewhere to stop too: the caller asks for the PIN. */
+  const resting = action.state === 'waiting_for_permission' ? ['completed', 'failed', 'cancelled'] : ['completed', 'failed', 'cancelled', 'waiting_for_permission'];
+  while (!resting.includes(current.state)) {
     if (Date.now() > deadline) return current;
     await new Promise((r) => setTimeout(r, 400));
     const { actions } = await connect.actions(5);

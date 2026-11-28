@@ -1,3 +1,4 @@
+import type { PlainLogItem, PlainLogSummary } from '../api';
 import { API_BASE } from '../api';
 import { persistNativeSession } from '../mobile/nativeSession';
 
@@ -122,7 +123,7 @@ async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
        Status 0: there was no response to take a status from. */
     throw new ApiError(
       `Cannot reach the Sakhi backend at ${apiBase()}. ` +
-        `Start it with "npm run dev" in the project folder, then try again. ` +
+        `Check that Sakhi is open on the computer and both are on the same wifi, then scan its QR again. ` +
         `(${(e as Error).message})`,
       0
     );
@@ -219,6 +220,8 @@ export interface PairingSession {
   port?: number;
   hostConfirmed: boolean; clientConfirmed: boolean;
   url: string | null; addresses: string[];
+  /** Whether a phone can reach this computer right now, and the VPN that may be in the way. */
+  network?: { reach: 'lan' | 'vpn-only' | 'none'; vpn: string | null };
 }
 
 export interface CommandOutcome {
@@ -304,6 +307,8 @@ export interface SystemStatus {
   systemReason: string | null;
   power: PowerStatus | null;
   powerReason: string | null;
+  /** Sakhi's own lock on the computer, and whether this phone may open it with the PIN. */
+  sakhi?: { locked: boolean; canUnlock: boolean };
   desktop: { id: string; name: string };
   at: string;
 }
@@ -380,6 +385,9 @@ export interface NowPlaying {
   title?: string; artist?: string; album?: string; app?: string; artwork?: string; sessionId?: string;
   status?: string; position?: number; duration?: number;
   canNext?: boolean; canPrev?: boolean;
+  /** When `position` was true (ms since epoch). */
+  positionAt?: number;
+  canSeek?: boolean;
 }
 
 /* ─── CALLS ───────────────────────────────────────────────────────── */
@@ -536,11 +544,23 @@ export const connect = {
     autonomy: () => get<{ jobs: any[] }>('/security/autonomy'),
     cancelJob: (id: string) => post<{ ok: boolean }>(`/security/autonomy/jobs/${id}/cancel`),
     events: () => get<{ events: { at: string; tool: string; operation: string; who: string; kind: string; decision: string | null; reasonCode: string | null; state: string; message: string; risk: string }[] }>('/security/events?limit=20'),
+    /** Someone at the locked computer asking the administrator to be let in. */
+    accessRequests: () => get<{ requests: { id: string; reason: string; createdAt: number; expiresAt: number; status: 'pending' | 'approved' | 'denied' | 'expired'; decidedBy?: string; grantUntil?: number }[] }>('/security/access-requests'),
+    /** No needs nothing. Yes needs a proof for `access:<id>` from this phone, and the owner's policy allowing it. */
+    answerAccess: (id: string, granted: boolean, proof?: string, minutes?: number) =>
+      post<{ ok: boolean; status: string; grantUntil?: number }>(`/security/access-requests/${encodeURIComponent(id)}`, { granted, proof, minutes }),
   },
+
+  /* the lock screen asking this phone to open the computer */
+  accessRequests: () => get<{ requests: { id: string; reason: string; createdAt: number; expiresAt: number }[]; canApprove: boolean; minutes: number }>('/access-requests'),
+  answerAccessRequest: (id: string, granted: boolean) =>
+    post<{ ok: boolean; status: string; grantUntil?: number }>(`/access-requests/${encodeURIComponent(id)}`, { granted }),
 
   /* devices */
   devices: () => get<{ devices: Device[]; scopes: { id: string; label: string }[] }>('/devices'),
-  me: () => get<{ device: DeviceIdentity; desktop: { id: string; name: string; platform: string; online: boolean } }>('/devices/me'),
+  me: () => get<{ device: DeviceIdentity; desktop: { id: string; name: string; platform: string; online: boolean }; addresses?: string[] }>('/devices/me'),
+  /** Sakhi's own lock on the computer, and whether this phone may open it with the PIN. */
+  lockState: () => get<{ locked: boolean; canUnlock: boolean }>('/lock-state'),
   /** `proof`: from the PIN prompt, when the change is one only the owner may make (handing a phone security controls). */
   setPermissions: (id: string, patchBody: Record<string, boolean>, proof?: string) =>
     post<{ permissions: Record<string, boolean> }>(`/devices/${id}/permissions`, proof ? { ...patchBody, proof } : patchBody),
@@ -676,14 +696,20 @@ export const connect = {
    */
   runAction: (action: string, params: Record<string, unknown> = {}, opts: { confirmed?: boolean } = {}) =>
     post<{ action: RemoteAction }>('/actions', { action, params, confirmed: opts.confirmed === true }),
-  confirmAction: (id: string, granted: boolean) =>
-    post<{ action: RemoteAction }>(`/actions/${id}/confirm`, { granted }),
+  /** A yes from a phone needs `proof`: the owner's PIN, verified for `action:<id>`. See mobile/ownerApproval.ts. */
+  confirmAction: (id: string, granted: boolean, proof?: string) =>
+    post<{ action: RemoteAction }>(`/actions/${id}/confirm`, { granted, ...(proof ? { proof } : {}) }),
   cancelAction: (id: string) => post<{ cancelled: boolean }>(`/actions/${id}/cancel`),
+  action: (id: string) => get<{ action: RemoteAction }>(`/actions/${id}`),
   /** Answers a question an action stopped on; `value` is one of prompt.choices[].id. */
   answerAction: (id: string, value: string) =>
     post<{ action: RemoteAction }>(`/actions/${id}/answer`, { value }),
   /* the user's real browsers and their profiles */
   browserProfiles: () => get<{ profiles: BrowserProfile[] }>('/browser/profiles'),
+
+  /** What Sakhi did on the laptop, in plain words (server gateway/plainLog.ts). */
+  activity: (limit = 40) =>
+    get<{ items: PlainLogItem[]; summary: PlainLogSummary; limited: boolean }>(`/activity?limit=${limit}`),
 
   audit: (limit = 100) =>
     get<{ entries: { id: string; kind: string; summary: string; detail: string | null; deviceName: string | null; at: string }[] }>(

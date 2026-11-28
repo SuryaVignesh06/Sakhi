@@ -45,7 +45,7 @@ html[data-sakhi-glow], html[data-sakhi-glow] body, html[data-sakhi-glow] #root {
   width: 9px;
   height: 9px;
   border-radius: 50%;
-  background: conic-gradient(#5b8cff, #b07cff, #ff7ac8, #40dcff, #5b8cff);
+  background: conic-gradient(var(--sg-color-1), var(--sg-color-2), var(--sg-color-3), var(--sg-color-1));
   animation: sg-spin 1.4s linear infinite, sg-pulse 1.4s ease-in-out infinite;
 }
 @keyframes sg-spin { to { transform: rotate(360deg); } }
@@ -66,12 +66,12 @@ html[data-sakhi-glow], html[data-sakhi-glow] body, html[data-sakhi-glow] #root {
   inset: -3px;
   border-radius: 17px;
   padding: 3px;
-  background: conic-gradient(from var(--sg-a, 0deg), #7dd3fc, #b07cff, #f9a8d4, #ffffff, #7dd3fc);
+  background: conic-gradient(from var(--sg-a, 0deg), var(--sg-color-1), var(--sg-color-2), var(--sg-color-3), var(--sg-color-1));
   -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
   -webkit-mask-composite: xor;
   mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
   mask-composite: exclude;
-  filter: drop-shadow(0 0 10px rgba(176, 124, 255, 0.85));
+  filter: drop-shadow(0 0 10px var(--sg-color-1));
   animation: sg-spot-turn 2.4s linear infinite;
 }
 .sg-spot::after {
@@ -103,3 +103,7 @@ html[data-sakhi-glow], html[data-sakhi-glow] body, html[data-sakhi-glow] #root {
 @keyframes sg-spot-pulse { 0%, 100% { opacity: 0.55; transform: scale(1); } 50% { opacity: 1; transform: scale(1.04); } }
 @keyframes sg-spot-in { from { opacity: 0; transform: scale(1.25); } to { opacity: 1; transform: none; } }
 
+html[data-animations="off"] .sg-root *, html[data-animations="off"] .sg-root *::before, html[data-animations="off"] .sg-root *::after { animation: none !important; transition: none !important; }
+@media (prefers-reduced-motion: reduce) {
+  .sg-root *, .sg-root *::before, .sg-root *::after { animation: none !important; transition: none !important; }
+}

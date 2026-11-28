@@ -53,7 +53,11 @@ const sessionMs = () => {
  * must not come out as "no".
  */
 export function isLocked(): boolean {
-  if (!authStatus().configured) return false;
+  const auth = authStatus();
+  if (!auth.configured) return false;
+  /* PIN storage that is there and cannot be read — or that was deleted on an
+     installation that had a PIN — is "cannot verify the owner": locked. */
+  if (auth.storage === 'unavailable') return true;
   const s = readPlain(STATE_FILE, isLockState);
   if (s.state === 'unavailable') return true;
   return s.state === 'ok' && s.value.locked;

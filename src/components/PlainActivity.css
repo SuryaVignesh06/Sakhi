@@ -1,0 +1,132 @@
+/* Plain-language activity list — desktop Logs page and the phone's home screen. */
+.pa { display: flex; flex-direction: column; gap: 18px; }
+.pa-day-label {
+  margin: 0 0 8px 4px; font-size: 12px; font-weight: 650; letter-spacing: 0.02em;
+  color: var(--text-3, #8a8a92); text-transform: none;
+}
+.pa-list { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: 6px; }
+.pa-row { border-radius: 16px; border: 1px solid var(--wg-edge, rgba(255, 255, 255, 0.08)); background: var(--wg-fill, rgba(255, 255, 255, 0.03)); }
+.pa-row-btn {
+  width: 100%; display: grid; grid-template-columns: 34px minmax(0, 1fr) auto; align-items: center; gap: 12px;
+  padding: 11px 14px; border: 0; background: transparent; color: inherit; font: inherit; text-align: left; border-radius: inherit;
+}
+button.pa-row-btn { cursor: pointer; }
+button.pa-row-btn:hover { background: var(--wg-fill, rgba(255, 255, 255, 0.04)); }
+.pa-icon {
+  width: 34px; height: 34px; border-radius: 12px; display: grid; place-items: center;
+  border: 1px solid var(--wg-edge, rgba(255, 255, 255, 0.1)); color: var(--text-2, #c0c0c8);
+}
+.pa-text { min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.pa-title { font-size: 14px; font-weight: 600; line-height: 1.35; color: var(--text-1, #fff); overflow-wrap: anywhere; }
+.pa-count { margin-left: 8px; font-size: 11.5px; font-weight: 600; color: var(--text-3, #8a8a92); }
+.pa-detail { font-size: 12.5px; line-height: 1.45; color: var(--text-2, #c0c0c8); }
+.pa-meta { font-size: 11.5px; color: var(--text-3, #8a8a92); }
+.pa-tone {
+  display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 10px; border-radius: 999px;
+  font-size: 11.5px; font-weight: 650; white-space: nowrap;
+  border: 1px solid var(--wg-edge, rgba(255, 255, 255, 0.14)); color: var(--text-2, #c0c0c8);
+}
+/* Colour is a hint, never the only signal: every state also has its word and mark. */
+.pa-tone.is-done { color: #6fcf8f; border-color: rgba(111, 207, 143, 0.35); }
+.pa-tone.is-blocked { color: #f08a8a; border-color: rgba(240, 138, 138, 0.4); }
+.pa-tone.is-waiting { color: #7fb2f0; border-color: rgba(127, 178, 240, 0.45); border-style: dashed; }
+.pa-tone.is-failed { color: #f08a8a; border-color: rgba(240, 138, 138, 0.4); border-style: dashed; }
+.pa-tone.is-info { color: var(--text-3, #8a8a92); }
+[data-theme='light'] .pa-tone.is-done { color: #1f8a4c; }
+[data-theme='light'] .pa-tone.is-blocked, [data-theme='light'] .pa-tone.is-failed { color: #b42323; }
+[data-theme='light'] .pa-tone.is-waiting { color: #1d5fb8; }
+.pa-empty { padding: 28px 0; text-align: center; font-size: 13.5px; color: var(--text-3, #8a8a92); }
+
+/* Summary chips above the list on the Logs page. */
+.pa-summary { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-bottom: 18px; }
+.pa-stat {
+  display: flex; flex-direction: column; gap: 2px; padding: 12px 14px; border-radius: 16px; text-align: left; font: inherit;
+  border: 1px solid var(--wg-edge, rgba(255, 255, 255, 0.1)); background: var(--wg-fill, rgba(255, 255, 255, 0.03));
+  color: var(--text-2, #c0c0c8); cursor: pointer;
+}
+.pa-stat b { font-size: 22px; font-weight: 700; color: var(--text-1, #fff); font-variant-numeric: tabular-nums; }
+.pa-stat span { font-size: 12px; }
+.pa-stat.is-on { border-color: var(--text-1, #fff); }
+.pa-lead { margin: 0 0 14px 2px; font-size: 14px; line-height: 1.5; color: var(--text-2, #c0c0c8); }
+
+@media (max-width: 640px) {
+  .pa-summary { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .pa-row-btn { grid-template-columns: 30px minmax(0, 1fr); }
+  .pa-icon { width: 30px; height: 30px; }
+  .pa-tone { grid-column: 2; justify-self: start; }
+}
+
+/* ─── LIGHT MODE REFINEMENTS ───────────────────────────────────────── */
+:root[data-theme='light'] .pa-row {
+  background: #ffffff !important;
+  border: 1px solid rgba(0, 0, 0, 0.08) !important;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04) !important;
+  color: #0f172a !important;
+}
+:root[data-theme='light'] .pa-row-btn:hover {
+  background: rgba(0, 0, 0, 0.02) !important;
+}
+:root[data-theme='light'] .pa-icon {
+  background: rgba(0, 0, 0, 0.03);
+  border-color: rgba(0, 0, 0, 0.08);
+  color: #475569;
+}
+:root[data-theme='light'] .pa-title {
+  color: #0f172a;
+}
+:root[data-theme='light'] .pa-detail {
+  color: #475569;
+}
+:root[data-theme='light'] .pa-meta {
+  color: #64748b;
+}
+:root[data-theme='light'] .pa-day-label {
+  color: #64748b;
+}
+:root[data-theme='light'] .pa-lead {
+  color: #334155;
+}
+:root[data-theme='light'] .pa-stat {
+  background: #ffffff !important;
+  border: 1px solid rgba(0, 0, 0, 0.09) !important;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04) !important;
+  color: #475569 !important;
+}
+:root[data-theme='light'] .pa-stat b {
+  color: #0f172a !important;
+}
+:root[data-theme='light'] .pa-stat.is-on {
+  border-color: #0f172a !important;
+}
+:root[data-theme='light'] .pa-tone {
+  border-color: rgba(0, 0, 0, 0.14);
+  color: #475569;
+}
+
+/* ─── LIQUID GLASS THEME REFINEMENTS ────────────────────────────────── */
+html:root[data-theme='glass'] .pa-row {
+  background: rgba(255, 255, 255, 0.04) !important;
+  backdrop-filter: blur(24px) saturate(180%) !important;
+  -webkit-backdrop-filter: blur(24px) saturate(180%) !important;
+  border: 1px solid rgba(255, 255, 255, 0.11) !important;
+  border-radius: 18px !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 8px 24px -6px rgba(0, 0, 0, 0.35) !important;
+}
+html:root[data-theme='glass'] .pa-row-btn:hover {
+  background: rgba(255, 255, 255, 0.07) !important;
+}
+html:root[data-theme='glass'] .pa-icon {
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.14);
+}
+html:root[data-theme='glass'] .pa-stat {
+  background: rgba(255, 255, 255, 0.04) !important;
+  backdrop-filter: blur(20px) !important;
+  -webkit-backdrop-filter: blur(20px) !important;
+  border: 1px solid rgba(255, 255, 255, 0.11) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 8px 24px -6px rgba(0, 0, 0, 0.35) !important;
+}
+html:root[data-theme='glass'] .pa-stat.is-on {
+  border-color: rgba(255, 255, 255, 0.4) !important;
+  background: rgba(255, 255, 255, 0.08) !important;
+}

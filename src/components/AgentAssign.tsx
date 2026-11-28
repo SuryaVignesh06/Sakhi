@@ -1,6 +1,6 @@
 import React, { memo, useEffect, useRef, useState } from 'react';
 import { Check, ChevronsUpDown } from 'lucide-react';
-import { Orb } from './ui/orb';
+import { AgentOrb } from './ui/AgentOrb';
 import type { AgentName } from '../events';
 import { ROSTER as SHARED, colorsFor } from '../agentRoster';
 import { colorOf, useAgentColors } from '../agentColors';
@@ -176,7 +176,7 @@ export const AgentAssign: React.FC<{
           {/* Always Sakhi's own orb: one assistant, not a different coloured
               creature per specialist (the desktop agent's mint read as a
               glowing green ball while it worked). */}
-          <Orb agentState={working ? 'thinking' : null} colors={SAKHI_ORB} className="aa-orb-canvas" />
+          <AgentOrb fill agentState={working ? 'thinking' : null} colors={SAKHI_ORB} />
         </span>
         <span className="aa-trigger-name">{info.title} agent</span>
         <ChevronsUpDown size={14} className="aa-trigger-chev" aria-hidden="true" />
@@ -195,11 +195,9 @@ export const AgentAssign: React.FC<{
                 <div key={a.name} className={`aa-row ${chosen && phase !== 'picking' ? 'is-chosen' : ''}`}>
                   <span className="aa-orb">
                     {!folded && (
-                      <Orb
+                      <AgentOrb fill
                         agentState={chosen && i === glideTo ? 'talking' : null}
-                        colors={paint(a)}
-                        className="aa-orb-canvas"
-                      />
+                        colors={paint(a)} />
                     )}
                   </span>
                   <span className="aa-row-text">

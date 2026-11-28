@@ -132,11 +132,12 @@ test('an empty or raw reply is rebuilt from the package in a fixed structure', (
   assert.match(r.text, /### Key Insights & Verified Findings\n\n- Qualcomm announced .*\[S2\]/);
 });
 
-test('a good model answer is kept', () => {
+test('a good model answer is kept and robotic prefixes are stripped', () => {
   const good = '**Answer:** Meta launched new glasses this week [S1].\n\n### Key points\n- Qualcomm announced a cooler flagship chip for next year, aimed at thinner phones [S2].\n- Both reflect a push toward on-device AI features in consumer hardware this season.';
   const r = finalizeResearchAnswer(good, pkg);
   assert.equal(r.composed, false);
-  assert.equal(r.text, good);
+  assert.doesNotMatch(r.text, /^\*\*Answer:\*\*/);
+  assert.match(r.text, /^Meta launched new glasses/);
 });
 
 /* ─── Decisions with live data ─── */

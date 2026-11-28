@@ -1,4 +1,6 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
+import type { ThemePreference } from './theme';
+import WindowsAppearance from './components/WindowsAppearance';
 import {
   Settings as SettingsIcon, Cpu, Volume2, Bot,
   Palette, Lock, Code, Info, ChevronRight, Check, X, Folder, Key, Trash2, Download,
@@ -14,7 +16,10 @@ import ShineBorder from './registry/magicui/shine-border';
 import { fetchModels, setSelected, type ModelInfo, type ProviderId } from './modelStore';
 import SecureGatewaySettings from './SecureGatewaySettings';
 import { SecurityPanel } from './security/SecurityCenter';
+import { ScreenMonitor } from './security/ScreenMonitor';
+import ProtectionSettings from './security/ProtectionSettings';
 import './SettingsView.css';
+import PixelFace, { type PixelFaceMood } from './components/ui/PixelFace';
 
 /* ═══════════════════════════════════════════════════════════════════════
    Building blocks
@@ -46,14 +51,16 @@ const Row: React.FC<{
   children?: React.ReactNode;
 }> = ({ label, desc, side = true, children }) => {
   const query = React.useContext(QueryCtx);
+  const id = useId();
+  const directControl = React.isValidElement(children) && ['input', 'select', 'textarea'].includes(String(children.type));
   if (!hit(query, label, desc)) return null;
   return (
-    <div className={`setting-row ${side ? 'toggle-row' : ''}`}>
+    <div className={`setting-row ${side ? 'toggle-row' : ''}`} role="group" aria-labelledby={`${id}-label`}>
       <div className="setting-row-label">
-        <label>{label}</label>
+        <label id={`${id}-label`} htmlFor={directControl ? id : undefined}>{label}</label>
         {desc && <p className="setting-desc">{desc}</p>}
       </div>
-      {children}
+      {directControl ? React.cloneElement(children as React.ReactElement<{ id?: string }>, { id }) : children}
     </div>
   );
 };
@@ -124,10 +131,12 @@ const Card: React.FC<{
       {title && (
         <header className="settings-card-head retro-card-head">
           <div className="retro-card-title-group">
-            {Icon && <Icon size={16} strokeWidth={1.8} className="retro-card-icon" />}
-            <h4>{title}</h4>
+            {Icon && <Icon size={17} strokeWidth={1.8} className="retro-card-icon" />}
+            <div className="retro-card-title-text">
+              <h4>{title}</h4>
+              {note && <p className="retro-card-note">{note}</p>}
+            </div>
           </div>
-          {note && <p className="retro-card-note">{note}</p>}
         </header>
       )}
       <div className="settings-card-body retro-card-body" ref={ref}>{children}</div>
@@ -293,8 +302,8 @@ const OutlinePicker: React.FC<{
 interface SettingsViewProps {
   onClose: () => void;
   metrics: SystemMetrics;
-  themePreference?: 'light' | 'dark' | 'system';
-  onThemeChange?: (theme: 'light' | 'dark' | 'system') => void;
+  themePreference?: ThemePreference;
+  onThemeChange?: (theme: ThemePreference) => void;
   /** Opens a workspace destination and closes Settings. */
   onNavigate?: (tab: string) => void;
   /** Deep link into one category. Retired ids resolve via CATEGORY_ALIASES. */
@@ -347,8 +356,8 @@ const SEARCH_INDEX: Record<string, string> = {
   General: 'assistant name wake word language launch startup minimize tray auto update default workspace folder',
   'AI Models': 'provider default model temperature max tokens api key gemini claude anthropic openai openrouter streaming send on enter',
   Voice: 'wake word speech to text stt text to speech tts kokoro voice profile microphone speaker sensitivity speed test synthesis preview',
-  'Privacy & Security': 'pin passcode lock owner only voice enroll guest voice mode rules learning autonomy scheduled offline mode store locally anonymous analytics encrypted database permission requests memory remember conversations preferences project memory export delete data tool permissions agents connected accounts browser desktop terminal file window control',
-  Appearance: 'theme light dark system background colours accent color font size animations compact mode density',
+  'Privacy & Security': 'screen monitoring observe pause capture accessibility privacy pin passcode lock owner only voice enroll guest voice mode rules learning autonomy scheduled offline mode store locally anonymous analytics encrypted database permission requests memory remember conversations preferences project memory export delete data tool permissions agents connected accounts browser desktop terminal file window control',
+  Appearance: 'theme light dark glass system background colours accent color font size animations compact mode density desktop widget island face character cursor outline bounce gesture gestures expression expressions avatar visor',
   Developer: 'cpu memory ram gpu vram debug logs agent status langgraph execution timeline live captions diagnostics reset configuration',
   Workspace: 'workspace path folder browse projects root calendar obsidian vault connect markdown sync notes brain',
   About: 'version build licence github documentation updates model engine',
@@ -398,6 +407,8 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     };
   }, [settings.provider]);
   const [query, setQuery] = useState('');
+  const dialogRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
   const q = query.trim().toLowerCase();
 
   const [activeCategory, setActiveCategory] = useState<string>(() =>
@@ -405,6 +416,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       ? 'General'
       : CATEGORY_ALIASES[initialCategory] ?? initialCategory,
   );
+  useEffect(() => {
+    const previous = document.activeElement as HTMLElement | null;
+    dialogRef.current?.querySelector<HTMLButtonElement>('[aria-label="Close settings"]')?.focus();
+    return () => { if (previous?.isConnected) previous.focus(); };
+  }, []);
+  useEffect(() => { contentRef.current?.scrollTo({ top: 0 }); }, [activeCategory]);
 
   /* Categories with nothing matching leave the rail rather than sit there as
      dead ends the search has already told you to ignore. */
@@ -482,6 +499,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
   const [keysSaved, setKeysSaved] = useState(false);
   const [keyStatusMsg, setKeyStatusMsg] = useState<string | null>(null);
   const [keyError, setKeyError] = useState(false);
+  const [previewMood, setPreviewMood] = useState<PixelFaceMood>('thinking');
 
   const toggleKey = (id: string) => setShowKeys((s) => ({ ...s, [id]: !s[id] }));
 
@@ -620,7 +638,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
     : settings.accentColor;
 
   const handleThemeSelect = (t: string) => {
-    const pref = t.toLowerCase() as 'light' | 'dark' | 'system';
+    const pref = t.toLowerCase() as ThemePreference;
     onThemeChange?.(pref);
   };
 
@@ -848,7 +866,14 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
       className="settings-modal-overlay"
       onMouseDown={(e) => e.target === e.currentTarget && onClose()}
     >
-      <div className="settings-modal-card retro-modal-card" onMouseDown={(e) => e.stopPropagation()}>
+      <div ref={dialogRef} className="settings-modal-card retro-modal-card" role="dialog" aria-modal="true" aria-label="Settings" onMouseDown={(e) => e.stopPropagation()}
+        onKeyDown={e => {
+          if (e.key !== 'Tab') return;
+          const controls = Array.from(e.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), summary, a[href], [tabindex="0"]')).filter(node => node.getClientRects().length > 0 && !node.closest('[hidden]'));
+          const first = controls[0], last = controls[controls.length - 1];
+          if (e.shiftKey && document.activeElement === first) { e.preventDefault(); last?.focus(); }
+          else if (!e.shiftKey && document.activeElement === last) { e.preventDefault(); first?.focus(); }
+        }}>
         {/* Outer corner crosses */}
         {/* ── Header ───────────────────────────────────────────────── */}
         <div className="settings-modal-header retro-modal-header">
@@ -882,7 +907,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
               )}
             </div>
 
-            <div className="retro-category-list">
+            <nav className="retro-category-list" aria-label="Settings categories">
               {ALL_CATEGORIES.filter((c) => visibleCategories.includes(c.id)).map((cat) => {
                 const IconComp = cat.icon;
                 const isActive = activeCategory === cat.id;
@@ -899,7 +924,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   </button>
                 );
               })}
-            </div>
+            </nav>
 
             {!visibleCategories.length && (
               <p className="settings-cat-none">No setting matches “{query}”.</p>
@@ -908,7 +933,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
           </div>
 
           {/* ── Panel ───────────────────────────────────────────────── */}
-          <div className="settings-category-content retro-category-content">
+          <div ref={contentRef} className="settings-category-content retro-category-content">
             <QueryCtx.Provider value={q}>
               <header className="settings-panel-head retro-panel-head">
                 <div className="retro-panel-title-row">
@@ -1034,6 +1059,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     </Row>
                   </Card>
 
+                  <details className="settings-advanced" open={q ? true : undefined}><summary>Advanced response settings</summary>
                   <Card title="Generation" note="How adventurous an answer is allowed to be, and how long it may run.">
                     <Row label="Temperature" desc="Low is repeatable and literal; high is varied and loose.">
                       <div className="slider-wrap">
@@ -1062,6 +1088,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     </Row>
                   </Card>
 
+                  </details>
                   <Card
                     title="API keys"
                     note="Held in this browser profile and posted to the local backend, which encrypts them at rest. They are never included in an export."
@@ -1175,6 +1202,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     </Row>
                   </Card>
 
+                  <details className="settings-advanced" open={q ? true : undefined}><summary>Advanced voice engine preferences</summary>
                   <Card title="Engines">
                     <NotWired note="Voice works — Kokoro for speech, Moonshine or Parakeet for recognition — but these controls don't change the engines yet. What runs is whatever the backend selects.">
                       <Row label="Speech To Text (STT)">
@@ -1200,15 +1228,24 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       </Row>
                     </NotWired>
                   </Card>
+                  </details>
                 </div>
               )}
 
               {activeCategory === 'Appearance' && (
                 <div className="settings-section">
                   <Card title="Theme">
-                    <Row label="Theme" desc="System follows your operating system, and keeps following it." side={false}>
+                    <Row label="Accent color" desc="Applies instantly to controls, the listening waveform and screen-reading glow. Default follows your outline colors." side={false}>
+                      <div className="provider-grid" role="group" aria-label="Accent color">
+                        {['Default', ...Object.keys(ACCENT_COLORS)].map(name => <button key={name} className={`provider-pill ${settings.accentColor === name ? 'active' : ''}`}
+                          aria-pressed={settings.accentColor === name} onClick={() => set({ accentColor: name })}>
+                          <span aria-hidden="true" style={{ width: 12, height: 12, borderRadius: '50%', background: ACCENT_COLORS[name] || 'currentColor' }} />{name}
+                        </button>)}
+                      </div>
+                    </Row>
+                    <Row label="Theme" desc="Choose your appearance. System follows your operating system." side={false}>
                       <div className="provider-grid">
-                        {['Light', 'Dark', 'System'].map((t) => (
+                        {['Light', 'Dark', 'Glass', 'System'].map((t) => (
                           <button
                             key={t}
                             className={`provider-pill ${theme === t ? 'active' : ''}`}
@@ -1217,33 +1254,6 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                             {theme === t && <Check size={12} />} {t}
                           </button>
                         ))}
-                      </div>
-                    </Row>
-
-                    {/* "Background Colours" used to live here — a swatch
-                        editor for the shard stream behind the app. The stream
-                        is gone (a flat canvas now, no animation), so a colour
-                        picker with nothing left to colour was removed with it
-                        rather than kept as a control that does nothing. */}
-
-                    <Row
-                      label="Color Palette"
-                      desc="Sakhi operates on a calm, unified monochrome aesthetic without saturated accent colors."
-                      side={false}
-                    >
-                      <div className="color-row">
-                        <div className="accent-set">
-                          <button
-                            type="button"
-                            className="accent-dot is-on"
-                            style={{ background: '#FFFFFF' }}
-                            title="Monochrome"
-                            aria-label="Monochrome palette"
-                          >
-                            <Check size={12} style={{ color: '#000000' }} />
-                          </button>
-                        </div>
-                        <AccentPreview hex="#FFFFFF" label="Monochrome" />
                       </div>
                     </Row>
                   </Card>
@@ -1269,7 +1279,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       <Switch label="Animations" on={settings.animations} onChange={(v) => set({ animations: v })} />
                     </Row>
                   </Card>
-                  <Card title="Island" note="The floating island on your desktop. Changes show on it straight away.">
+                  <Card title="Desktop widget" note="Preview the character and customize its outline and expansion.">
                     <div className="isl-preview" aria-hidden="true">
                       <div
                         className="isl-pill"
@@ -1280,63 +1290,57 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       >
                         <span className="isl-btn" />
                         <span className="isl-mid">
-                          {(settings.islandCenter === 'image' || settings.islandCenter === 'imageText') && settings.islandImage
-                            ? <img src={settings.islandImage} alt="" />
-                            : settings.islandCenter !== 'text' ? <span className="isl-logo" /> : null}
-                          {['text', 'logoText', 'imageText'].includes(settings.islandCenter) ? <b>{settings.islandText || 'Sakhi'}</b> : null}
+                          <PixelFace size={24} />
                         </span>
                         <span className="isl-btn" />
                       </div>
                     </div>
 
-                    <Row label="In the middle" desc="What sits between the voice and type buttons." side={false}>
-                      <div className="provider-grid">
-                        {([['logo', 'Logo'], ['text', 'Text'], ['logoText', 'Logo + text'], ['image', 'Picture'], ['imageText', 'Picture + text']] as const).map(([id, label]) => (
-                          <button key={id} className={`provider-pill ${settings.islandCenter === id ? 'active' : ''}`} onClick={() => set({ islandCenter: id })}>
-                            {settings.islandCenter === id && <Check size={12} />} {label}
-                          </button>
-                        ))}
+                    <Row
+                      label="Expressive character"
+                      desc="The outer shell stays static. Inside the visor, the shade changes gestures and expressions based on Sakhi's activity. In light mode, the colors invert automatically (white inside, black outside, black eyes)."
+                      side={false}
+                    >
+                      <div className="char-preview-box">
+                        <div className="char-preview-stage">
+                          <PixelFace mood={previewMood} size={50} />
+                          <div className="char-preview-meta">
+                            <span className="char-preview-name">{previewMood.charAt(0).toUpperCase() + previewMood.slice(1)}</span>
+                            <span className="char-preview-desc">
+                              {previewMood === 'idle'
+                                ? 'Calm breathing pulse and natural eye blinks'
+                                : previewMood === 'thinking'
+                                ? 'Quizzical shade tilt with contemplative brows & squint'
+                                : previewMood === 'researching'
+                                ? 'Horizontal scanning sway with live scanner laser beam'
+                                : previewMood === 'reading'
+                                ? 'Concentrated forward lean across text rows'
+                                : previewMood === 'working'
+                                ? 'Rhythmic focus cadence bob with determined gaze'
+                                : previewMood === 'waiting'
+                                ? 'Patient inquiring tilt with raised brow'
+                                : previewMood === 'listening'
+                                ? 'Acoustic breathing expansion with alert eyes'
+                                : previewMood === 'speaking'
+                                ? 'Cadenced vocal bounce with speech micro-movements'
+                                : 'Joyful celebratory hop'}
+                            </span>
+                          </div>
+                        </div>
+                        <div className="provider-grid char-mood-pills">
+                          {(['idle', 'thinking', 'researching', 'reading', 'working', 'waiting', 'listening', 'speaking'] as const).map((m) => (
+                            <button
+                              key={m}
+                              type="button"
+                              className={`provider-pill ${previewMood === m ? 'active' : ''}`}
+                              onClick={() => setPreviewMood(m)}
+                            >
+                              {previewMood === m && <Check size={12} />} {m.charAt(0).toUpperCase() + m.slice(1)}
+                            </button>
+                          ))}
+                        </div>
                       </div>
                     </Row>
-                    {['text', 'logoText', 'imageText'].includes(settings.islandCenter) ? (
-                      <Row label="Text" desc="A name, a word, an emoji — up to 18 characters.">
-                        <input type="text" className="setting-input-text retro-input" maxLength={18} value={settings.islandText} onChange={(e) => set({ islandText: e.target.value })} placeholder="Sakhi" />
-                      </Row>
-                    ) : null}
-                    {settings.islandCenter === 'image' || settings.islandCenter === 'imageText' ? (
-                      <Row label="Picture" desc="Shown as a small circle. Any photo works — it is shrunk to fit." side>
-                        <div className="isl-image-row">
-                          {settings.islandImage ? <img className="isl-image-thumb" src={settings.islandImage} alt="" /> : null}
-                          <label className="btn-secondary isl-upload">
-                            {settings.islandImage ? 'Change' : 'Choose picture'}
-                            <input
-                              type="file"
-                              accept="image/*"
-                              hidden
-                              onChange={(e) => {
-                                const file = e.target.files?.[0];
-                                if (!file) return;
-                                const img = new Image();
-                                img.onload = () => {
-                                  /* A 96 px square, centred — small enough to keep in settings. */
-                                  const size = 96;
-                                  const c = document.createElement('canvas');
-                                  c.width = size; c.height = size;
-                                  const k = Math.max(size / img.width, size / img.height);
-                                  const w = img.width * k, h = img.height * k;
-                                  c.getContext('2d')?.drawImage(img, (size - w) / 2, (size - h) / 2, w, h);
-                                  set({ islandImage: c.toDataURL('image/png') });
-                                  URL.revokeObjectURL(img.src);
-                                };
-                                img.src = URL.createObjectURL(file);
-                                e.target.value = '';
-                              }}
-                            />
-                          </label>
-                          {settings.islandImage ? <button className="btn-secondary" onClick={() => set({ islandImage: '' })}>Remove</button> : null}
-                        </div>
-                      </Row>
-                    ) : null}
                     <OutlinePicker
                       label="Outline colour"
                       desc="The light that runs round the island while Sakhi is listening, working or talking."
@@ -1359,7 +1363,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                   <Card title="Outlines" note="The moving outline round the chat box and the coloured focus rings across the app.">
                     <OutlinePicker
                       label="App outline"
-                      desc="Pick a set, choose your own three colours, or turn the outline off."
+                      desc="Also colors the screen-reading glow when Accent color is Default. Pick a preset or your own three colors."
                       value={settings.appOutline}
                       custom={settings.appOutlineColors}
                       onPreset={(v) => set({ appOutline: v })}
@@ -1381,6 +1385,11 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                 */}
               {activeCategory === 'Privacy & Security' && (
                 <div className="settings-section">
+                  {/* The four things most people set once: the PIN, what happens
+                      when they step away, how much Sakhi answers by itself, and
+                      who is told. Everything else is one click further down. */}
+                  <ProtectionSettings ui={{ Card, Row, Switch }} />
+
                   <Card title="Data">
                     <Row label="Offline Mode" desc="Prefer local models; nothing leaves the machine unless you ask" side>
                       <Switch label="Offline mode" on={settings.offlineMode} onChange={(v) => set({ offlineMode: v })} />
@@ -1418,16 +1427,20 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                     </div></Only>
                   </Card>
 
-                  {/* Who Sakhi listens to and what it may do alone: the PIN,
-                      Owner-only voice (off until switched on here), Guest
-                      Voice Mode, learned rules and unattended tasks. The same
-                      panel the Security agent opens on the Agents page. */}
-                  <SecurityPanel inline onOpenLogs={() => goTo('Logs')} />
-
-                  {/* The gateway's real controls. These replaced a permission
-                      selector and six switches that were laid out here but
-                      connected to nothing. */}
-                  <SecureGatewaySettings ui={{ Card, Row, Switch }} onOpenLogs={() => goTo('Logs')} />
+                  {/* Who Sakhi listens to and what it may do alone: Owner-only
+                      voice (off until switched on here), Guest Voice Mode,
+                      learned rules and unattended tasks — the same panel the
+                      Security agent opens on the Agents page — then screen
+                      monitoring and the gateway's own controls. Folded away,
+                      and opened by a search that matches something inside. */}
+                  <details className="ps-advanced" open={q.length > 0 || undefined}>
+                    <summary>Advanced security<span>Voice, guest mode, learned rules, scheduled tasks, screen monitoring and the gateway’s controls.</span></summary>
+                    <div>
+                      <SecurityPanel inline hidePin onOpenLogs={() => goTo('Logs')} />
+                      <Card title="Screen monitoring"><ScreenMonitor /></Card>
+                      <SecureGatewaySettings ui={{ Card, Row, Switch }} onOpenLogs={() => goTo('Logs')} />
+                    </div>
+                  </details>
 
                   <Card
                     title="Related"
@@ -1455,6 +1468,7 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
                       note="Which phones may control this computer, and what each is allowed to do."
                       onOpen={() => goTo('Devices')}
                     />
+                    <CanonicalLink label="Remote controls" note="Existing phone screen, files and laptop controls." onOpen={() => goTo('Remote')} />
                   </Card>
 
                   <Card title="Your data" note="Everything Sakhi has stored on this device. API keys are held back from both buttons.">
@@ -1808,12 +1822,12 @@ export const SettingsView: React.FC<SettingsViewProps> = ({
         {/* ── Footer: HUD actions and status bar ─────────── */}
         <footer className="settings-modal-foot retro-modal-foot">
           <div className="retro-foot-actions">
-            {toast && <span className="retro-toast">{toast}</span>}
+            {toast ? <span className="retro-toast" role="status">{toast}</span> : <span className="settings-auto-save">Preferences are saved automatically</span>}
             <button className="retro-reset-btn" onClick={handleReset} disabled={!isCustomized()}>
               <RotateCcw size={13} style={{ marginRight: 6, verticalAlign: 'middle' }} /> Reset to defaults
             </button>
             <button className="retro-save-btn" onClick={onClose}>
-              Save
+              Done
             </button>
           </div>
         </footer>

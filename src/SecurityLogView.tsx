@@ -4,8 +4,9 @@ import {
 } from 'lucide-react';
 import {
   answerPermission, security,
-  type DemoState, type DemoStep, type SecurityCounts, type SecurityEntry, type SecurityStatus,
+  type DemoState, type DemoStep, type PlainLogItem, type PlainLogSummary, type PlainLogTone, type SecurityCounts, type SecurityEntry, type SecurityStatus,
 } from './api';
+import { PlainActivityList, TONE_WORD } from './components/PlainActivity';
 import './SecurityLogView.css';
 
 /**
@@ -33,6 +34,7 @@ const OUTCOMES: { id: Outcome; label: string; key: keyof SecurityCounts }[] = [
 ];
 
 const STATE_LABEL: Record<string, string> = {
+  EXECUTING: 'In progress', REQUESTED: 'Requested', VALIDATING: 'Validating',
   ALLOWED: 'Allowed · did not finish', AWAITING_APPROVAL: 'Waiting for approval', DENIED: 'Denied',
   SUCCEEDED: 'Done', FAILED: 'Failed', CANCELLED: 'Cancelled', EXPIRED: 'Expired',
 };
@@ -48,6 +50,15 @@ const APPROVAL_LABEL: Record<string, string> = {
   'not-required': 'Not needed', pending: 'Waiting', granted: 'You approved', denied: 'You declined',
   cancelled: 'Cancelled', expired: 'Nobody answered', 'session-grant': 'Allowed for this session', auto: 'Auto-approved (headless setting)',
 };
+
+/* Who decided, in words. The gateway records it on every decision (gateway.ts). */
+const SOURCE_LABEL: Record<string, string> = {
+  AUTO_APPROVED: 'Allowed automatically', USER_APPROVED: 'Approved by you', ALLOWED_BY_RULE: 'Standing approval',
+  POLICY_DENIED: 'Refused by policy', USER_DENIED: 'Declined by you', EXPIRED: 'Nobody answered', AWAITING_USER: 'Waiting for you', CANCELLED: 'Cancelled',
+};
+const RESULT_LABEL: Record<string, string> = { EXECUTED: 'Ran', VERIFIED: 'Ran · verified', EXECUTION_FAILED: 'Failed when run', CANCELLED: 'Stopped' };
+const BY_LABEL: Record<string, string> = { desktop: 'on this computer', 'desktop+pin': 'on this computer with the PIN', phone: 'from a paired phone', 'phone+pin': 'from a paired phone with the PIN', voice: 'by voice' };
+const sourceKind = (s?: string) => (s === 'AUTO_APPROVED' || s === 'ALLOWED_BY_RULE' ? 'auto' : s === 'USER_APPROVED' ? 'user' : s === 'AWAITING_USER' ? 'approval' : 'denied');
 
 const when = (iso: string) => {
   const d = new Date(iso);
@@ -77,6 +88,10 @@ function Row({ e, open, onToggle }: { e: SecurityEntry; open: boolean; onToggle:
           <b>{e.tool}</b><i>·</i>{e.operation}
           {e.resources[0] && <code title={e.resources.join('\n')}>{e.resources[0]}{e.resources.length > 1 ? ` +${e.resources.length - 1}` : ''}</code>}
         </span>
+        <span className="sl-judged">
+          {e.decidedBy && <span className={`sl-source is-${sourceKind(e.decidedBy)}`} title="Who decided">{SOURCE_LABEL[e.decidedBy] ?? e.decidedBy}</span>}
+          {typeof e.riskScore === 'number' && <span className={`sl-score is-${(e.riskLevel ?? 'LOW').toLowerCase()}`} title={`Risk ${e.riskScore} of 100 · ${e.riskLevel}`}>{e.riskScore}</span>}
+        </span>
         <span className="sl-who">{who(e)}</span>
         <ChevronDown size={15} className="sl-chev" aria-hidden="true" />
       </button>
@@ -85,7 +100,11 @@ function Row({ e, open, onToggle }: { e: SecurityEntry; open: boolean; onToggle:
           <p className="sl-explain">{e.timeline.find((s) => s.decision)?.message || e.message}</p>
           <dl className="sl-facts">
             <div><dt>Decision</dt><dd>{e.decision ?? '—'}{e.reasonCode ? <code>{e.reasonCode}</code> : null}</dd></div>
-            <div><dt>Risk</dt><dd>{e.risk} · {e.effect}</dd></div>
+            {e.decidedBy && <div><dt>Decided by</dt><dd>{SOURCE_LABEL[e.decidedBy] ?? e.decidedBy}{e.approvedBy ? ` · ${BY_LABEL[e.approvedBy] ?? e.approvedBy}` : ''}{e.decidedBy === 'ALLOWED_BY_RULE' && e.ruleId ? <code>{e.ruleId}</code> : null}</dd></div>}
+            <div><dt>Risk</dt><dd>{typeof e.riskScore === 'number' ? `${e.riskLevel} · ${e.riskScore}/100 · ` : ''}{e.risk} · {e.effect}</dd></div>
+            {e.exposure && e.exposure !== 'none' && <div><dt>Data</dt><dd>{e.exposure}</dd></div>}
+            {e.app && <div><dt>App</dt><dd>{e.app}</dd></div>}
+            {e.result && <div><dt>Result</dt><dd>{RESULT_LABEL[e.result] ?? e.result}</dd></div>}
             <div><dt>Requested by</dt><dd>{e.principal.label}{e.agent ? ` · ${e.agent} agent` : ''} · via {e.origin}</dd></div>
             <div><dt>Approval</dt><dd>{APPROVAL_LABEL[e.approval] ?? e.approval}</dd></div>
             <div><dt>Outcome</dt><dd>{STATE_LABEL[e.state] ?? e.state}{e.durationMs !== undefined ? ` · ${e.durationMs} ms` : ''}{e.errorCategory ? ` · ${e.errorCategory}` : ''}</dd></div>
@@ -225,14 +244,80 @@ function SecurityCheck() {
   );
 }
 
+/* ─── IN PLAIN WORDS ──────────────────────────────────────────────── */
+
+const PLAIN_FILTERS: { id: PlainLogTone | ''; label: string; key?: keyof PlainLogSummary }[] = [
+  { id: 'done', label: TONE_WORD.done, key: 'done' },
+  { id: 'blocked', label: TONE_WORD.blocked, key: 'blocked' },
+  { id: 'waiting', label: TONE_WORD.waiting, key: 'waiting' },
+  { id: 'failed', label: TONE_WORD.failed, key: 'failed' },
+];
+
+/**
+ * The default view: what Sakhi did this week, one sentence each, grouped by
+ * day. Background chatter (the now-playing poll, app diagnostics) is left out
+ * and repeats are folded together; "Full details" still has every record.
+ */
+function SimpleLog({ q, onDetails, refreshKey }: { q: string; onDetails: () => void; refreshKey: number }) {
+  const [data, setData] = useState<{ items: PlainLogItem[]; summary: PlainLogSummary } | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [tone, setTone] = useState<PlainLogTone | ''>('');
+
+  const load = useCallback(async () => {
+    try { setData(await security.activity()); setError(null); }
+    catch (e) { setError((e as Error).message); }
+  }, []);
+  useEffect(() => { void load(); }, [load, refreshKey]);
+  useEffect(() => {
+    const t = window.setInterval(() => { if (!document.hidden) void load(); }, 5000);
+    return () => window.clearInterval(t);
+  }, [load]);
+
+  const items = useMemo(() => {
+    const needle = q.trim().toLowerCase();
+    return (data?.items ?? []).filter((i) => (!tone || i.tone === tone)
+      && (!needle || `${i.title} ${i.detail ?? ''} ${i.who}`.toLowerCase().includes(needle)));
+  }, [data, tone, q]);
+
+  if (error) return <div className="sl-empty" role="alert"><strong>Activity is unavailable right now.</strong><p>Check that Sakhi is connected, then try again.</p><button type="button" className="sl-btn" onClick={() => void load()}>Try again</button><details><summary>Technical details</summary>{error}</details></div>;
+  if (!data) return <p className="sl-empty">Opening the log…</p>;
+  const s = data.summary;
+  const lead = s.done + s.blocked + s.waiting + s.failed === 0
+    ? 'Nothing has happened this week.'
+    : `In the last 7 days Sakhi did ${s.done} thing${s.done === 1 ? '' : 's'} for you`
+      + (s.blocked ? `, stopped ${s.blocked} that weren't allowed` : '')
+      + (s.failed ? `, and ${s.failed} didn't work` : '')
+      + '.'
+      + (s.waiting ? ` ${s.waiting} ${s.waiting === 1 ? 'is' : 'are'} waiting for your answer.` : '');
+
+  return (
+    <section>
+      <p className="pa-lead">{lead}</p>
+      <div className="pa-summary">
+        {PLAIN_FILTERS.map((f) => (
+          <button key={f.id} type="button" className={`pa-stat ${tone === f.id ? 'is-on' : ''}`}
+            onClick={() => setTone(tone === f.id ? '' : f.id)} aria-pressed={tone === f.id}>
+            <b>{f.key ? s[f.key] : 0}</b><span>{f.label}</span>
+            <small>{f.id === 'done' ? 'Completed for you' : f.id === 'blocked' ? 'Not allowed to run' : f.id === 'waiting' ? 'Waiting for your answer' : 'Could not finish'}</small>
+          </button>
+        ))}
+      </div>
+      <div className="sl-results-note"><span>Last 7 days · {items.length} {items.length === 1 ? 'activity' : 'activities'} shown</span>{tone ? <button type="button" className="sl-btn" onClick={() => setTone('')}>Show all statuses</button> : <span>Select a status to filter</span>}</div>
+      <PlainActivityList items={items} onOpen={onDetails}
+        empty={tone || q ? 'Nothing matches that.' : 'Nothing yet. Whatever Sakhi does on this computer will show up here.'} />
+    </section>
+  );
+}
+
 /* ─── THE PAGE ────────────────────────────────────────────────────── */
 
 export default function SecurityLogView() {
-  const [tab, setTab] = useState<'activity' | 'check'>('activity');
+  const [refreshKey, setRefreshKey] = useState(0);
+  const [tab, setTab] = useState<'plain' | 'activity' | 'check'>('plain');
   const [entries, setEntries] = useState<SecurityEntry[] | null>(null);
   const [total, setTotal] = useState(0);
   const [counts, setCounts] = useState<SecurityCounts | null>(null);
-  const [facets, setFacets] = useState<{ agents: string[]; tools: string[] }>({ agents: [], tools: [] });
+  const [facets, setFacets] = useState<{ agents: string[]; tools: string[]; apps: string[] }>({ agents: [], tools: [], apps: [] });
   const [status, setStatus] = useState<SecurityStatus | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [open, setOpen] = useState<string | null>(null);
@@ -243,15 +328,19 @@ export default function SecurityLogView() {
   const [risk, setRisk] = useState('');
   const [agent, setAgent] = useState('');
   const [tool, setTool] = useState('');
+  const [source, setSource] = useState('');
+  const [app, setApp] = useState('');
+  /* App lifecycle events are diagnostics; the security record is shown by default. */
+  const [showActivity, setShowActivity] = useState(false);
   const [from, setFrom] = useState('');
   const [to, setTo] = useState('');
   const [limit, setLimit] = useState(100);
 
   const query = useMemo(() => ({
-    q, outcome, risk, agent, tool, limit,
+    q, outcome, risk, agent, tool, source, app, limit, category: showActivity ? undefined : 'security',
     from: from ? new Date(`${from}T00:00:00`).toISOString() : undefined,
     to: to ? new Date(`${to}T23:59:59`).toISOString() : undefined,
-  }), [q, outcome, risk, agent, tool, from, to, limit]);
+  }), [q, outcome, risk, agent, tool, source, app, from, to, limit, showActivity]);
 
   const latest = useRef(query);
   latest.current = query;
@@ -262,7 +351,7 @@ export default function SecurityLogView() {
       const [a, s] = await Promise.all([security.audit(asked), security.status()]);
       if (asked !== latest.current) return;          // a newer filter is already on its way
       setEntries(a.entries); setTotal(a.total); setCounts(a.counts);
-      setFacets({ agents: a.facets.agents, tools: a.facets.tools });
+      setFacets({ agents: a.facets.agents, tools: a.facets.tools, apps: a.facets.apps ?? [] });
       setStatus(s); setError(null);
     } catch (e) {
       setError((e as Error).message);
@@ -287,45 +376,50 @@ export default function SecurityLogView() {
     } catch (e) { setVerified((e as Error).message); }
   };
 
-  const filtered = Boolean(q || outcome || risk || agent || tool || from || to);
+  const filtered = Boolean(q || outcome || risk || agent || tool || source || app || from || to);
 
   return (
     <div className="sl">
       <header className="sl-head">
         <div>
-          <h1 className="sl-title">Logs</h1>
+          <h1 className="sl-title">Activity log</h1>
           <p className="sl-sub">
-            Everything Sakhi’s agents tried on this computer — what ran, what asked first, and what was refused.
+            See what Sakhi did, what was stopped, and what needs your attention.
           </p>
         </div>
         <div className="sl-head-actions">
           <label className="sl-search">
             <Search size={15} strokeWidth={1.8} />
-            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search tool, file, agent, reason…" aria-label="Search the log" />
+            <input value={q} onChange={(e) => setQ(e.target.value)} placeholder={tab === 'plain' ? 'Search what happened…' : 'Search tool, file, agent, reason…'} aria-label="Search the log" />
           </label>
-          <button type="button" className="sl-icon-btn" onClick={() => void load()} aria-label="Refresh" title="Refresh"><RefreshCw size={15} strokeWidth={1.8} /></button>
+          <button type="button" className="sl-icon-btn" onClick={() => { setRefreshKey(n => n + 1); void load(); }} aria-label="Refresh activity" title="Refresh activity"><RefreshCw size={15} strokeWidth={1.8} /></button>
         </div>
       </header>
 
+      <details className="sl-privacy">
+        <summary>Private to this computer · About your activity records</summary>
       <div className="sl-note">
         <HardDrive size={15} />
         <span>
           Stored only on this device{status ? <> in <code>{status.audit.directory}</code></> : null}. Never synced to a phone, never sent to a model,
           and readable only from this computer. Contents are not kept — only what was targeted, and a fingerprint of the rest.
         </span>
-        <button type="button" className="sl-btn" onClick={() => void verify()}><ShieldCheck size={13} /> Check integrity</button>
+        <button type="button" className="sl-btn" onClick={() => void verify()}><ShieldCheck size={13} /> Check for changes to records</button>
       </div>
+      </details>
       {verified && <p className="sl-verified">{verified}</p>}
       {status?.audit.storageError && (
         <p className="sl-verified is-bad">The log could not be written: {status.audit.storageError}. Anything beyond a harmless read is being refused until it can.</p>
       )}
 
       <nav className="sl-tabs" aria-label="Sections">
-        <button type="button" className={tab === 'activity' ? 'is-on' : ''} onClick={() => setTab('activity')}>Activity</button>
-        <button type="button" className={tab === 'check' ? 'is-on' : ''} onClick={() => setTab('check')}>Security check</button>
+        <button type="button" aria-current={tab === 'plain' ? 'page' : undefined} className={tab === 'plain' ? 'is-on' : ''} onClick={() => setTab('plain')}>What happened</button>
+        <button type="button" aria-current={tab === 'activity' ? 'page' : undefined} className={tab === 'activity' ? 'is-on' : ''} onClick={() => setTab('activity')}>Technical details</button>
+        <button type="button" aria-current={tab === 'check' ? 'page' : undefined} className={tab === 'check' ? 'is-on' : ''} onClick={() => setTab('check')}>Security checks</button>
       </nav>
 
-      {tab === 'check' ? <SecurityCheck /> : (
+      {tab === 'plain' ? <SimpleLog q={q} refreshKey={refreshKey} onDetails={() => setTab('activity')} />
+        : tab === 'check' ? <SecurityCheck /> : (
         <>
           <div className="sl-filters">
             {OUTCOMES.map((o) => (
@@ -347,10 +441,24 @@ export default function SecurityLogView() {
               <option value="">Any tool</option>
               {facets.tools.map((t) => <option key={t} value={t}>{t}</option>)}
             </select>
+            <select className="sl-select" value={source} onChange={(e) => setSource(e.target.value)} aria-label="Decided by">
+              <option value="">Decided by anyone</option>
+              {Object.entries(SOURCE_LABEL).map(([k, l]) => <option key={k} value={k}>{l}</option>)}
+              <option value="VERIFIED">Ran and verified</option><option value="EXECUTION_FAILED">Failed when run</option>
+            </select>
+            {facets.apps.length > 0 && (
+              <select className="sl-select" value={app} onChange={(e) => setApp(e.target.value)} aria-label="App">
+                <option value="">Any app</option>
+                {facets.apps.map((a) => <option key={a} value={a}>{a}</option>)}
+              </select>
+            )}
+            <label className="sl-select" style={{ display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+              <input type="checkbox" checked={showActivity} onChange={(e) => setShowActivity(e.target.checked)} /> App activity
+            </label>
             <input className="sl-select" type="date" value={from} onChange={(e) => setFrom(e.target.value)} aria-label="From date" />
             <input className="sl-select" type="date" value={to} onChange={(e) => setTo(e.target.value)} aria-label="To date" />
             {filtered && (
-              <button type="button" className="sl-btn" onClick={() => { setQ(''); setOutcome(''); setRisk(''); setAgent(''); setTool(''); setFrom(''); setTo(''); }}>
+              <button type="button" className="sl-btn" onClick={() => { setQ(''); setOutcome(''); setRisk(''); setAgent(''); setTool(''); setSource(''); setApp(''); setFrom(''); setTo(''); }}>
                 <X size={13} /> Clear
               </button>
             )}

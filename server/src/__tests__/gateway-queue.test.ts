@@ -3,7 +3,7 @@ import { test, before, beforeEach } from 'node:test';
 import assert from 'node:assert/strict';
 import { db } from '../db/client.js';
 import { getAction, listActions } from '../remote/registry.js';
-import { enqueue, confirmAction, getActionView, ActionRejected } from '../remote/queue.js';
+import { enqueue, confirmAction, getActionView, cancelAction, ActionRejected } from '../remote/queue.js';
 import { queryAudit } from '../gateway/audit.js';
 import { resetPolicyCache } from '../gateway/policy.js';
 import { setKnownFolders } from '../gateway/gateway.js';
@@ -116,29 +116,53 @@ test('a permitted low-risk action runs once and is logged with its outcome', asy
   assert.equal(logged.origin, 'remote-queue');
 });
 
-test('a high-risk action waits; it has not run, and only the asker or the desktop can confirm it', async () => {
+test('a high-risk action waits; the phone that asked cannot approve it, the desktop can', async () => {
   phone('p3', { keyboard: true });
   phone('p4', { keyboard: true });
   const view = await enqueue({ action: 'input.type', params: { text: 'typed remotely' }, originDeviceId: 'p3' });
   await settled(view.id, ['waiting_for_permission']);
   assert.equal(ran.length, 0, 'ran before confirmation');
 
-  /* Another phone on the same workspace cannot approve it. */
+  /* Another phone on the same workspace cannot see it, approve it or stop it. */
+  assert.equal(await getActionView(view.id, { id: 'p4', kind: 'mobile' }), null);
   assert.equal(await confirmAction(view.id, true, { id: 'p4', kind: 'mobile' }), null);
+  assert.equal(await cancelAction(view.id, { id: 'p4', kind: 'mobile' }), false);
+  /* The phone that asked cannot approve its own request either. */
+  await assert.rejects(confirmAction(view.id, true, { id: 'p3', kind: 'mobile' }), (e) => e instanceof ActionRejected);
   await new Promise((r) => setTimeout(r, 30));
   assert.equal(ran.length, 0);
   assert.equal((await getActionView(view.id))!.state, 'waiting_for_permission');
 
-  /* The phone that asked can. */
-  assert.ok(await confirmAction(view.id, true, { id: 'p3', kind: 'mobile' }));
+  /* The person at the computer can. */
+  assert.ok(await confirmAction(view.id, true, { id: HOST, kind: 'desktop' }));
   await settled(view.id, ['completed']);
   assert.equal(ran.length, 1);
   assert.deepEqual(ran[0].params, { text: 'typed remotely' });
 
   /* Confirming again does nothing: the action is no longer waiting. */
-  assert.equal(await confirmAction(view.id, true, { id: 'p3', kind: 'mobile' }), null);
+  assert.equal(await confirmAction(view.id, true, { id: HOST, kind: 'desktop' }), null);
   await new Promise((r) => setTimeout(r, 30));
   assert.equal(ran.length, 1);
+});
+
+test('a phone\'s own "confirmed" is not consent, and a managing phone approves only with the owner\'s PIN', async () => {
+  phone('p8', { keyboard: true });
+  const forged = await enqueue({ action: 'input.type', params: { text: 'x' }, originDeviceId: 'p8', confirmed: true });
+  assert.equal((await settled(forged.id, ['waiting_for_permission', 'completed'])).state, 'waiting_for_permission');
+  assert.equal(ran.length, 0, 'a phone approved its own request by saying so');
+
+  phone('p9', { keyboard: true, security: true });
+  const view = await enqueue({ action: 'input.type', params: { text: 'with pin' }, originDeviceId: 'p9' });
+  await settled(view.id, ['waiting_for_permission']);
+  /* Allowed to manage security, but the PIN was not entered for this action. */
+  await assert.rejects(confirmAction(view.id, true, { id: 'p9', kind: 'mobile' }, () => false), (e) => e instanceof ActionRejected && e.reason === 'owner');
+  assert.equal(ran.length, 0);
+  /* With the owner's PIN, for this action, it goes ahead — once. */
+  assert.ok(await confirmAction(view.id, true, { id: 'p9', kind: 'mobile' }, () => true));
+  await settled(view.id, ['completed']);
+  assert.equal(ran.length, 1);
+  /* And it oversees: it may see another phone's action, which the asker's peers may not. */
+  assert.ok(await getActionView(forged.id, { id: 'p9', kind: 'mobile' }));
 });
 
 test('"confirmed" on a request that names no device is not consent', async () => {
@@ -157,9 +181,9 @@ test('a scope switched off after queuing stops the action at execution time', as
   const view = await enqueue({ action: 'input.type', params: { text: 'x' }, originDeviceId: 'p5' });
   await settled(view.id, ['waiting_for_permission']);
 
-  /* The desktop revokes keyboard control while the card is on the phone. */
+  /* The desktop revokes keyboard control while the card is waiting, then approves it. */
   devices.get('p5').permissions = JSON.stringify({ keyboard: false });
-  await confirmAction(view.id, true, { id: 'p5', kind: 'mobile' });
+  await confirmAction(view.id, true, { id: HOST, kind: 'desktop' });
   const end = await settled(view.id, ['failed', 'completed']);
   assert.equal(end.state, 'failed');
   assert.match(end.error, /keyboard/);

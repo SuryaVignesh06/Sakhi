@@ -1,6 +1,6 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { ShieldCheck } from 'lucide-react';
-import { Orb } from '../components/ui/orb';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
+import { ShieldCheck, UserRound } from 'lucide-react';
+import { AgentOrb } from '../components/ui/AgentOrb';
 import { security, type SecurityStatus } from '../api';
 import { STATE_COPY, type TrustStatus } from './trustApi';
 import '../components/chat-extras/extras.css';
@@ -20,6 +20,12 @@ import './security.css';
  * ends on the thing it connects at any window size and for any number of
  * agents. A second row sits in the gaps of the first, so no line crosses a
  * node on its way past.
+ *
+ * Each agent is drawn as its profile: a small sphere in the agent's own two
+ * colours, the same pair its orb uses on its card. Drawn in CSS, not WebGL —
+ * a page of agents would otherwise open a GL context per node, and the
+ * browser stops giving them out long before a roster runs out. An agent the
+ * person made joins the map as soon as it exists (AgentsView re-reads them).
  */
 
 export interface MapAgent {
@@ -27,6 +33,8 @@ export interface MapAgent {
   title: string;
   colors: [string, string];
   paused?: boolean;
+  /** Made by the person, not built in. */
+  custom?: boolean;
   onPick?: (rect: DOMRect) => void;
 }
 
@@ -174,7 +182,7 @@ export function SecurityMap({
 
             <button type="button" className="sec-hub" style={{ left: g.cx, top: HUB_TOP }} onClick={onOpen} aria-label={`Security — ${copy.label}. Open the Security panel.`}>
               <span className="sec-hub-orb">
-                <Orb agentState={locked ? null : 'thinking'} colors={['#7dd3fc', '#f9a8d4']} className="ag-orb-canvas" />
+                <AgentOrb fill agentState={locked ? null : 'thinking'} colors={['#7dd3fc', '#f9a8d4']} />
                 <span className="sec-hub-shield"><ShieldCheck size={30} strokeWidth={2.1} /></span>
               </span>
               <span className="sec-hub-name">Security</span>
@@ -188,9 +196,11 @@ export function SecurityMap({
                 className={`sec-node ${p.agent.paused ? 'is-paused' : ''} ${selectedKey === p.agent.key ? 'is-on' : ''}`}
                 style={{ left: p.x, top: p.y, width: Math.max(56, g.step - 26) }}
                 onClick={(e) => p.agent!.onPick?.(e.currentTarget.getBoundingClientRect())}
-                title={`${p.agent.title} — checked by Security before it starts, and by the gateway before each tool runs`}
+                title={`${p.agent.title}${p.agent.custom ? ' (yours)' : ''}${p.agent.paused ? ', paused' : ''} — checked by Security before it starts, and by the gateway before each tool runs`}
               >
-                <span className="sec-node-dot" style={{ background: `linear-gradient(140deg, ${p.agent.colors[0]}, ${p.agent.colors[1]})` }} />
+                <span className="sec-node-dot" style={{ '--c0': p.agent.colors[0], '--c1': p.agent.colors[1], animationDelay: `${-(i * 1.3)}s` } as CSSProperties}>
+                  {p.agent.custom ? <span className="sec-node-mine" aria-hidden="true"><UserRound size={9} strokeWidth={2.6} /></span> : null}
+                </span>
                 <span className="sec-node-name" style={{ maxWidth: Math.max(56, g.step - 26) }}>{p.agent.title}</span>
               </button>
             ) : (

@@ -56,8 +56,10 @@ export function storedHost(): string | null {
 /** Remembers a desktop together with the key it proved. One is never stored without the other. */
 export async function storeHost(origin: string, key: string) {
   const clean = origin.replace(/\/$/, '');
-  await persistNativeSession({ [HOST_KEY]: clean, [PIN_KEY]: key });
+  /* The page's own storage first, so a phone whose native store fails still
+     remembers the computer for this run instead of stopping here. */
   try { localStorage.setItem(HOST_KEY, clean); localStorage.setItem(PIN_KEY, key); } catch { /* nothing to do */ }
+  try { await persistNativeSession({ [HOST_KEY]: clean, [PIN_KEY]: key }); } catch { /* kept in page storage */ }
 }
 
 export function clearHost() {
@@ -97,14 +99,14 @@ export function normaliseHost(input: string, apiPort = CONNECT_PORT): string | n
  * to suspect the address. One request now turns that into "nothing answered
  * at this address", next to the field they just filled in.
  */
-export async function probeHost(origin: string, timeoutMs = 4000): Promise<{ key: string; fingerprint: string; name?: string } | null> {
+export async function probeHost(origin: string, timeoutMs = 7000): Promise<{ key: string; fingerprint: string; name?: string } | null> {
   const abort = new AbortController();
   const timer = setTimeout(() => abort.abort(), timeoutMs);
   try {
     /* The one thing asked in the clear: the public half of the desktop's key.
        It is not trusted because it was returned — it is compared with the QR,
        or shown to the user to compare with the desktop's screen. */
-    const res = await fetch(`${origin}/sc/key`, { signal: abort.signal });
+    const res = await fetch(`${origin}/sc/key`, { signal: abort.signal, credentials: 'omit', cache: 'no-store' });
     if (!res.ok) return null;
     const body = await res.json();
     return typeof body?.key === 'string' && typeof body?.fingerprint === 'string' ? body : null;
@@ -113,4 +115,32 @@ export async function probeHost(origin: string, timeoutMs = 4000): Promise<{ key
   } finally {
     clearTimeout(timer);
   }
+}
+
+/**
+ * The connection code: the computer's wifi address and the six-digit pairing
+ * code in one short string, so typing it is enough — no address to find.
+ * "BWB-482913" is 192.168.60.35 with code 482913: on the usual 192.168.x.y
+ * home network the address is two base-36 characters or three; any other
+ * private address is the whole IPv4 number in base 36. It finds the computer;
+ * it proves nothing — the key fingerprint check still decides trust.
+ */
+export function connectionCode(address: string | undefined, code: string | undefined): string | null {
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(address ?? '');
+  if (!m || !code || !/^\d{6}$/.test(code)) return null;
+  const [a, b, c, d] = m.slice(1).map(Number);
+  const host = a === 192 && b === 168 ? ((c << 8) | d).toString(36) : ((a * 2 ** 24) + (b << 16) + (c << 8) + d).toString(36);
+  return `${host.toUpperCase()}-${code}`;
+}
+
+/** Reads a typed connection code back into an address and a pairing code, or null. */
+export function readConnectionCode(text: string): { address: string; code: string } | null {
+  const m = /^([0-9a-z]{1,7})(\d{6})$/i.exec(text.replace(/[\s\-·.]/g, ''));
+  if (!m) return null;
+  const n = parseInt(m[1], 36);
+  if (!Number.isFinite(n) || n < 0 || n > 0xffffffff) return null;
+  const address = m[1].length <= 4
+    ? `192.168.${(n >> 8) & 255}.${n & 255}`
+    : `${Math.floor(n / 2 ** 24) & 255}.${(n >>> 16) & 255}.${(n >>> 8) & 255}.${n & 255}`;
+  return { address, code: m[2] };
 }

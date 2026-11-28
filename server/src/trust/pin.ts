@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
-import { logTrust, readProtected, removeFile, writeProtected } from './vault.js';
+import fs from 'node:fs';
+import { logTrust, readProtected, removeFile, trustFile, writeProtected } from './vault.js';
 
 /**
  * The owner's PIN or passcode: the fallback that does not depend on a voice.
@@ -52,6 +53,29 @@ const isOwnerAuth = (v: unknown): v is OwnerAuth => {
 
 const SCRYPT = { N: 1 << 15, r: 8, p: 1, len: 32 };
 
+/* ─── "A PIN WAS SET UP HERE" ──────────────────────────────────────────
+   Kept apart from the PIN record, sealed the same way, with the recovery
+   code's hash in it. Deleting or damaging owner-auth.vault used to read as
+   "no PIN" — Sakhi unprotected and unlocked. With this marker (or the lock
+   state file) still there, a missing PIN record is damage: Sakhi stays
+   locked, nothing verifies, and the only way back is the recovery code,
+   which re-enrolls a new PIN. A genuinely new installation has neither. */
+const ENROLLED = 'owner-enrolled.vault';
+interface Enrolled { v: 1; setAt: string; recovery: Hash | null; failures: number; lockedUntil: number }
+const isEnrolled = (v: unknown): v is Enrolled => {
+  const x = v as Enrolled;
+  return !!x && x.v === 1 && typeof x.setAt === 'string' && (x.recovery === null || isHash(x.recovery))
+    && Number.isInteger(x.failures) && Number.isFinite(x.lockedUntil);
+};
+function remember(auth: Pick<OwnerAuth, 'setAt' | 'recovery'>) {
+  try { writeProtected(ENROLLED, { v: 1, setAt: auth.setAt, recovery: auth.recovery, failures: 0, lockedUntil: 0 } satisfies Enrolled); }
+  catch { /* the PIN record itself is still there */ }
+}
+/** A PIN was set up on this installation at some point. */
+function enrolledBefore(): boolean {
+  return readProtected(ENROLLED, isEnrolled).state !== 'missing' || fs.existsSync(trustFile('trust-state.json'));
+}
+
 function derive(secret: string, salt: Buffer, params: Pick<Hash, 'N' | 'r' | 'p' | 'len'>): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     crypto.scrypt(secret.normalize('NFKC'), salt, params.len, { N: params.N, r: params.r, p: params.p, maxmem: 256 * params.N * params.r },
@@ -77,6 +101,15 @@ async function matches(secret: string, h: Hash): Promise<boolean> {
    even looked at. */
 const DELAYS_MS = [0, 0, 0, 30_000, 60_000, 5 * 60_000, 15 * 60_000, 60 * 60_000];
 export const lockoutFor = (failures: number): number => DELAYS_MS[Math.min(failures, DELAYS_MS.length - 1)];
+
+/**
+ * Told about every failed attempt, so the owner can hear about it somewhere
+ * other than the screen it happened on (a paired phone). Carries what the
+ * attempt was for and how many there have been — never what was typed.
+ */
+export interface AuthFailure { failures: number; why: string; with: 'pin' | 'recovery'; lockedForMs: number; at: number }
+const failureHooks = new Set<(f: AuthFailure) => void>();
+export function onAuthFailure(fn: (f: AuthFailure) => void): () => void { failureHooks.add(fn); return () => failureHooks.delete(fn); }
 
 /** Mirrors the stored counter, so a write that fails cannot hand out free guesses. */
 const memory = { failures: 0, lockedUntil: 0 };
@@ -121,7 +154,14 @@ export interface AuthStatus {
 
 export function authStatus(): AuthStatus {
   const s = readProtected(FILE, isOwnerAuth);
+  if (s.state === 'missing' && enrolledBefore()) {
+    const e = readProtected(ENROLLED, isEnrolled);
+    return { storage: 'unavailable', configured: true, kind: null, hasRecovery: e.state === 'ok' && Boolean(e.value.recovery), setAt: null,
+      failures: memory.failures, retryAfterMs: Math.max(0, Math.max(memory.lockedUntil, e.state === 'ok' ? e.value.lockedUntil : 0) - Date.now()) };
+  }
   if (s.state === 'missing') return { storage: 'none', configured: false, kind: null, hasRecovery: false, setAt: null, failures: 0, retryAfterMs: 0 };
+  /* An installation from before the marker existed gets one now. */
+  if (s.state === 'ok' && readProtected(ENROLLED, isEnrolled).state === 'missing') remember(s.value);
   if (s.state === 'unavailable') return { storage: 'unavailable', configured: true, kind: null, hasRecovery: false, setAt: null, failures: memory.failures, retryAfterMs: Math.max(0, memory.lockedUntil - Date.now()) };
   const lockedUntil = Math.max(s.value.lockedUntil, memory.lockedUntil);
   return {
@@ -186,6 +226,31 @@ async function attempt(candidate: unknown, which: 'pin' | 'recovery', why: strin
     operation: 'auth.verify', decision: 'DENY', reasonCode: 'OWNER_AUTH_REQUIRED', args: { for: why, with: which, attempt: String(failures) },
     message: `Owner verification failed (attempt ${failures})${wait ? `; further attempts are refused for ${Math.round(wait / 1000)} seconds` : ''}.`,
   });
+  for (const fn of failureHooks) { try { fn({ failures, why, with: which, lockedForMs: wait, at: now }); } catch { /* a listener must not change the answer */ } }
+  return wait ? { ok: false, reason: 'locked', retryAfterMs: wait } : { ok: false, reason: 'wrong' };
+}
+
+/** The recovery code, checked against the marker, throttled like the PIN. */
+async function recoverWith(candidate: unknown): Promise<VerifyResult> {
+  const e = readProtected(ENROLLED, isEnrolled);
+  if (e.state !== 'ok' || !e.value.recovery) {
+    logTrust({ operation: 'auth.recover', decision: 'DENY', reasonCode: 'OWNER_AUTH_REQUIRED',
+      message: 'The owner PIN record is missing or damaged and no recovery code is on record, so no new PIN was set.' });
+    return { ok: false, reason: 'unavailable' };
+  }
+  const now = Date.now();
+  const lockedUntil = Math.max(e.value.lockedUntil, memory.lockedUntil);
+  if (now < lockedUntil) return { ok: false, reason: 'locked', retryAfterMs: lockedUntil - now };
+  const text = typeof candidate === 'string' && candidate.length <= 128 ? candidate : '';
+  const good = await matches(text.replace(/[\s-]/g, '').toUpperCase(), e.value.recovery);
+  if (good && text) return { ok: true, reason: 'ok' };
+  const failures = Math.max(e.value.failures, memory.failures) + 1;
+  const wait = lockoutFor(failures);
+  memory.failures = failures; memory.lockedUntil = wait ? now + wait : 0;
+  try { writeProtected(ENROLLED, { ...e.value, failures, lockedUntil: memory.lockedUntil }); } catch { /* memory still counts */ }
+  logTrust({ operation: 'auth.recover', decision: 'DENY', reasonCode: 'OWNER_AUTH_REQUIRED', args: { attempt: String(failures) },
+    message: `A recovery attempt failed (attempt ${failures}).` });
+  for (const fn of failureHooks) { try { fn({ failures, why: 'recovery', with: 'recovery', lockedForMs: wait, at: now }); } catch { /* listeners never change the answer */ } }
   return wait ? { ok: false, reason: 'locked', retryAfterMs: wait } : { ok: false, reason: 'wrong' };
 }
 
@@ -219,9 +284,18 @@ export function setPin(next: unknown, auth: SetPinAuth): Promise<{ ok: true; rec
   return serial(async () => {
     const { kind } = checkPinShape(next);
     const existing = readProtected(FILE, isOwnerAuth);
-    if (existing.state === 'unavailable') return { ok: false as const, result: { ok: false, reason: 'unavailable' as const } };
+    /* The PIN record is gone or damaged on an installation that had one:
+       only the recovery code, checked against the separate marker, may set a
+       new PIN. Deleting the file is not a way to start over. */
+    let recovered = false;
+    if (existing.state !== 'ok' && enrolledBefore()) {
+      const r = await recoverWith('recoveryCode' in auth ? auth.recoveryCode : undefined);
+      if (!r.ok) return { ok: false as const, result: r };
+      recovered = true;
+    }
+    if (existing.state === 'unavailable' && !recovered) return { ok: false as const, result: { ok: false, reason: 'unavailable' as const } };
 
-    let rotate = existing.state === 'missing';
+    let rotate = existing.state !== 'ok';
     if (existing.state === 'ok') {
       if ('firstTime' in auth) return { ok: false as const, result: { ok: false, reason: 'wrong' as const } };
       const r = 'currentPin' in auth ? await attempt(auth.currentPin, 'pin', 'pin.change') : await attempt(auth.recoveryCode, 'recovery', 'pin.reset');
@@ -236,10 +310,12 @@ export function setPin(next: unknown, auth: SetPinAuth): Promise<{ ok: true; rec
       failures: 0, lockedUntil: 0, setAt: new Date().toISOString(),
     };
     writeProtected(FILE, record);
+    remember(record);
     memory.failures = 0; memory.lockedUntil = 0;
     logTrust({
-      operation: existing.state === 'missing' ? 'pin.set' : 'recoveryCode' in auth ? 'pin.reset' : 'pin.change', risk: 'high',
-      message: existing.state === 'missing' ? `An owner ${kind} was set up.` : 'recoveryCode' in auth ? 'The owner PIN was reset with the recovery code.' : 'The owner PIN was changed.',
+      operation: recovered ? 'pin.recover' : existing.state === 'missing' ? 'pin.set' : 'recoveryCode' in auth ? 'pin.reset' : 'pin.change', risk: 'high',
+      message: recovered ? 'The owner PIN record was missing or damaged; a new PIN was set with the recovery code.'
+        : existing.state === 'missing' ? `An owner ${kind} was set up.` : 'recoveryCode' in auth ? 'The owner PIN was reset with the recovery code.' : 'The owner PIN was changed.',
     });
     return { ok: true as const, recoveryCode };
   });
@@ -251,6 +327,9 @@ export function removePin(currentPin: unknown): Promise<VerifyResult> {
     const r = await attempt(currentPin, 'pin', 'pin.remove');
     if (!r.ok) return r;
     if (!removeFile(FILE)) return { ok: false, reason: 'unavailable' as const };
+    /* Removed by the owner, with the PIN: this installation is unprotected again, on purpose. */
+    removeFile(ENROLLED);
+    removeFile('trust-state.json');
     logTrust({ operation: 'pin.remove', risk: 'high', message: 'The owner PIN was removed. Voice requests are no longer checked.' });
     return r;
   });

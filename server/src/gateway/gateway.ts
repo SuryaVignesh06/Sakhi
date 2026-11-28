@@ -6,11 +6,15 @@ import {
 } from './catalog.js';
 import { currentAgent, currentTurn } from './context.js';
 import { currentRequest, principalForContext, restrictedOn, type RequestContext } from '../trust/context.js';
+import { isLocked } from '../trust/session.js';
 import { getPolicy, type GatewayPolicy } from './policy.js';
 import { principalForChannel, devicePrincipal } from './principal.js';
 import { judgePath, judgeUrl, restrictedMatcher, type ScopeConfig } from './scope.js';
 import { appendAudit, type AuditInput } from './audit.js';
 import { canonical, redactArgs, safeUrl, scrub, sha256 } from './redact.js';
+import { assessExposure, exposureLabel, riskScore, type Exposure } from './exposure.js';
+import { analyzeCommand } from './command.js';
+import { matchStanding } from '../trust/standing.js';
 import {
   consumeApproval, getAutonomy, onApprovalEvent, requestApproval, type Autonomy,
 } from '../tools/permissions.js';
@@ -123,6 +127,10 @@ export interface DecideInput {
   outsideScope: 'ask' | 'deny';
   /** Set only after `consumeApproval` succeeded for this exact binding. */
   approval: null | 'user' | 'session-grant' | 'auto';
+  /** What the request would expose (exposure.ts). */
+  exposure?: Exposure;
+  /** The owner's standing approval that covers this exact high-risk step. */
+  standing?: { id: string; name: string } | null;
 }
 
 type Verdict = Pick<PolicyDecision, 'decision' | 'reasonCode' | 'message' | 'ruleId' | 'risk' | 'effect' | 'requiredPermission'> & {
@@ -186,6 +194,21 @@ export function decide(i: DecideInput): Verdict {
   let risk: RiskLevel = c.risk;
   let effect: Effect = c.effect;
 
+  /* 2b ── Locked while running. The owner's own request may keep reading and
+     computing in the background; nothing it does may change or control
+     anything while Sakhi is locked, and after an unlock that needs a fresh yes. */
+  let reconfirm = false;
+  if (i.principal.lockState) {
+    const background = effect === 'read' || effect === 'interact' || (effect === 'write' && c.pre);
+    if (!background) {
+      if (i.principal.lockState === 'locked') {
+        return out('DENY', 'LOCKED', 'lock.background-only',
+          'Sakhi is locked. Work already running may keep reading and computing, but this step changes or controls something, so it was not run. Unlock and ask again.');
+      }
+      reconfirm = true;
+    }
+  }
+
   /* 3 ── Prohibitions */
   const rule = i.policy.overrides[key] ?? i.policy.overrides[`${i.tool}.*`];
   if (rule === 'deny') {
@@ -209,6 +232,13 @@ export function decide(i: DecideInput): Verdict {
     if (r.verdict === 'blocked') {
       return out('DENY', 'DESTINATION_NOT_ALLOWED', r.rule ?? 'url.blocked', r.note ?? 'That address cannot be opened.', { risk: 'prohibited' });
     }
+  }
+
+  /* 3b ── Protected data leaving this computer. Never automatic, never by a rule. */
+  if (i.exposure?.level === 'external' && i.exposure.secrets) {
+    return out('DENY', 'DATA_EXPOSURE', 'data.secrets-external',
+      `${c.does} would send credentials${i.exposure.destination ? ` to ${i.exposure.destination}` : ' off this computer'}, so it was not run.`,
+      { risk: 'prohibited' });
   }
 
   /* 4 ── Grants */
@@ -277,7 +307,8 @@ export function decide(i: DecideInput): Verdict {
     const no = (code: ReasonCode, rule: string, message: string) =>
       out('DENY', code, `rule.${rule}`, message, { requiredPermission: `rule:${bound.id}` });
     if (c.effect !== 'interact') {
-      if (!bound.operations.includes(key) && !bound.operations.includes(`${i.tool}.*`)) {
+      const insideCovered = (c.within ?? []).some((parent) => bound.operations.includes(`${i.tool}.${parent}`));
+      if (!bound.operations.includes(key) && !bound.operations.includes(`${i.tool}.*`) && !insideCovered) {
         return no('RULE_SCOPE_VIOLATION', 'operation', `"${key}" is not part of the rule "${bound.name}", so it was not run.`);
       }
       for (const r of i.resources) {
@@ -351,9 +382,15 @@ export function decide(i: DecideInput): Verdict {
     return out('ALLOW', 'ALLOWED_BY_POLICY', 'scheduled.permitted', `${c.does}.`, { risk, effect });
   }
 
-  if (outside) {
+  if (reconfirm) {
+    ask = true; ruleId = 'lock.interrupted';
+    why = 'It was interrupted when Sakhi locked, so it needs your OK again.';
+  } else if (outside) {
     ask = true; ruleId = 'fs.outside-scope.ask';
     why = 'It reaches outside the folders Sakhi is approved to work in.';
+  } else if (i.exposure?.personal && effect === 'commit') {
+    ask = true; ruleId = 'data.personal-external';
+    why = 'It would send personal details outside this computer.';
   } else if (rule === 'ask') {
     ask = true; ruleId = `user.ask:${key}`;
     why = 'You have asked to approve this each time.';
@@ -373,11 +410,19 @@ export function decide(i: DecideInput): Verdict {
     ask = false; ruleId = 'user.direct-command';
   } else if (rule === 'allow') {
     ask = false; ruleId = `user.allow:${key}`;
+  } else if (c.surface === 'remote-control' && c.operation === 'power.lock') {
+    /* Locking loses nothing and closes nothing. Making it wait for a yes at
+       the computer would mean it cannot be done from anywhere else — which
+       is the only place it is ever needed from. */
+    ask = false; ruleId = 'power.lock-protective';
   } else {
     switch (effect) {
       case 'read': case 'interact': break;
       case 'open': case 'control': case 'system': case 'destroy':
-        ask = i.autonomy === 'manual';
+        /* A step inside a screen task that manual mode has already asked
+           about is not asked about again — unless it is more than a step:
+           anything high-risk was stopped above, whatever the mode. */
+        ask = i.autonomy === 'manual' && !(i.origin === 'nested' && c.within?.length && (effect === 'open' || effect === 'control'));
         why = 'Manual mode asks before anything that acts on your computer.';
         break;
       case 'write':
@@ -414,6 +459,14 @@ export function decide(i: DecideInput): Verdict {
 
   if (!ask) return out('ALLOW', 'ALLOWED_BY_POLICY', ruleId, `${c.does}.`, { risk, effect });
 
+  /* A high-risk step the owner approved in advance, narrowly: this operation,
+     in this app, for this command. Only for the owner at this computer, never
+     for a voice, a guest, a phone, or work a lock interrupted. */
+  if (risk === 'high' && i.standing && !i.approval && !reconfirm && !outside && rule !== 'ask' && connectorMode === null && !ownerAuth
+    && i.principal.kind === 'user' && i.principal.trust !== 'owner-voice' && !i.principal.lockState) {
+    return out('ALLOW', 'ALLOWED_BY_RULE', `standing:${i.standing.id}`, `${c.does} — allowed by your standing approval "${i.standing.name}".`, { risk, effect });
+  }
+
   if (i.approval) {
     return out('ALLOW', i.approval === 'session-grant' ? 'ALLOWED_BY_SESSION_GRANT' : 'ALLOWED_BY_APPROVAL', ruleId,
       i.approval === 'session-grant' ? `${c.does} — allowed for this session.` : `${c.does} — approved.`, { risk, effect });
@@ -421,7 +474,7 @@ export function decide(i: DecideInput): Verdict {
   return out('REQUIRE_APPROVAL', outside ? 'OUTSIDE_APPROVED_SCOPE' : ownerAuth ? 'OWNER_AUTH_REQUIRED' : 'APPROVAL_REQUIRED', ruleId,
     `${c.does}. ${why}`.trim(), {
       risk, effect, ownerAuth,
-      rememberable: risk !== 'high' && !outside && connectorMode === null && !ownerAuth && i.principal.trust !== 'owner-voice',
+      rememberable: risk !== 'high' && !outside && !reconfirm && connectorMode === null && !ownerAuth && i.principal.trust !== 'owner-voice' && !i.exposure?.personal,
     });
 }
 
@@ -478,6 +531,8 @@ export interface GuardInput {
 
 export interface Outcome {
   ok: boolean;
+  /** The effect was observed afterwards, not just reported by the executor. */
+  verified?: boolean;
   cancelled?: boolean;
   /** Short category, never a stack trace or a payload. */
   error?: string;
@@ -502,9 +557,14 @@ interface Assessment {
   policy: GatewayPolicy;
   outsideScope: 'ask' | 'deny';
   source: DecideInput['toolSource'];
+  exposure: Exposure;
+  standing: { id: string; name: string } | null;
 }
 
 const surfaceOf = (c: Classified, fallback: Surface): Surface => (c.ok ? c.surface : fallback);
+
+/** Remote actions Sakhi's own lock does not stop, because they only take access away. Named by server code, never by a caller. */
+const PROTECTIVE = new Set(['power.lock', 'power.sleep']);
 
 function describeResource(r: ResolvedResource): string {
   if (r.kind === 'url') return safeUrl(r.resolved);
@@ -519,16 +579,36 @@ async function assess(input: GuardInput, requestId: string): Promise<Assessment>
      rule since the request began is seen; then the channel. A guest turn in
      flight on this channel wins over the channel default, so a call that
      lost its context cannot be read as the owner's. */
-  const context = input.principal ? null
-    : input.context ?? currentTurn().security ?? currentRequest() ?? restrictedOn(input.channel);
-  const principal = input.principal?.kind === 'device'
-    ? await devicePrincipal(input.principal.id)      // always re-read: grants may have changed
-    : input.principal ?? (context ? await principalForContext(context) : await principalForChannel(input.channel));
+  const turn = currentTurn();
+  /* A principal the calling code authenticated; failing that, the one the
+     surrounding work was started for (a queued phone action's own steps). */
+  const given = input.principal ?? (!input.context && !turn.security ? turn.principal : undefined);
+  const context = given ? null
+    : input.context ?? turn.security ?? currentRequest() ?? restrictedOn(input.channel);
+  let principal = given?.kind === 'device'
+    ? await devicePrincipal(given.id)                // always re-read: grants may have changed
+    : given ?? (context ? await principalForContext(context) : await principalForChannel(input.channel));
+  /* A lock stops every person, whichever way the request arrived. A context
+     is already judged for it above; this covers the paths that carry none —
+     the phone's action queue and its direct routes — so a paired phone
+     cannot keep working on a computer its owner locked. Work approved in
+     advance to run unattended is the one thing a lock does not stop. */
+  /* Locking the computer and putting it to sleep are the exception: they only
+     ever take access away, and the owner who walked off with Sakhi locked is
+     exactly who needs them from the phone. The device still needs its "power"
+     permission, checked below like any other request. */
+  const protective = input.remote !== undefined && PROTECTIVE.has(input.remote.name);
+  if (!context && !protective && (principal.kind === 'user' || principal.kind === 'device') && isLocked()) {
+    principal = {
+      kind: 'unauthenticated', id: principal.id, label: principal.label, interactive: false,
+      refusal: { code: 'LOCKED', message: 'Sakhi is locked, so nothing was run. Unlock it with your PIN first.' },
+    };
+  }
   const agent = input.agent !== undefined ? input.agent : currentAgent();
   const policy = getPolicy();
   const args = (input.args && typeof input.args === 'object' && !Array.isArray(input.args) ? input.args : {}) as Record<string, unknown>;
 
-  const env: ClassifyEnv = { filesRoot: filesRoot(), knownFolders: await knownFolders(), demoRoot: input.scope?.demoRoot };
+  const env: ClassifyEnv = { filesRoot: filesRoot(), knownFolders: await knownFolders(), demoRoot: input.scope?.demoRoot, origin: input.origin };
   const meta = input.remote ? undefined : toolMeta(input.tool);
   const classified: Classified = input.remote
     ? classifyRemote(input.remote, args)
@@ -610,10 +690,21 @@ async function assess(input: GuardInput, requestId: string): Promise<Assessment>
     v: policy.version, autonomy: getAutonomy(),
   }));
 
+  /* What it would expose, and whether the owner approved this exact kind of
+     step in advance. Both read from the request itself, at this moment. */
+  const command = classified.ok && classified.operation === 'screen.approve.command' && typeof args.command === 'string' ? analyzeCommand(args.command) : null;
+  const exposure = assessExposure({
+    effect: classified.ok ? classified.effect : 'system', surface: classified.ok ? classified.surface : 'desktop',
+    args, resources: resources.map((r) => ({ kind: r.kind, resolved: r.resolved })), command,
+  });
+  const app = resources.find((r) => r.kind === 'app')?.resolved;
+  const standing = classified.ok && classified.risk === 'high' ? matchStanding({ key: `${request.tool}.${classified.operation}`, app, command: command?.command }) : null;
+
   return {
     request, classified, resources, binding, policy,
     outsideScope: input.scope?.outsideScope ?? policy.outsideScope,
     source: input.remote ? 'catalog' : meta?.source ?? 'catalog',
+    exposure, standing,
   };
 }
 
@@ -625,8 +716,8 @@ function judge(a: Assessment, approval: DecideInput['approval']) {
     /* The cross-device queue has one contract with the phone: high-risk
        actions stop for confirmation, the rest run. The desktop's autonomy
        level is about the chat assistant and does not reach into it. */
-    autonomy: a.request.origin === 'remote-queue' ? 'assisted' : getAutonomy(),
-    outsideScope: a.outsideScope, approval,
+    autonomy: a.request.origin === 'remote-queue' || a.request.origin === 'remote-input' ? 'assisted' : getAutonomy(),
+    outsideScope: a.outsideScope, approval, exposure: a.exposure, standing: a.standing,
   });
 }
 
@@ -635,6 +726,16 @@ function record(
   state: ExecutionState, approval: ApprovalStatus, extra: Partial<AuditInput> = {}
 ): boolean {
   const r = a.request;
+  const risk = v?.risk ?? (a.classified.ok ? a.classified.risk : 'prohibited');
+  const effect = v?.effect ?? (a.classified.ok ? a.classified.effect : 'system');
+  const score = riskScore({
+    risk, effect, exposure: a.exposure,
+    outsideScope: a.resources.some((x) => x.verdict === 'unlisted'), overwrites: a.resources.some((x) => x.overwrites),
+    uncertain: r.operation === 'screen.uncertain',
+  });
+  const source = state === 'AWAITING_APPROVAL' ? 'AWAITING_USER'
+    : state === 'ALLOWED' ? (approval === 'granted' || approval === 'session-grant' ? 'USER_APPROVED' : v?.reasonCode === 'ALLOWED_BY_RULE' ? 'ALLOWED_BY_RULE' : 'AUTO_APPROVED')
+    : state === 'SUCCEEDED' ? 'EXECUTED' : state === 'FAILED' ? 'EXECUTION_FAILED' : state === 'CANCELLED' && v === null ? 'CANCELLED' : 'DENIED';
   const { persisted } = appendAudit({
     requestId: r.requestId, correlationId: r.correlationId,
     principal: { kind: r.principal.kind, id: r.principal.id, label: r.principal.label },
@@ -651,6 +752,8 @@ function record(
     trust: r.principal.trust ?? (r.principal.kind === 'device' ? 'device' : r.principal.kind === 'scheduled-job' ? 'unattended' : undefined),
     rule: r.principal.rule ? `${r.principal.rule.id}@${r.principal.rule.version}` : undefined,
     deviceId: r.principal.kind === 'device' ? r.principal.id : undefined,
+    riskScore: score, exposure: exposureLabel(a.exposure), decisionSource: source,
+    app: a.resources.find((x) => x.kind === 'app')?.resolved,
     ...extra,
   });
   const classified = a.classified;
@@ -755,6 +858,7 @@ export async function guard(input: GuardInput): Promise<Ticket> {
         closed = true;
         const state: ExecutionState = o.cancelled ? 'CANCELLED' : o.ok ? 'SUCCEEDED' : 'FAILED';
         record(a, null, state, 'not-required', {
+          ...(o.ok && o.verified ? { decisionSource: 'VERIFIED' } : {}),
           message: scrub(o.note ?? (o.ok ? 'Completed.' : o.cancelled ? 'Cancelled before it finished.' : 'It did not complete.')).slice(0, 300),
           durationMs: Date.now() - started,
           errorCategory: o.ok ? undefined : scrub(o.error ?? 'error').slice(0, 80),
@@ -813,6 +917,9 @@ export async function guard(input: GuardInput): Promise<Ticket> {
       grantLabel: `${input.title ?? a.request.tool}: ${c.does}`,
       autoEligible: v.risk !== 'high' && !v.ownerAuth,
       ownerAuth: v.ownerAuth,
+      /* A phone that asked for something high-risk does not also get to say
+         yes to it: that takes the person at the computer, or the owner's PIN. */
+      independentOf: a.request.principal.kind === 'device' && v.risk === 'high' ? a.request.principal.id : undefined,
       risk: v.risk,
       details: {
         requestId, agent: a.request.agent?.title ?? (a.request.origin === 'agent' ? 'General' : 'Sakhi'),
@@ -850,7 +957,7 @@ export async function guard(input: GuardInput): Promise<Ticket> {
     const via: ApprovalStatus = outcome.via === 'user' ? 'granted' : outcome.via;
     v = judge(a, outcome.via);
     if (v.decision !== 'ALLOW') return refuse(v, 'DENIED', via);
-    if (!record(a, v, 'ALLOWED', via)) {
+    if (!record(a, v, 'ALLOWED', via, { approvedBy: outcome.status === 'granted' ? outcome.by : undefined })) {
       return refuse(denied(a, 'AUDIT_UNAVAILABLE', 'audit.unavailable', 'The security log could not be written, so this was not run.'), 'DENIED', via);
     }
     const t = ticket(true, v, outcome.approvalId);

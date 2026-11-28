@@ -24,10 +24,22 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
+            <!-- The pairing QR, opened from the phone's camera or browser. -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="sakhi" android:host="pair" />
+            </intent-filter>
+
         </activity>
 
         <service android:name=".SakhiIslandService" android:exported="false" android:foregroundServiceType="specialUse">
             <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="User enabled camera cutout overlay showing desktop connection and phone music" />
+        </service>
+        <!-- Keeps the connection to the laptop up in the background, so approvals and alerts reach the notification shade. -->
+        <service android:name=".SakhiLinkService" android:exported="false" android:foregroundServiceType="specialUse">
+            <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Keeps the paired computer's approval requests and security alerts arriving while the app is in the background" />
         </service>
         <service android:name=".SakhiNotificationListener"
             android:label="Sakhi music and notifications"

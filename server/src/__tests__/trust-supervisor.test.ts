@@ -274,16 +274,21 @@ test('a request released while locked runs once and leaves Sakhi locked', async 
   assert.equal(admitDesktop({ via: 'keyboard', message: 'and another one' }).outcome, 'auth_required');
 });
 
-test('locking Sakhi stops a request that is already running', async () => {
+test('locking Sakhi stops what a running request would change; it may only go on reading', async () => {
   await protect();
   const ctx = routed(admitDesktop({ via: 'keyboard', message: 'tidy my documents' }));
+  const write = () => guard({ tool: 'filesystem', args: { action: 'write', path: P(DIRS.docs, 'tidied.txt'), content: 'x' }, origin: 'agent', signal: signal(), context: ctx, agent: null, noPrompt: true });
   assert.equal((await read(ctx)).allowed, true);
   lock();
-  const after = await read(ctx);
+  /* Work already running keeps reading and computing — it shows nothing and acts on nothing… */
+  assert.equal((await read(ctx)).allowed, true);
+  /* …but nothing it would change or control runs on a locked Sakhi. */
+  const after = await write();
   assert.deepEqual([after.allowed, after.decision.reasonCode], [false, 'LOCKED']);
-  /* Unlocking does not revive it: it was admitted before the lock. */
+  /* Unlocking does not silently revive it: what the lock interrupted needs a fresh yes. */
   unlock(issueProof('unlock'));
-  assert.equal((await read(ctx)).decision.reasonCode, 'LOCKED');
+  const again = await write();
+  assert.deepEqual([again.allowed, again.decision.decision], [false, 'REQUIRE_APPROVAL']);
   assert.equal(fsCalls.length, 0);
 });
 

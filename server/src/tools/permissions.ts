@@ -35,11 +35,17 @@ interface Pending {
   grantKey?: string;
   /** Only the verified owner may say yes: a click or a spoken "yes" is not enough. */
   ownerAuth: boolean;
+  /**
+   * The paired device whose request raised this card. That device cannot be
+   * the one that approves it — asking for something is not authority to
+   * agree to it — unless the owner's PIN was entered there.
+   */
+  independentOf?: string;
   /** High-risk prompts cannot be approved by voice while voice protection is on. */
   risk: string;
   reason: string;
   expiresAt: number;
-  finish: (status: ApprovalStatus) => void;
+  finish: (status: ApprovalStatus, by?: string) => void;
 }
 
 /**
@@ -56,6 +62,8 @@ interface Pending {
  */
 export interface AnswerAuth {
   via: 'click' | 'voice' | 'device';
+  /** `device` only: which paired device is answering. Set by the route from the token, never from the body. */
+  deviceId?: string;
   owner?: boolean;
   voiceTrusted?: boolean;
   /** Whether a PIN exists. Without one there is no owner to distinguish, and answers work as they always did. */
@@ -190,12 +198,14 @@ export interface ApprovalAsk {
   autoEligible: boolean;
   /** The yes must come from the verified owner. Never satisfied by a session grant. */
   ownerAuth?: boolean;
+  /** The device that asked. It may not approve its own request without the owner's PIN. */
+  independentOf?: string;
   risk?: string;
   details?: ApprovalDetails;
 }
 
 export type ApprovalOutcome =
-  | { status: 'granted'; approvalId: string; via: 'user' | 'session-grant' | 'auto' }
+  | { status: 'granted'; approvalId: string; via: 'user' | 'session-grant' | 'auto'; by?: string }
   | { status: 'denied' | 'cancelled' | 'expired'; approvalId?: string };
 
 type Listener = (e: { id: string; tool: string; reason: string; status: 'pending' | ApprovalStatus; channel?: string; bound: boolean }) => void;
@@ -224,7 +234,7 @@ function issue(binding: string): string {
  */
 export function requestApproval(ask: ApprovalAsk): Promise<ApprovalOutcome> {
   if (ask.signal.aborted) return Promise.resolve({ status: 'cancelled' });
-  if (ask.grantKey && !ask.ownerAuth && sessionGrants.has(ask.grantKey)) {
+  if (ask.grantKey && !ask.ownerAuth && !ask.independentOf && sessionGrants.has(ask.grantKey)) {
     return Promise.resolve({ status: 'granted', approvalId: issue(ask.binding), via: 'session-grant' });
   }
   if (ask.autoEligible && isAutoApprove()) {
@@ -236,7 +246,7 @@ export function requestApproval(ask: ApprovalAsk): Promise<ApprovalOutcome> {
 
   return new Promise<ApprovalOutcome>((resolve) => {
     let settled = false;
-    const finish = (status: ApprovalStatus) => {
+    const finish = (status: ApprovalStatus, by?: string) => {
       if (settled) return;
       settled = true;
       pending.delete(id);
@@ -249,7 +259,7 @@ export function requestApproval(ask: ApprovalAsk): Promise<ApprovalOutcome> {
         hub.emit('permission.resolved', { id, granted: false, status }, ask.channel);
       }
       resolve(status === 'granted'
-        ? { status, approvalId: issue(ask.binding), via: 'user' }
+        ? { status, approvalId: issue(ask.binding), via: 'user', by }
         : { status, approvalId: id });
     };
     const onAbort = () => finish('cancelled');
@@ -259,8 +269,8 @@ export function requestApproval(ask: ApprovalAsk): Promise<ApprovalOutcome> {
 
     pending.set(id, {
       id, tool: ask.tool, channel: ask.channel, binding: ask.binding,
-      grantKey: ask.ownerAuth ? undefined : ask.grantKey,
-      ownerAuth: ask.ownerAuth === true, risk: ask.risk ?? 'medium', reason: ask.reason, expiresAt, finish,
+      grantKey: ask.ownerAuth || ask.independentOf ? undefined : ask.grantKey,
+      ownerAuth: ask.ownerAuth === true, independentOf: ask.independentOf, risk: ask.risk ?? 'medium', reason: ask.reason, expiresAt, finish,
     });
     if (ask.grantKey && ask.grantLabel) grantLabels.set(ask.grantKey, ask.grantLabel);
     tell({ id, tool: ask.tool, reason: ask.reason, status: 'pending', channel: ask.channel, bound: true });
@@ -397,6 +407,12 @@ export function answerPermission(
     if (entry.ownerAuth && auth.owner !== true) {
       return { ok: false, needsOwner: true, reason: 'This one needs the owner. Enter the PIN to approve it.' };
     }
+    /* The device that asked cannot be the one that agrees. A different party
+       can: the person at the computer, or the owner's PIN on any phone
+       allowed to manage security (which is what `owner` records). */
+    if (entry.independentOf && auth.via === 'device' && auth.owner !== true && (!auth.deviceId || auth.deviceId === entry.independentOf)) {
+      return { ok: false, needsOwner: true, reason: 'A phone cannot approve its own request. Approve it at the computer, or with the owner\'s PIN under Security on a phone allowed to manage it.' };
+    }
     if (auth.via === 'voice' && auth.protection) {
       if (!auth.voiceTrusted) return { ok: false, needsOwner: true, reason: 'I could not verify that voice, so that "yes" was not taken as approval.' };
       if (entry.risk === 'high') return { ok: false, needsOwner: true, reason: 'This one cannot be approved by voice. Use the button on screen.' };
@@ -406,7 +422,8 @@ export function answerPermission(
     sessionGrants.set(entry.grantKey, { since: Date.now(), label: grantLabels.get(entry.grantKey) ?? entry.tool });
   }
   const channel = entry.channel;
-  entry.finish(granted ? 'granted' : 'denied');
+  const by = auth.via === 'device' ? (auth.owner ? 'phone+pin' : 'phone') : auth.via === 'voice' ? 'voice' : auth.owner ? 'desktop+pin' : 'desktop';
+  entry.finish(granted ? 'granted' : 'denied', by);
   return { ok: true, channel };
 }
 
@@ -424,8 +441,8 @@ export function listPending() {
 
 /** The waiting cards with what a reviewer needs to see. Reasons are already redacted by the gateway. */
 export function listPendingDetailed() {
-  return [...pending.values()].map(({ id, tool, channel, ownerAuth, risk, reason, expiresAt }) =>
-    ({ id, tool, channel: channel ?? 'main', ownerAuth, risk, reason, expiresAt }));
+  return [...pending.values()].map(({ id, tool, channel, ownerAuth, independentOf, risk, reason, expiresAt }) =>
+    ({ id, tool, channel: channel ?? 'main', ownerAuth, requestedByDevice: independentOf ?? null, risk, reason, expiresAt }));
 }
 
 export const pendingInfo = (id: string) => {

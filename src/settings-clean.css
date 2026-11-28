@@ -138,6 +138,11 @@ html:root .settings-modal-overlay.settings-modal-overlay .retro-card-head {
   background: transparent !important;
   border-bottom: 1px solid var(--pl-line) !important;
   padding: 16px 20px !important;
+  text-align: left !important;
+}
+html:root .settings-modal-overlay.settings-modal-overlay .retro-card-title-group,
+html:root .settings-modal-overlay.settings-modal-overlay .retro-card-title-text {
+  text-align: left !important;
 }
 html:root .settings-modal-overlay.settings-modal-overlay .retro-card-head h4 {
   font-size: 15px !important;
@@ -145,17 +150,27 @@ html:root .settings-modal-overlay.settings-modal-overlay .retro-card-head h4 {
   letter-spacing: 0 !important;
   text-transform: none !important;
   color: var(--pl-text-1) !important;
+  text-align: left !important;
+}
+html:root .settings-modal-overlay.settings-modal-overlay .retro-card-note {
+  margin: 0 !important;
+  font-size: 12.5px !important;
+  line-height: 1.45 !important;
+  color: var(--pl-text-2) !important;
+  text-align: left !important;
 }
 html:root .settings-modal-overlay.settings-modal-overlay .retro-card-icon { color: var(--pl-text-2) !important; }
-html:root .settings-modal-overlay.settings-modal-overlay .retro-card-body { padding: 4px 20px !important; }
+html:root .settings-modal-overlay.settings-modal-overlay .retro-card-body { padding: 4px 20px !important; text-align: left !important; }
 html:root .settings-modal-overlay.settings-modal-overlay .setting-row {
   border-color: var(--pl-line) !important;
   background: transparent !important;
   padding-top: 14px !important;
   padding-bottom: 14px !important;
+  text-align: left !important;
 }
-html:root .settings-modal-overlay.settings-modal-overlay .setting-row-label label { color: var(--pl-text-1) !important; font-weight: 500 !important; }
-html:root .settings-modal-overlay.settings-modal-overlay .setting-desc { color: var(--pl-text-3) !important; }
+html:root .settings-modal-overlay.settings-modal-overlay .setting-row-label { text-align: left !important; }
+html:root .settings-modal-overlay.settings-modal-overlay .setting-row-label label { color: var(--pl-text-1) !important; font-weight: 500 !important; text-align: left !important; }
+html:root .settings-modal-overlay.settings-modal-overlay .setting-desc { color: var(--pl-text-3) !important; text-align: left !important; }
 
 /* ─── Fields ─── */
 html:root .settings-modal-overlay.settings-modal-overlay .retro-input,
@@ -275,7 +290,7 @@ html:root .settings-modal-overlay.settings-modal-overlay .status-row { border-bo
    the page. Structure comes from hairlines, not from lighter fills: inner
    cards are black with a border, and fields and chips are a faint lift. */
 
-:root:not([data-theme='light']) {
+:root:not([data-theme='light']):not([data-theme='glass']) {
   --pl-dark-field: rgba(255, 255, 255, 0.05);
   --pl-dark-field-hover: rgba(255, 255, 255, 0.08);
   --pl-dark-line: rgba(255, 255, 255, 0.09);
@@ -283,30 +298,30 @@ html:root .settings-modal-overlay.settings-modal-overlay .status-row { border-bo
 }
 
 /* Settings */
-html:root:not([data-theme='light']) .settings-modal-overlay.settings-modal-overlay .retro-modal-card {
+html:root:not([data-theme='light']):not([data-theme='glass']) .settings-modal-overlay.settings-modal-overlay .retro-modal-card {
   background: #000 !important;
   border-color: var(--pl-dark-line-strong) !important;
 }
-html:root:not([data-theme='light']) .settings-modal-overlay.settings-modal-overlay .retro-card {
+html:root:not([data-theme='light']):not([data-theme='glass']) .settings-modal-overlay.settings-modal-overlay .retro-card {
   background: #000 !important;
   border-color: var(--pl-dark-line) !important;
 }
-html:root:not([data-theme='light']) .settings-modal-overlay.settings-modal-overlay .retro-input,
-html:root:not([data-theme='light']) .settings-modal-overlay.settings-modal-overlay .retro-select,
-html:root:not([data-theme='light']) .settings-modal-overlay.settings-modal-overlay .setting-input-text,
-html:root:not([data-theme='light']) .settings-modal-overlay.settings-modal-overlay .setting-select,
-html:root:not([data-theme='light']) .settings-modal-overlay.settings-modal-overlay .retro-search-wrap,
-html:root:not([data-theme='light']) .settings-modal-overlay.settings-modal-overlay .provider-pill:not(.active),
-html:root:not([data-theme='light']) .settings-modal-overlay.settings-modal-overlay .retro-reset-btn,
-html:root:not([data-theme='light']) .settings-modal-overlay.settings-modal-overlay .retro-close-btn {
+html:root:not([data-theme='light']):not([data-theme='glass']) .settings-modal-overlay.settings-modal-overlay .retro-input,
+html:root:not([data-theme='light']):not([data-theme='glass']) .settings-modal-overlay.settings-modal-overlay .retro-select,
+html:root:not([data-theme='light']):not([data-theme='glass']) .settings-modal-overlay.settings-modal-overlay .setting-input-text,
+html:root:not([data-theme='light']):not([data-theme='glass']) .settings-modal-overlay.settings-modal-overlay .setting-select,
+html:root:not([data-theme='light']):not([data-theme='glass']) .settings-modal-overlay.settings-modal-overlay .retro-search-wrap,
+html:root:not([data-theme='light']):not([data-theme='glass']) .settings-modal-overlay.settings-modal-overlay .provider-pill:not(.active),
+html:root:not([data-theme='light']):not([data-theme='glass']) .settings-modal-overlay.settings-modal-overlay .retro-reset-btn,
+html:root:not([data-theme='light']):not([data-theme='glass']) .settings-modal-overlay.settings-modal-overlay .retro-close-btn {
   background-color: var(--pl-dark-field) !important;
   border-color: var(--pl-dark-line) !important;
 }
-html:root:not([data-theme='light']) .settings-modal-overlay.settings-modal-overlay .retro-category-item.active {
+html:root:not([data-theme='light']):not([data-theme='glass']) .settings-modal-overlay.settings-modal-overlay .retro-category-item.active {
   background: var(--pl-dark-field-hover) !important;
 }
-html:root:not([data-theme='light']) .settings-modal-overlay.settings-modal-overlay .retro-sw:not(.is-on) {
+html:root:not([data-theme='light']):not([data-theme='glass']) .settings-modal-overlay.settings-modal-overlay .retro-sw:not(.is-on) {
   background: var(--pl-dark-field-hover) !important;
 }
-html:root:not([data-theme='light']) .settings-modal-overlay.settings-modal-overlay .retro-sw.is-on .retro-sw-knob { background: #000 !important; }
-html:root:not([data-theme='light']) .settings-modal-overlay.settings-modal-overlay .retro-save-btn { color: #000 !important; }
+html:root:not([data-theme='light']):not([data-theme='glass']) .settings-modal-overlay.settings-modal-overlay .retro-sw.is-on .retro-sw-knob { background: #000 !important; }
+html:root:not([data-theme='light']):not([data-theme='glass']) .settings-modal-overlay.settings-modal-overlay .retro-save-btn { color: #000 !important; }

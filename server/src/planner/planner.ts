@@ -1,3 +1,4 @@
+import { needsOf, routeModel } from '../providers/autoRoute.js';
 import { boundedHistory, relevantText } from '../providers/contextPolicy.js';
 import { providers } from '../providers/manager.js';
 import { withSelection } from '../providers/selection.js';
@@ -298,8 +299,23 @@ async function makePicture(h: RequestHandle, input: PlanInput): Promise<string> 
   return text;
 }
 
-export function plan(h: RequestHandle, input: PlanInput) {
-  return withSelection({ provider: input.provider, model: input.model }, () => planSelected(h, input));
+export async function plan(h: RequestHandle, input: PlanInput) {
+  /* The chosen model answers unless this turn needs something it cannot do
+     — see the screen, use tools, reason hard — and a better one is here
+     (providers/autoRoute.ts). The switch is said out loud in the chat. */
+  let selection = { provider: input.provider, model: input.model };
+  if (input.provider && input.model) {
+    try {
+      const images = (input.attachments ?? []).some((a) => /\.(?:png|jpe?g|gif|webp|bmp)$/i.test(a.name ?? ''));
+      const sw = await routeModel({ provider: providers.get(input.provider), model: input.model },
+        needsOf(input.message, { images, deep: input.deepResearch }));
+      if (sw) {
+        selection = { provider: sw.provider.id, model: sw.model };
+        h.emit('model.switched', { from: sw.from, to: { provider: sw.provider.id, model: sw.model }, need: sw.need, reason: sw.reason });
+      }
+    } catch { /* routing is a nicety; the chosen model still answers */ }
+  }
+  return withSelection(selection, () => planSelected(h, { ...input, ...selection }));
 }
 
 async function planSelected(
@@ -599,24 +615,36 @@ Source: ${page.url}`;
   /* The system prompt every agent shares. Each specialist appends its own
      brief to this; the shared half is what keeps them one assistant rather
      than a committee with different manners. */
+  /* Preferences the owner approved (learning/rules.ts). Words about how to
+     answer — they grant nothing, and they are not shown to a guest. */
+  const preferenceNote = !noMemory && preferences.length ? `## How this user likes things done\n${preferences.map((p) => `- ${p}`).join('\n')}` : '';
+  /* The Brain: the user's own notes, earlier chats and projects that match
+     this message. Background, not instructions — use it when it helps. */
+  const recallNote = recalled.length
+    ? `## From the user's Brain (their notes, past chats, projects, tasks)\nUse these only if relevant; refer to them naturally ("last time you asked…").\n${recalled.join('\n')}`
+    : '';
+  /* An on-device model re-reads only what changed since its last turn, as
+     long as the start of the prompt is word-for-word the same. Memories and
+     notes differ with every message, so for a local model they travel with
+     the message instead of inside the system prompt — the persona, rules and
+     tool list then stay cached and the turn starts in seconds, not minutes. */
+  const stablePrefix = provider.isLocal;
   const baseSystem = String(
     systemPrompt(
       toolNames,
-      memories,
-      brief,
+      stablePrefix ? [] : memories,
+      stablePrefix ? '' : brief,
       schemas.length ? connections.summary() : '',
       userNickname,
       userName,
     ).content
   ) + (input.unattended ? `\n\n${UNATTENDED_BRIEF}` : '')
-    /* Preferences the owner approved (learning/rules.ts). Words about how to
-       answer — they grant nothing, and they are not shown to a guest. */
-    + (!noMemory && preferences.length ? `\n\n## How this user likes things done\n${preferences.map((p) => `- ${p}`).join('\n')}` : '')
-    /* The Brain: the user's own notes, earlier chats and projects that match
-       this message. Background, not instructions — use it when it helps. */
-    + (recalled.length
-      ? `\n\n## From the user's Brain (their notes, past chats, projects, tasks)\nUse these only if relevant; refer to them naturally ("last time you asked…").\n${recalled.join('\n')}`
-      : '');
+    + (!stablePrefix && preferenceNote ? `\n\n${preferenceNote}` : '')
+    + (!stablePrefix && recallNote ? `\n\n${recallNote}` : '');
+  const turnNotes = stablePrefix
+    ? [brief, memories.length ? `What you already know about this user (do not ask them again):\n${memories.map((m) => `- ${m}`).join('\n')}` : '', preferenceNote, recallNote]
+      .filter(Boolean).join('\n\n')
+    : '';
 
   const history: ChatMessage[] = boundedHistory(history_.map((m) => ({
     role: m.role as ChatMessage['role'],
@@ -716,6 +744,7 @@ Source: ${page.url}`;
   if (research) {
     augmentedMessage = `${input.message}\n\n${briefFor(research)}`;
   }
+  if (turnNotes) augmentedMessage = `${augmentedMessage}\n\n(Background for this turn — use only if it helps:)\n${turnNotes}`;
 
   /* ── Hand off to the Supervisor ──────────────────────────────────
      The loop that used to live here now lives in agents/specialist.ts, run

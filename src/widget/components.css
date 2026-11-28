@@ -1,0 +1,548 @@
+/* components.css — Apple-Grade Shared Components for Sakhi Island */
+
+/* 1. Surface Card (Unified Liquid Glass) */
+.surface-card {
+  background: var(--lg-card-bg);
+  backdrop-filter: var(--lg-blur);
+  -webkit-backdrop-filter: var(--lg-blur);
+  border-radius: var(--r-card-sm, 20px);
+  box-shadow: var(--lg-inner-shadow), var(--lg-drop-shadow);
+  border: 0 !important;
+  position: relative;
+  overflow: hidden;
+}
+
+.surface-card::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1.15px;
+  background: var(--lg-rim-subtle);
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+}
+
+.surface-card--raised {
+  background: var(--lg-btn-bg);
+}
+
+/* 2. Button Variants */
+.btn-neutral {
+  position: relative;
+  background: var(--lg-btn-bg);
+  backdrop-filter: var(--lg-pill-blur);
+  -webkit-backdrop-filter: var(--lg-pill-blur);
+  color: var(--text-1);
+  border-radius: var(--r-pill, 999px);
+  border: 0 !important;
+  padding: 6px 14px;
+  font-family: var(--font-body);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  box-shadow: var(--lg-inner-shadow);
+  transition: background 180ms ease, transform 120ms ease;
+  user-select: none;
+}
+.btn-neutral::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1px;
+  background: var(--lg-rim-subtle);
+  -webkit-mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  mask: linear-gradient(#fff 0 0) content-box, linear-gradient(#fff 0 0);
+  -webkit-mask-composite: xor;
+  mask-composite: exclude;
+  pointer-events: none;
+}
+.btn-neutral:hover {
+  background: var(--lg-btn-hover-bg);
+}
+.btn-neutral:active {
+  transform: scale(0.96);
+}
+
+.btn-primary {
+  background: #FFFFFF !important;
+  color: #000000 !important;
+  border-radius: var(--r-pill, 999px);
+  border: 0 !important;
+  padding: 6px 16px;
+  font-family: var(--font-body);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  transition: opacity 180ms ease, transform 120ms ease;
+  user-select: none;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
+}
+.btn-primary:hover {
+  opacity: 0.92;
+}
+.btn-primary:active {
+  transform: scale(0.96);
+}
+
+.btn-tinted {
+  background: var(--accent-tint) !important;
+  color: var(--accent) !important;
+  border-radius: var(--r-pill, 999px);
+  border: 0 !important;
+  padding: 6px 14px;
+  font-family: var(--font-body);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  transition: background 180ms ease, transform 120ms ease;
+  user-select: none;
+}
+.btn-tinted:hover {
+  background: var(--accent-glow) !important;
+}
+.btn-tinted:active {
+  transform: scale(0.96);
+}
+
+.btn-active {
+  background: var(--accent) !important;
+  color: #000000 !important;
+  border-radius: var(--r-pill, 999px);
+  border: 0 !important;
+  padding: 6px 14px;
+  font-family: var(--font-body);
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  user-select: none;
+}
+
+/* 3. Segmented Control with Sliding Thumb */
+/* Apple / One UI Nested Glass Segmented Controls (.glass-inset compatible: zero nested backdrop-filter) */
+.segmented-control {
+  background: rgba(255, 255, 255, 0.08);
+  padding: 3px;
+  border-radius: var(--r-pill, 999px);
+  display: inline-flex;
+  position: relative;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), inset 0 -1px 0 rgba(255, 255, 255, 0.06), 0 2px 8px rgba(0, 0, 0, 0.22);
+  border: 0 !important;
+  user-select: none;
+}
+
+.segmented-control .segmented-thumb {
+  position: absolute;
+  top: 2.5px;
+  bottom: 2.5px;
+  left: 2.5px;
+  background: linear-gradient(180deg, #ffffff 0%, #f1f4f9 100%);
+  border-radius: var(--r-pill, 999px);
+  box-shadow:
+    inset 0 1px 0 #ffffff,
+    0 2px 10px rgba(0, 0, 0, 0.34);
+  border: 0 !important;
+  transition: transform 220ms var(--ease-out), width 220ms var(--ease-out);
+  pointer-events: none;
+  z-index: 1;
+}
+
+.segmented-control .segmented-opt {
+  position: relative;
+  z-index: 2;
+  padding: 5px 12px;
+  font-family: var(--font-body);
+  font-size: 11.5px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.68);
+  background: transparent;
+  border: 0 !important;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color 180ms ease;
+  line-height: 1.2;
+}
+
+.segmented-control .segmented-opt.active {
+  color: #090a0d;
+  font-weight: 700;
+  text-shadow: none;
+}
+
+/* 4. Apple-Grade Toggle Switch — .glass-inset track + thumb (zero nested backdrop-filter) */
+.toggle-switch {
+  width: 42px;
+  height: 24px;
+  border-radius: var(--r-pill, 999px);
+  background: rgba(255, 255, 255, 0.10);
+  position: relative;
+  cursor: pointer;
+  transition: background 200ms ease, box-shadow 200ms ease;
+  border: 0 !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), inset 0 -1px 0 rgba(255, 255, 255, 0.08), 0 2px 8px rgba(0, 0, 0, 0.25);
+  flex-shrink: 0;
+  user-select: none;
+}
+
+.toggle-switch.active {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.96) 0%, rgba(232, 236, 242, 0.92) 100%) !important;
+  box-shadow: 0 0 14px rgba(255, 255, 255, 0.30), inset 0 1px 1px rgba(255, 255, 255, 0.95);
+}
+
+.toggle-switch .toggle-thumb {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #FFFFFF;
+  position: absolute;
+  top: 3px;
+  left: 3px;
+  transition: transform 200ms cubic-bezier(0.18, 0.89, 0.32, 1.28), background 200ms ease;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45), inset 0 1px 1px rgba(255, 255, 255, 0.85);
+  pointer-events: none;
+}
+
+.toggle-switch.active .toggle-thumb {
+  transform: translateX(18px);
+  background: #0a0b0e;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
+}
+
+/* 5. Custom Horizontal Slider */
+.h-slider-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+}
+
+.h-slider-row .slider-icon {
+  color: var(--text-2);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.h-slider-track {
+  flex: 1;
+  height: 10px;
+  background: var(--surface-2);
+  border-radius: 5px;
+  position: relative;
+  cursor: pointer;
+  box-shadow: var(--hairline-inner);
+  overflow: visible;
+}
+
+.h-slider-fill {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  background: var(--accent);
+  border-radius: 5px;
+  transition: width 60ms linear;
+}
+
+.h-slider-thumb {
+  position: absolute;
+  top: 50%;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #FFFFFF;
+  transform: translate(-50%, -50%);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
+  pointer-events: none;
+  transition: transform 100ms ease;
+}
+
+/* Native input range reset if fallback used */
+input[type="range"].h-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 10px;
+  border-radius: 5px;
+  background: var(--surface-2);
+  box-shadow: var(--hairline-inner);
+  outline: none;
+  cursor: pointer;
+  margin: 0;
+}
+
+input[type="range"].h-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #FFFFFF;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.5);
+  border: 0;
+  cursor: pointer;
+  transition: transform 120ms ease;
+}
+input[type="range"].h-slider::-webkit-slider-thumb:hover {
+  transform: scale(1.08);
+}
+
+/* 6. Vertical Orb Capsule (Home-wide hardware HUD) */
+.orb-capsule {
+  width: 40px;
+  height: 72px;
+  border-radius: 20px;
+  background: var(--surface-2);
+  position: relative;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 0;
+  box-shadow: var(--hairline-inner);
+  border: 0 !important;
+  cursor: pointer;
+  user-select: none;
+}
+
+.orb-capsule .orb-fill {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  transition: height 120ms ease-out;
+  z-index: 1;
+  border-top-left-radius: 8px;
+  border-top-right-radius: 8px;
+  box-shadow: 0 -2px 8px rgba(255, 255, 255, 0.25);
+}
+
+.orb-capsule .orb-fill--brightness {
+  background: var(--warn, #F5D547);
+}
+
+.orb-capsule .orb-fill--volume {
+  background: var(--accent);
+}
+
+.orb-capsule.is-muted .orb-fill--volume {
+  background: var(--surface-3);
+  box-shadow: none;
+}
+
+.orb-capsule .orb-val {
+  position: relative;
+  z-index: 2;
+  font-family: var(--font-display);
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text-1);
+  font-feature-settings: "tnum" 1, "cv05" 1;
+  margin-top: 2px;
+  pointer-events: none;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.8);
+}
+
+.orb-capsule .orb-icon {
+  position: relative;
+  z-index: 2;
+  color: var(--text-2);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin-bottom: 2px;
+  pointer-events: none;
+}
+
+/* 360° Color Spectrum Slider */
+.color-spectrum-wrapper {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  margin-top: 6px;
+  margin-bottom: 4px;
+}
+
+.color-spectrum-track {
+  flex: 1;
+  height: 14px;
+  border-radius: 999px;
+  background: linear-gradient(to right,
+    #FF0000 0%,
+    #FF7F00 17%,
+    #FFFF00 33%,
+    #00FF00 50%,
+    #00FFFF 67%,
+    #0000FF 83%,
+    #8B00FF 92%,
+    #FF0000 100%
+  );
+  position: relative;
+  cursor: pointer;
+  box-shadow: inset 0 0 2px rgba(0, 0, 0, 0.5), 0 1px 4px rgba(0, 0, 0, 0.4);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  touch-action: none;
+}
+
+.color-spectrum-thumb {
+  position: absolute;
+  top: 50%;
+  left: 20%;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #ffffff;
+  transform: translate(-50%, -50%);
+  box-shadow: 0 0 4px rgba(0, 0, 0, 0.8), 0 2px 6px rgba(0, 0, 0, 0.5);
+  border: 2px solid #000000;
+  pointer-events: none;
+}
+
+.color-spectrum-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.color-spectrum-preview {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  border: 1.5px solid rgba(255, 255, 255, 0.5);
+  box-shadow: 0 0 8px currentColor;
+  display: inline-block;
+}
+
+.color-spectrum-val {
+  font-family: var(--font-display);
+  font-size: 10.5px;
+  color: rgba(255, 255, 255, 0.7);
+  white-space: nowrap;
+}
+
+/* 7. Theme Swatches */
+.swatch-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: nowrap;
+  width: 100%;
+  overflow: visible;
+  padding: 4px 2px;
+}
+
+.swatch-btn {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  border: 0 !important;
+  cursor: pointer;
+  position: relative;
+  transition: transform 140ms ease, box-shadow 140ms ease;
+  outline: none;
+  flex-shrink: 0;
+  box-sizing: border-box;
+}
+.swatch-btn:hover {
+  transform: scale(1.08);
+}
+.swatch-btn.active {
+  box-shadow: 0 0 0 2.5px #000000, 0 0 0 4.5px #FFFFFF;
+  transform: scale(1.04);
+}
+.swatch-btn[data-theme="blossom"] {
+  background: #FF7AB6;
+}
+.swatch-btn[data-theme="neon"], .swatch-btn[data-theme="mint"] {
+  background: #6CF0A0;
+}
+.swatch-btn[data-theme="sunset"] {
+  background: #FF9A3C;
+}
+.swatch-btn[data-theme="sky"] {
+  background: #60A5FA;
+}
+.swatch-btn[data-theme="iris"] {
+  background: #A78BFA;
+}
+.swatch-btn[data-theme="coral"] {
+  background: #FB7185;
+}
+
+/* ═══════════════════════════════════════════════════════════════════
+   8. LIQUID GLASS CARDS & AMBIENT CANVAS (Prompt v5 Section 3)
+   ═══════════════════════════════════════════════════════════════════ */
+.glass-panel {
+  background: var(--glass-fill);
+  box-shadow: var(--glass-rim), var(--glass-shadow);
+  border-radius: var(--r-card, 26px);
+  position: relative;
+  overflow: hidden;
+  border: 0 !important;
+}
+
+.ambient-wash-canvas {
+  position: absolute;
+  inset: -20px;
+  width: calc(100% + 40px);
+  height: calc(100% + 40px);
+  pointer-events: none;
+  z-index: 0;
+  image-rendering: auto;
+  filter: blur(36px) opacity(0.35);
+  mask-image: radial-gradient(ellipse at center, rgba(0, 0, 0, 1) 40%, rgba(0, 0, 0, 0) 80%);
+  -webkit-mask-image: radial-gradient(ellipse at center, rgba(0, 0, 0, 1) 40%, rgba(0, 0, 0, 0) 80%);
+}
+
+.glass-chip {
+  background: rgba(255, 255, 255, 0.08);
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.2), inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+  border-radius: var(--r-pill, 999px);
+  color: var(--text-1);
+  font-family: var(--font-body);
+  font-size: 11px;
+  font-weight: 500;
+  padding: 4px 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+  border: 0 !important;
+  transition: background 140ms ease, transform 120ms ease;
+  user-select: none;
+}
+.glass-chip:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+.glass-chip:active {
+  transform: scale(0.96);
+}
+.glass-chip.active {
+  background: var(--accent-tint);
+  color: var(--accent);
+  box-shadow: inset 0 1px 1px var(--accent-glow), inset 0 0 0 1px var(--accent);
+}

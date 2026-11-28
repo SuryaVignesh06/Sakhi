@@ -1124,6 +1124,16 @@ export async function troubleshootLaptopProblem(problemQuery: string): Promise<T
 /**
  * Executes a list of troubleshooting actions directly.
  */
+/**
+ * The calls that change this computer, reached through one object so a test
+ * can put recorders in their place. The tests used to apply the real fixes:
+ * every backend test run opened Settings → System → Power & battery and
+ * changed the screen brightness and power mode on the machine running it.
+ */
+export const laptopSystem = {
+  setBrightness, setPowerMode, setVolume, setAudioMute, flushDns, cleanStorage, testNetwork, openWindowsSetting, killProcess,
+};
+
 export async function executeTroubleshootFixes(
   actions: TroubleshootAction[],
   progress?: (pct: number, msg: string) => void
@@ -1139,37 +1149,37 @@ export async function executeTroubleshootFixes(
     try {
       if (act.action === 'set_brightness') {
         const val = typeof act.value === 'number' ? act.value : 35;
-        const r = await setBrightness(val);
+        const r = await laptopSystem.setBrightness(val);
         results.push(r.message);
       } else if (act.action === 'set_power_mode') {
         const val = (act.value as any) || 'efficiency';
-        const r = await setPowerMode(val);
+        const r = await laptopSystem.setPowerMode(val);
         results.push(r.message);
       } else if (act.action === 'set_volume') {
         const val = typeof act.value === 'number' ? act.value : 65;
-        const r = await setVolume(val);
+        const r = await laptopSystem.setVolume(val);
         results.push(r.message);
       } else if (act.action === 'set_mute') {
         const val = Boolean(act.value);
-        const r = await setAudioMute(val);
+        const r = await laptopSystem.setAudioMute(val);
         results.push(r.message);
       } else if (act.action === 'flush_dns') {
-        const r = await flushDns();
+        const r = await laptopSystem.flushDns();
         results.push(r.message);
       } else if (act.action === 'clean_storage') {
-        const r = await cleanStorage();
+        const r = await laptopSystem.cleanStorage();
         results.push(r.message);
       } else if (act.action === 'test_network') {
-        const r = await testNetwork();
+        const r = await laptopSystem.testNetwork();
         results.push(r.message);
       } else if (act.action === 'open_settings') {
         const val = String(act.value || 'display');
-        const r = await openWindowsSetting(val);
+        const r = await laptopSystem.openWindowsSetting(val);
         results.push(r.message);
       } else if (act.action === 'kill_process') {
         const val = String(act.value || '');
         if (val) {
-          const r = await killProcess(val);
+          const r = await laptopSystem.killProcess(val);
           results.push(r.message);
         }
       }

@@ -688,7 +688,7 @@ export async function scrollDesktop(direction: 'up' | 'down' = 'down', steps = 5
 /**
  * Discovers screen context: active foreground window and open windows.
  */
-export async function inspectScreen(): Promise<{
+export async function inspectScreen(opts: { requireForeground?: boolean } = {}): Promise<{
   activeWindow: { title: string; process: string; pid: number } | null;
   openWindows: DesktopWindow[];
 }> {
@@ -735,7 +735,7 @@ Add-Type -TypeDefinition $sig -ErrorAction SilentlyContinue
     } catch {}
   }
 
-  if (!activeWindow && windows.length > 0) {
+  if (!activeWindow && !opts.requireForeground && windows.length > 0) {
     activeWindow = {
       pid: windows[0].pid,
       process: windows[0].process,

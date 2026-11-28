@@ -1,3 +1,4 @@
+import { plainActivity } from '../gateway/plainLog.js';
 import crypto from 'node:crypto';
 import path from 'node:path';
 import { guard } from '../gateway/gateway.js';
@@ -34,7 +35,7 @@ import { listActions } from '../remote/registry.js';
 import { runCommand } from '../intents/command.js';
 import { orchestrator } from '../orchestrator/orchestrator.js';
 import { plan } from '../planner/planner.js';
-import { answerPermission } from '../tools/permissions.js';
+import { answerPermission, onApprovalEvent } from '../tools/permissions.js';
 import express from 'express';
 import * as files from '../remote/files.js';
 import { screenAgent, focusInfo } from '../remote/agent.js';
@@ -54,9 +55,10 @@ import { ensureLan } from '../connect/channel/service.js';
 import { deviceChanged } from '../devices/registry.js';
 import { appLock, checkPasskeyShape, passkeyMessage, PasskeyRejected } from '../devices/appLock.js';
 import { admitMobile, supervised } from '../trust/supervisor.js';
-import { authStatus } from '../trust/pin.js';
+import { authStatus, onAuthFailure, verifyMessage, verifyPin } from '../trust/pin.js';
+import { AccessRejected, accessRequestsForPhone, answerAccessFromPhone, approveAccessWithPin, onAccessRequest } from '../trust/accessRequests.js';
 import { endGuestStartedBy } from '../trust/guest.js';
-import { isLocked, ownerOnlyVoice, spendProof } from '../trust/session.js';
+import { isLocked, issueProof, lock as lockSakhi, ownerOnlyVoice, spendProof, unlock as unlockSakhi } from '../trust/session.js';
 import { logTrust } from '../trust/vault.js';
 
 /**
@@ -96,8 +98,9 @@ const recentRefusals = new Map<string, number>();
 connect.use((req: DeviceRequest, res, next) => {
   res.on('finish', () => {
     const refused = res.statusCode === 401 || res.statusCode === 403;
-    const write = req.method !== 'GET' || req.path === '/files/content';
-    if (!refused && !(write && RECORDED.test(req.path))) return;
+    const canonical = req.path.toLowerCase().replace(/\/+$/, '') || '/';
+    const write = req.method !== 'GET' || canonical === '/files/content';
+    if (!refused && !(write && RECORDED.test(canonical))) return;
     if (refused) {
       const key = `${req.device?.id ?? req.ip}:${req.path}`;
       if (Date.now() - (recentRefusals.get(key) ?? 0) < 3000) return;
@@ -131,7 +134,10 @@ connect.use((req: DeviceRequest, res, next) => {
 // Device grants do not bypass the tool policy or its resource restrictions.
 // Routes without an approval UI stop on REQUIRE_APPROVAL instead of inventing consent.
 connect.use(async (req: DeviceRequest, res, next) => {
-  const p = req.path;
+  /* Routes match without regard to case or a trailing slash, so the path is
+     judged the same way: `/FILES/content` and `/files/rename/` are the routes
+     they reach, not something this check has never heard of. */
+  const p = req.path.toLowerCase().replace(/\/+$/, '') || '/';
   if (!req.device || !/^\/(files(?:\/|$)|screen\/|media\/|power\/unlock$)/.test(p)) return next();
   const channel = req.device.kind === 'desktop' ? 'main' : `mobile:${req.device.id}:direct`;
   let input: Parameters<typeof guard>[0] = {
@@ -167,6 +173,150 @@ connect.use(async (req: DeviceRequest, res, next) => {
 });
 
 setPairingUiPort(Number(process.env.VITE_PORT ?? 5173));
+
+/* ─── A WRONG PIN IS HEARD ABOUT ON THE PHONE ─────────────────────────
+   Someone guessing at the laptop is something its owner should learn of on
+   the phone in their pocket. Every paired phone gets a notice — now if it is
+   connected, otherwise the moment it next connects. It says where and how
+   many times; it never carries what was typed. */
+export function wrongPinNotice(f: { failures: number; why: string; lockedForMs: number; at: number }) {
+  const onPhone = /\(phone\)$/.test(f.why);
+  const wait = f.lockedForMs >= 120_000 ? `${Math.round(f.lockedForMs / 60_000)} minutes` : `${Math.round(f.lockedForMs / 1000)} seconds`;
+  return {
+    kind: 'wrong-pin' as const,
+    title: onPhone ? 'Wrong Sakhi PIN on a paired phone' : 'Wrong Sakhi PIN on your laptop',
+    message: `A wrong PIN was entered ${onPhone ? 'on a paired phone' : 'on your laptop'} (attempt ${f.failures}).`
+      + (f.lockedForMs ? ` Further attempts are blocked for ${wait}.` : ''),
+    attempt: f.failures,
+    at: new Date(f.at).toISOString(),
+  };
+}
+/* Every paired phone hears of it, as every paired phone hears of a wrong PIN:
+   it used to go only to phones with "Security controls" switched on, which a
+   newly paired phone never has, so the request reached nobody. */
+onAccessRequest(async (r) => {
+  let told = 0;
+  try {
+    for (const d of await listDevices()) {
+      if (d.isHost) continue;
+      deviceBus.notify(d.id, { type: 'device.control', deviceId: d.id, command: 'alert', payload: {
+        kind: 'access-request', title: 'Your laptop is asking to be unlocked',
+        message: `Request from the lock screen: "${r.reason || 'no reason given'}". Approve or decline it here.`, requestId: r.id, at: new Date(r.createdAt).toISOString() } });
+      told += 1;
+    }
+  } catch { /* the request stands */ }
+  return told;
+});
+onAuthFailure((f) => {
+  void (async () => {
+    const payload = wrongPinNotice(f);
+    for (const d of await listDevices()) {
+      if (d.isHost) continue;
+      deviceBus.notify(d.id, { type: 'device.control', deviceId: d.id, command: 'alert', payload });
+    }
+    void audit({ kind: 'device', summary: payload.title, detail: payload.message });
+  })().catch(() => { /* a notice that cannot be sent must not change the PIN check */ });
+});
+
+/* ─── SOMETHING IS WAITING FOR A YES: SAY SO ON THE PHONE ─────────────
+   A card that is answered at the computer within a few seconds never
+   reaches a phone. One that is still waiting after that does: the owner is
+   probably not at the keyboard. A phone allowed to manage security is told
+   what is being asked and can answer with the PIN; any other phone is told
+   only that something is waiting, and where to answer it. The phone whose
+   own turn raised the card is told what it is, because it already knows. */
+const APPROVAL_NOTICE_MS = Number(process.env.SAKHI_APPROVAL_NOTICE_MS ?? 6000);
+const approvalTimers = new Map<string, NodeJS.Timeout>();
+const approvalsTold = new Set<string>();
+const isApprovalNotice = (id: string) => (e: { type: string; payload?: unknown }) =>
+  e.type === 'device.control' && (e.payload as { kind?: string; id?: string } | undefined)?.kind === 'approval' && (e.payload as { id?: string }).id === id;
+
+async function tellPhonesOfApproval(e: { id: string; reason: string; channel?: string }) {
+  const asker = /^mobile:([^:]+):/.exec(e.channel ?? '')?.[1];
+  const keepMs = getPolicy().approvalTtlSeconds * 1000;
+  approvalsTold.add(e.id);
+  for (const d of await listDevices()) {
+    if (d.isHost) continue;
+    const oversees = d.permissions.security === true;
+    deviceBus.notify(d.id, { type: 'device.control', deviceId: d.id, command: 'alert', payload: {
+      kind: 'approval', id: e.id, at: new Date().toISOString(), canApprove: oversees,
+      title: 'Sakhi is waiting for your approval',
+      message: oversees || d.id === asker ? e.reason : 'Something on your laptop is waiting for a yes or a no.',
+    } }, keepMs);
+  }
+}
+onApprovalEvent((e) => {
+  if (e.status === 'pending') {
+    const t = setTimeout(() => { approvalTimers.delete(e.id); void tellPhonesOfApproval(e).catch(() => { /* the card stands */ }); }, APPROVAL_NOTICE_MS);
+    t.unref?.();
+    approvalTimers.set(e.id, t);
+    return;
+  }
+  const t = approvalTimers.get(e.id);
+  if (t) { clearTimeout(t); approvalTimers.delete(e.id); }
+  if (!approvalsTold.delete(e.id)) return;
+  /* Answered, cancelled or expired: the notice on each phone goes with it. */
+  deviceBus.forget(isApprovalNotice(e.id));
+  deviceBus.broadcast({ type: 'device.control', deviceId: '', command: 'alert', payload: { kind: 'approval-resolved', id: e.id } });
+});
+
+/* ─── THE LOCK SCREEN ASKING THIS PHONE ───────────────────────────────
+   Any paired phone sees the request and may decline it. Saying yes opens
+   Sakhi only when the owner has switched that on at the computer; this
+   computer's own window can never answer for a phone. */
+connect.get('/access-requests', (req: DeviceRequest, res) => {
+  if (!req.device || req.device.kind === 'desktop') return res.json({ requests: [], canApprove: false, minutes: 0 });
+  res.json(accessRequestsForPhone());
+});
+connect.post('/access-requests/:id', async (req: DeviceRequest, res) => {
+  const d = req.device;
+  if (!d || d.kind === 'desktop') return res.status(403).json({ ok: false, error: 'Only a paired phone can answer an access request.' });
+  const by = { kind: 'device' as const, id: d.id, label: d.name };
+  try {
+    /* A yes with the owner's PIN, typed on the phone: checked here, against
+       the same attempt counter as the computer, and the PIN is not kept. */
+    if (req.body?.granted === true && typeof req.body?.pin === 'string') {
+      const v = await verifyPin(req.body.pin, 'access (phone)');
+      res.setHeader('Cache-Control', 'no-store');
+      if (!v.ok) return res.status(v.reason === 'locked' ? 429 : v.reason === 'unavailable' ? 503 : 401).json({ ok: false, error: verifyMessage(v), retryAfterMs: v.retryAfterMs ?? 0 });
+      const r = approveAccessWithPin(req.params.id, by);
+      void audit({ deviceId: d.id, deviceName: d.name, kind: 'device', summary: `${d.name} unlocked Sakhi with the PIN, answering a lock screen request` });
+      return res.json({ ok: true, status: r.status });
+    }
+    const r = answerAccessFromPhone(req.params.id, req.body?.granted === true, by);
+    void audit({ deviceId: d.id, deviceName: d.name, kind: 'device', summary: `${d.name} ${r.status === 'approved' ? 'unlocked Sakhi from the lock screen request' : 'declined a lock screen access request'}` });
+    res.json({ ok: true, status: r.status, grantUntil: r.grantUntil });
+  } catch (e) {
+    if (e instanceof AccessRejected) return res.status(e.code === 'unknown' ? 404 : e.code === 'policy' || e.code === 'owner' ? 403 : 409).json({ ok: false, error: e.message, code: e.code });
+    res.status(500).json({ ok: false, error: (e as Error).message });
+  }
+});
+
+/* Whether Sakhi's own lock is on. A paired phone runs into the lock on every
+   request anyway; this lets it say so once, with the way to open it. */
+connect.get('/lock-state', requireDevice, (_req: DeviceRequest, res) => {
+  res.json({ locked: isLocked(), canUnlock: authStatus().configured, pinSet: authStatus().configured });
+});
+
+/* Any paired phone may lock Sakhi: it only ever takes access away. */
+connect.post('/lock-sakhi', requireDevice, (req: DeviceRequest, res) => {
+  const d = req.device!;
+  const r = lockSakhi(d.kind === 'desktop' ? undefined : { kind: 'device', id: d.id, label: d.name });
+  res.status(r.ok ? 200 : 400).json({ ok: r.ok, error: r.error, locked: isLocked() });
+});
+
+/* Unlocking takes the owner's PIN, typed on the phone and checked here —
+   the same check and the same attempt counter as at the computer. */
+connect.post('/unlock-sakhi', requireDevice, async (req: DeviceRequest, res) => {
+  const d = req.device!;
+  const by = d.kind === 'desktop' ? undefined : { kind: 'device' as const, id: d.id, label: d.name };
+  res.setHeader('Cache-Control', 'no-store');
+  const v = await verifyPin(typeof req.body?.pin === 'string' ? req.body.pin : '', 'unlock (phone)');
+  if (!v.ok) return res.status(v.reason === 'locked' ? 429 : v.reason === 'unavailable' ? 503 : 401).json({ ok: false, error: verifyMessage(v), retryAfterMs: v.retryAfterMs ?? 0 });
+  if (!isLocked()) return res.json({ ok: true, locked: false });
+  const r = unlockSakhi(issueProof('unlock', by?.id ?? 'local-user'), by);
+  res.status(r.ok ? 200 : 400).json({ ok: r.ok, error: r.error, locked: isLocked() });
+});
 
 /* Trust and rules, for a phone the desktop has allowed to manage security. */
 connect.use('/security', connectSecurity);
@@ -734,7 +884,7 @@ connect.post('/chat/permission', requireDevice, (req: DeviceRequest, res) => {
      channel is rebuilt from the device the token resolved to, so one phone
      cannot answer another's — or the desktop's — by naming its card. */
   const channel = `mobile:${req.device!.id}:${turnId}`;
-  const answered = answerPermission(String(id), granted === true, false, channel, { via: 'device', protection: ownerOnlyVoice() });
+  const answered = answerPermission(String(id), granted === true, false, channel, { via: 'device', deviceId: req.device!.id, protection: ownerOnlyVoice() });
   res.json({ answered });
 });
 
@@ -742,11 +892,14 @@ connect.get('/actions/catalogue', requireDevice, (_req, res) => {
   res.json({ actions: listActions() });
 });
 
-connect.get('/actions', requireDevice, async (req, res) => {
+connect.get('/actions', requireDevice, async (req: DeviceRequest, res) => {
   const limit = Number(req.query.limit ?? 30);
+  const actions = await listActionsFor({ limit: Number.isFinite(limit) ? limit : 30, viewer: req.device });
   res.json({
-    actions: await listActionsFor({ limit: Number.isFinite(limit) ? limit : 30 }),
-    pending: await pendingCount(),
+    actions,
+    /* A phone's count is of its own; only the computer's is of everything. */
+    pending: req.device?.kind === 'desktop' ? await pendingCount()
+      : actions.filter((a) => ['queued', 'waiting_for_permission', 'waiting_for_input'].includes(a.state)).length,
   });
 });
 
@@ -760,7 +913,9 @@ connect.post('/actions', requireDevice, async (req: DeviceRequest, res) => {
       originDeviceId: req.device?.id ?? null,
       originDeviceName: req.device?.name ?? null,
       conversationId: typeof conversationId === 'string' ? conversationId : null,
-      confirmed: Boolean(confirmed),
+      /* Only the computer's own window confirms in the same breath. A phone's
+         "confirmed" is its own word about its own request, and is not read. */
+      confirmed: confirmed === true && req.device?.kind === 'desktop',
     });
     res.status(202).json({ action: view });
   } catch (e) {
@@ -769,24 +924,44 @@ connect.post('/actions', requireDevice, async (req: DeviceRequest, res) => {
   }
 });
 
-connect.get('/actions/:id', requireDevice, async (req, res) => {
-  const view = await getActionView(req.params.id);
+connect.get('/actions/:id', requireDevice, async (req: DeviceRequest, res) => {
+  const view = await getActionView(req.params.id, req.device);
   if (!view) return res.status(404).json({ error: 'No such action.' });
   res.json({ action: view });
 });
 
+/**
+ * Says yes or no to an action that is waiting.
+ *
+ * No is taken from whoever the action concerns. Yes is the owner's: a click
+ * at the computer, or — from a phone allowed to manage security — a PIN
+ * proof minted for this action on this phone (`/security/verify` with
+ * `action:<id>`). The phone that asked for the action has no shortcut.
+ */
 connect.post('/actions/:id/confirm', requireDevice, async (req: DeviceRequest, res) => {
   const granted = req.body?.granted !== false;
-  const view = await confirmAction(req.params.id, granted, req.device);
-  if (!view) return res.status(409).json({ error: 'That action is not waiting for confirmation.' });
-  res.json({ action: view });
+  const id = req.params.id;
+  try {
+    const view = await confirmAction(id, granted, req.device,
+      () => spendProof(typeof req.body?.proof === 'string' ? req.body.proof : undefined, `action:${id}`, req.device!.id) === 'ok');
+    if (!view) return res.status(409).json({ error: 'That action is not waiting for confirmation.' });
+    res.json({ action: view });
+  } catch (e) {
+    if (e instanceof ActionRejected) {
+      logTrust({ operation: 'action.approval-refused', decision: 'DENY', reasonCode: 'OWNER_AUTH_REQUIRED', requestId: id,
+        principal: { kind: 'device', id: req.device!.id, label: req.device!.name }, deviceId: req.device!.id,
+        message: `${req.device!.name} tried to approve a waiting action without the owner's verification. It is still waiting.` });
+      return res.status(e.reason === 'owner' ? 401 : 403).json({ error: e.message, code: 'OWNER_AUTH_REQUIRED', needsPin: e.reason === 'owner' });
+    }
+    throw e;
+  }
 });
 
 /** Answers a question an action stopped on (state waiting_for_input). */
-connect.post('/actions/:id/answer', requireDevice, async (req, res) => {
+connect.post('/actions/:id/answer', requireDevice, async (req: DeviceRequest, res) => {
   const value = typeof req.body?.value === 'string' ? req.body.value : '';
   if (!value) return res.status(400).json({ error: 'An answer is required.' });
-  const view = await answerAction(req.params.id, value);
+  const view = await answerAction(req.params.id, value, req.device);
   if (!view) return res.status(409).json({ error: 'That action is not waiting for an answer, or that is not one of its choices.' });
   res.json({ action: view });
 });
@@ -812,8 +987,8 @@ connect.get('/windows', requireDevice, async (req: DeviceRequest, res) => {
   res.json({ windows: await listWindows() });
 });
 
-connect.post('/actions/:id/cancel', requireDevice, async (req, res) => {
-  res.json({ cancelled: await cancelAction(req.params.id) });
+connect.post('/actions/:id/cancel', requireDevice, async (req: DeviceRequest, res) => {
+  res.json({ cancelled: await cancelAction(req.params.id, req.device) });
 });
 
 /* ─── SYSTEM STATUS ───────────────────────────────────────────────── */
@@ -840,6 +1015,10 @@ connect.get('/system', requireDevice, async (req: DeviceRequest, res) => {
     systemReason: maySeeSystem ? null : 'This device does not have permission to read system information.',
     power: maySeePower ? await powerStatus() : null,
     powerReason: maySeePower ? null : 'This device does not have permission to control power.',
+    /* Sakhi's own lock, which a paired phone runs into on every request while
+       it is on. Said here so the phone can show one plain "locked" with the
+       way to open it, rather than each screen failing separately. */
+    sakhi: { locked: isLocked(), canUnlock: req.device?.kind === 'desktop' || hasScope(req.device, 'security') },
     desktop: { id: await hostDevice(), name: (await hostAsDevice()).name },
     at: new Date().toISOString(),
   });
@@ -1062,7 +1241,7 @@ connect.get('/screen/frame.jpg', requireDevice, requireRemote, async (req, res) 
 connect.post('/screen/input', requireDevice, requireRemote, async (req: DeviceRequest, res) => {
   try {
     const events = Array.isArray(req.body?.events) ? req.body.events : [req.body];
-    const clicked = await applyScreenInput(events);
+    const clicked = await applyScreenInput(events, { deviceId: req.device!.kind === 'desktop' ? null : req.device!.id });
     /* A tap may have put the caret in a text box on the laptop. Say so, and
        the phone opens its keyboard by itself — whatever is typed there goes
        straight into that box. */
@@ -1164,13 +1343,13 @@ connect.get('/media/stream', requireDevice, requireMedia, (_req, res) => {
   res.on('close', () => { clearInterval(heartbeat); unsubscribe(); });
 });
 
-const MEDIA_OPS = new Set(['playpause', 'play', 'pause', 'next', 'previous', 'volumeup', 'volumedown', 'mute']);
+const MEDIA_OPS = new Set(['playpause', 'play', 'pause', 'stop', 'seek', 'next', 'previous', 'volumeup', 'volumedown', 'mute']);
 connect.post('/media/:op', requireDevice, requireMedia, async (req: DeviceRequest, res) => {
   const op = req.params.op;
   if (!MEDIA_OPS.has(op)) return res.status(400).json({ error: `Unknown media action ${op}.` });
   try {
     const sessionId = typeof req.body?.sessionId === 'string' ? req.body.sessionId.slice(0, 512) : undefined;
-    const done = await media.control(op, sessionId);
+    const done = await media.control(op, sessionId, op === 'seek' ? Number(req.body?.seconds) : undefined);
     void audit({ ...actorOf(req), kind: 'action', summary: `Media: ${op}` });
     res.json({ ok: true, done });
   } catch (e) { agentError(e, res); }
@@ -1182,9 +1361,25 @@ function clamp(n: number, lo: number, hi: number): number {
 
 /* ─── AUDIT ───────────────────────────────────────────────────────── */
 
-connect.get('/audit', requireDevice, async (req, res) => {
+connect.get('/audit', requireDevice, async (req: DeviceRequest, res) => {
   const limit = Number(req.query.limit ?? 100);
-  res.json({ entries: await readAudit(Number.isFinite(limit) ? limit : 100) });
+  /* The computer reads the whole history. A phone reads its own part of it,
+     unless it is one allowed to oversee. */
+  const all = req.device?.kind === 'desktop' || hasScope(req.device, 'security');
+  res.json({ entries: await readAudit(Number.isFinite(limit) ? limit : 100, all ? undefined : req.device!.id) });
+});
+
+/**
+ * What Sakhi did on the laptop, in plain words, for the phone's home screen.
+ * Same rule as /audit: the whole picture for a phone allowed to oversee
+ * security, otherwise only what this phone itself asked for.
+ */
+connect.get('/activity', requireDevice, (req: DeviceRequest, res) => {
+  const all = req.device?.kind === 'desktop' || hasScope(req.device, 'security');
+  const limit = Number(req.query.limit);
+  const { items, summary } = plainActivity({ limit: Number.isFinite(limit) ? limit : 40,
+    since: new Date(Date.now() - 2 * 86_400_000).toISOString(), deviceId: all ? undefined : req.device!.id });
+  res.json({ items, summary, limited: !all });
 });
 
 /* ─── PRESENCE ────────────────────────────────────────────────────── */

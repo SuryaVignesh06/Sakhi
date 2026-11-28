@@ -23,9 +23,9 @@ type Tab = 'overview' | 'sources' | 'evidence' | 'data';
 
 const STATUS: Record<ResearchPackage['coverage'][number]['status'], { label: string; cls: string }> = {
   SUPPORTED: { label: 'Supported', cls: 'ok' },
-  PARTIALLY_SUPPORTED: { label: 'Partial', cls: 'part' },
-  INSUFFICIENT_EVIDENCE: { label: 'Not established', cls: 'none' },
-  CONFLICTED: { label: 'Conflicting', cls: 'conf' },
+  PARTIALLY_SUPPORTED: { label: 'Some evidence', cls: 'part' },
+  INSUFFICIENT_EVIDENCE: { label: 'More evidence needed', cls: 'none' },
+  CONFLICTED: { label: 'Sources disagree', cls: 'conf' },
 };
 
 const RETRIEVAL: Record<string, string> = {
@@ -50,9 +50,7 @@ export const ResearchDossier = memo(function ResearchDossier({
   const primary = read.filter((s) => s.primary).length;
   const independent = read.filter((s) => s.independence === 'independent').length;
   const covered = pkg.coverage.filter((c) => c.status === 'SUPPORTED').length;
-  const coveragePct = pkg.coverage.length
-    ? Math.round((pkg.coverage.reduce((n, c) => n + (c.status === 'SUPPORTED' ? 1 : c.status === 'PARTIALLY_SUPPORTED' || c.status === 'CONFLICTED' ? 0.5 : 0), 0) / pkg.coverage.length) * 100)
-    : 0;
+  const tabs: Tab[] = ['overview', 'sources', 'evidence', 'data'];
 
   const json = useMemo(() => JSON.stringify(pkg, null, 2), [pkg]);
 
@@ -66,54 +64,67 @@ export const ResearchDossier = memo(function ResearchDossier({
   };
 
   return (
-    <aside className="rd" aria-label="Research dossier">
+    <aside className="rd" aria-label="Research details">
       <header className="rd-head">
         <div className="rd-head-top">
           <span className={`rd-mode rd-mode--${pkg.mode}`}>{pkg.mode === 'deep' ? 'Deep research' : 'Quick research'}</span>
-          <button type="button" className="rd-x" onClick={onClose} aria-label="Close dossier"><X size={16} /></button>
+          <button type="button" className="rd-x" onClick={onClose} aria-label="Close research details"><X size={18} /></button>
         </div>
         <h2 className="rd-title">{pkg.plan.core}</h2>
         <div className="rd-stats">
-          <span><Clock size={12} /> {(pkg.manifest.elapsedMs / 1000).toFixed(1)}s</span>
-          <span><Layers size={12} /> {read.length}/{pkg.manifest.candidates} sources read</span>
-          <span><ShieldCheck size={12} /> {primary} primary</span>
-          <span><GitBranch size={12} /> {independent} independent</span>
+          <span><BookOpen size={14} /> {read.length} sources read</span>
+          <span title="Original research, official documents, or first-hand accounts"><ShieldCheck size={14} /> {primary} original sources</span>
+          <span><Clock size={14} /> Completed in {(pkg.manifest.elapsedMs / 1000).toFixed(1)}s</span>
         </div>
-        <nav className="rd-tabs" role="tablist">
-          {(['overview', 'sources', 'evidence', 'data'] as Tab[]).map((t) => (
-            <button key={t} role="tab" aria-selected={tab === t} className={tab === t ? 'is-on' : ''} onClick={() => setTab(t)}>
-              {t === 'overview' ? 'Overview' : t === 'sources' ? `Sources ${pkg.sources.length}` : t === 'evidence' ? `Evidence ${pkg.evidence.length}` : 'Data'}
+        <nav className="rd-tabs" role="tablist" aria-label="Research sections" onKeyDown={e => {
+          const current = tabs.indexOf(tab);
+          const next = e.key === 'ArrowRight' ? (current + 1) % tabs.length : e.key === 'ArrowLeft' ? (current + tabs.length - 1) % tabs.length : e.key === 'Home' ? 0 : e.key === 'End' ? tabs.length - 1 : -1;
+          if (next < 0) return;
+          e.preventDefault(); setTab(tabs[next]);
+          e.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]')[next]?.focus();
+        }}>
+          {tabs.map((t) => (
+            <button key={t} id={`rd-tab-${t}`} aria-controls="rd-panel" tabIndex={tab === t ? 0 : -1} role="tab" aria-selected={tab === t} className={tab === t ? 'is-on' : ''} onClick={() => setTab(t)}>
+              {t === 'overview' ? 'Summary' : t === 'sources' ? `Sources · ${pkg.sources.length}` : t === 'evidence' ? 'Supporting quotes' : 'Export'}
             </button>
           ))}
         </nav>
       </header>
 
-      <div className="rd-body">
+      <div className="rd-body" id="rd-panel" role="tabpanel" aria-labelledby={`rd-tab-${tab}`} tabIndex={0}>
         {tab === 'overview' && (
           <>
-            <section className="rd-card">
-              <div className="rd-cover">
-                <div className="rd-ring" style={{ ['--p' as any]: `${coveragePct * 3.6}deg` }}>
-                  <span>{coveragePct}%</span>
-                </div>
-                <div>
-                  <div className="rd-h">Evidence coverage</div>
-                  <div className="rd-muted">{covered} of {pkg.coverage.length} sub-questions fully supported by two or more independent sources.</div>
-                </div>
+            <section className={`rd-verification ${covered === pkg.coverage.length && covered > 0 ? 'is-supported' : ''}`}>
+              <ShieldCheck size={22} aria-hidden="true" />
+              <div><h3>{covered > 0 ? `${covered} of ${pkg.coverage.length} questions verified` : 'More evidence is needed'}</h3>
+                <p>{covered > 0 ? 'Verified questions have support from at least two independent sources.' : 'The sources read did not provide enough independent support to fully verify the questions below. Treat the answer as a starting point.'}</p>
+                <span>{independent} independent sources read · {pkg.evidence.length} supporting passages found</span>
               </div>
+            </section>
+            <section className="rd-card rd-findings">
+              <h3 className="rd-h">What we could verify</h3>
+              <p className="rd-muted">Open a question to see its evidence and sources.</p>
               <ul className="rd-cov">
                 {pkg.coverage.map((c) => (
                   <li key={c.id}>
-                    <span className={`rd-pill rd-pill--${STATUS[c.status].cls}`}>{STATUS[c.status].label}</span>
-                    <span className="rd-cov-q">{c.question}</span>
-                    <span className="rd-cov-src">{c.sources.join(' ') || '—'}</span>
+                    <details className="rd-answer">
+                      <summary><span className="rd-cov-q">{c.question}</span><span className={`rd-pill rd-pill--${STATUS[c.status].cls}`}>{STATUS[c.status].label}</span></summary>
+                      <p>{c.evidence || 'No supporting passage was recorded for this question.'}</p>
+                      {c.sources.length > 0 ? <div className="rd-answer-sources">{c.sources.map(id => {
+                        const source = byId.get(id);
+                        return source ? <a key={id} href={source.url} target="_blank" rel="noreferrer">{id} · {source.domain}<ExternalLink size={12} /></a> : <span key={id}>{id}</span>;
+                      })}</div> : <p className="rd-muted">No sources linked to this question.</p>}
+                    </details>
                   </li>
                 ))}
               </ul>
+              {!pkg.coverage.length && <p className="rd-muted">No question-by-question assessment was recorded. You can still review the sources and supporting quotes.</p>}
             </section>
 
-            <section className="rd-card">
-              <div className="rd-h">How the question was understood</div>
+            <details className="rd-card rd-method">
+              <summary>How this research was done</summary>
+              <div className="rd-method-content">
+              <div className="rd-h">Scope of the search</div>
               <dl className="rd-dl">
                 <dt>Intent</dt><dd>{pkg.plan.intent}</dd>
                 <dt>Domains</dt><dd>{pkg.plan.sectors.join(', ')}</dd>
@@ -122,17 +133,18 @@ export const ResearchDossier = memo(function ResearchDossier({
                 {pkg.plan.version && (<><dt>Version</dt><dd>{pkg.plan.version}</dd></>)}
                 {pkg.plan.siteTargets.length > 0 && (<><dt>Primary targets</dt><dd>{pkg.plan.siteTargets.join(', ')}</dd></>)}
               </dl>
-              <div className="rd-h rd-h--sm">Searches run in parallel</div>
+              <div className="rd-h rd-h--sm">Searches used</div>
               <ul className="rd-queries">
                 {pkg.plan.queries.map((q) => (
                   <li key={q.q}><Search size={12} /><span className="rd-q">{q.q}</span><span className="rd-muted">{q.purpose} · {q.hits}</span></li>
                 ))}
               </ul>
-            </section>
+              </div>
+            </details>
 
             {pkg.conflicts.length > 0 && (
               <section className="rd-card rd-card--warn">
-                <div className="rd-h"><AlertTriangle size={14} /> Possible conflicts</div>
+                <div className="rd-h"><AlertTriangle size={14} /> Where sources disagree</div>
                 {pkg.conflicts.map((c) => (
                   <div key={c.id} className="rd-conf">
                     <div className="rd-conf-topic">{c.topic}</div>
@@ -149,13 +161,14 @@ export const ResearchDossier = memo(function ResearchDossier({
 
             {pkg.gaps.length > 0 && (
               <section className="rd-card">
-                <div className="rd-h">Gaps & limitations</div>
+                <div className="rd-h">What is still unclear</div>
                 <ul className="rd-gaps">{pkg.gaps.map((g) => <li key={g}>{g}</li>)}</ul>
               </section>
             )}
 
-            <section className="rd-card">
-              <div className="rd-h">Crawl manifest</div>
+            <details className="rd-card rd-method">
+              <summary>Source collection details</summary>
+              <div className="rd-method-content">
               <div className="rd-grid">
                 <div><b>{pkg.manifest.candidates}</b><span>candidates</span></div>
                 <div><b>{pkg.manifest.selected}</b><span>selected</span></div>
@@ -169,12 +182,14 @@ export const ResearchDossier = memo(function ResearchDossier({
                   Skipped: {Object.entries(pkg.manifest.skipped).map(([k, v]) => `${k.replace(/_/g, ' ')} ${v}`).join(' · ')}
                 </div>
               )}
-            </section>
+              </div>
+            </details>
           </>
         )}
 
         {tab === 'sources' && (
           <ol className="rd-sources">
+            {!pkg.sources.length && <li className="rd-muted">No sources were saved for this research. Try a more specific question or run a deeper search.</li>}
             {pkg.sources.map((s) => (
               <li key={s.id} className={`rd-src ${s.retrieval === 'failed' ? 'is-failed' : ''}`}>
                 <img src={s.favicon} alt="" className="rd-fav" loading="lazy" />
@@ -238,7 +253,7 @@ export const ResearchDossier = memo(function ResearchDossier({
         )}
       </div>
 
-      <footer className="rd-foot"><BookOpen size={12} /> Every claim in the answer cites an [S#] from the Sources tab.</footer>
+      <footer className="rd-foot"><BookOpen size={14} /> Source labels such as [S1] link the answer to its references.</footer>
     </aside>
   );
 });

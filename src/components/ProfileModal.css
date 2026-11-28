@@ -23,27 +23,34 @@
   position: relative;
   width: 100%;
   max-width: 520px;
-  border-radius: 24px;
-  padding: 24px;
+  border-radius: 28px;
+  padding: 26px;
   box-sizing: border-box;
   animation: pm-scale-up 0.22s cubic-bezier(0.16, 1, 0.3, 1);
   color: #ffffff;
   overflow: hidden;
 
-  /* Black fill with chat box gradient outline */
-  background:
-    linear-gradient(#09090d, #09090d) padding-box,
-    linear-gradient(135deg, #F9A8D4 0%, #FFFFFF 50%, #7DD3FC 100%) border-box;
-  border: 1.5px solid transparent;
-  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.8), 0 0 24px rgba(255, 255, 255, 0.06);
+  /* Liquid Glass fill with specular top rim highlight */
+  background: rgba(18, 18, 24, 0.78);
+  backdrop-filter: blur(28px) saturate(190%);
+  -webkit-backdrop-filter: blur(28px) saturate(190%);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow:
+    0 28px 72px rgba(0, 0, 0, 0.75),
+    inset 0 1px 1px 0 rgba(255, 255, 255, 0.22),
+    inset 0 -1px 1px 0 rgba(0, 0, 0, 0.4);
 }
 
 :root[data-theme='light'] .pm-card {
-  background:
-    linear-gradient(#ffffff, #ffffff) padding-box,
-    linear-gradient(135deg, #ec4899 0%, #a855f7 35%, #6366f1 70%, #0ea5e9 100%) border-box;
+  background: rgba(255, 255, 255, 0.85);
+  backdrop-filter: blur(28px) saturate(190%);
+  -webkit-backdrop-filter: blur(28px) saturate(190%);
   color: #0f172a;
-  box-shadow: 0 20px 48px rgba(0, 0, 0, 0.12), 0 0 20px rgba(99, 102, 241, 0.1);
+  border: 1px solid rgba(0, 0, 0, 0.1);
+  box-shadow:
+    0 20px 48px rgba(0, 0, 0, 0.12),
+    inset 0 1px 1px 0 rgba(255, 255, 255, 0.9),
+    inset 0 -1px 1px 0 rgba(0, 0, 0, 0.05);
 }
 
 .pm-card-shine {
@@ -149,14 +156,16 @@
   align-items: center;
   gap: 16px;
   padding: 14px;
-  border-radius: 18px;
-  background: rgba(255, 255, 255, 0.03);
-  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 20px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
 }
 
 :root[data-theme='light'] .pm-avatar-row {
   background: rgba(0, 0, 0, 0.02);
   border: 1px solid rgba(0, 0, 0, 0.07);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.6);
 }
 
 .pm-avatar-wrap {
@@ -289,46 +298,50 @@
 }
 
 .pm-field input {
-  height: 40px;
-  padding: 0 12px;
-  border-radius: 12px;
-  background: rgba(255, 255, 255, 0.05);
+  height: 42px;
+  padding: 0 16px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.06);
   border: 1px solid rgba(255, 255, 255, 0.12);
   color: #ffffff;
   font: inherit;
   font-size: 13.5px;
   outline: none;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.25), inset 0 1px 0 rgba(255, 255, 255, 0.08);
   transition: border-color 0.15s, box-shadow 0.15s, background 0.15s;
 }
 
 :root[data-theme='light'] .pm-field input {
-  background: #f8fafc;
+  background: rgba(0, 0, 0, 0.04);
   border: 1px solid rgba(0, 0, 0, 0.12);
   color: #0f172a;
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.8);
 }
 
 .pm-field input:focus {
-  border-color: rgba(255, 255, 255, 0.5);
-  box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.12);
-  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.45);
+  box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.12), inset 0 1px 0 rgba(255, 255, 255, 0.15);
+  background: rgba(255, 255, 255, 0.09);
 }
 
 :root[data-theme='light'] .pm-field input:focus {
-  border-color: rgba(0, 0, 0, 0.45);
-  box-shadow: 0 0 0 3px rgba(0, 0, 0, 0.08);
+  border-color: rgba(0, 0, 0, 0.4);
+  box-shadow: 0 0 0 3px rgba(0, 0, 0, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.9);
   background: #ffffff;
 }
 
 .pm-field--highlight {
-  padding: 12px;
-  border-radius: 16px;
-  background: rgba(255, 255, 255, 0.03);
+  padding: 14px;
+  border-radius: 20px;
+  background: rgba(255, 255, 255, 0.04);
   border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
 }
 
 :root[data-theme='light'] .pm-field--highlight {
   background: rgba(0, 0, 0, 0.02);
   border: 1px solid rgba(0, 0, 0, 0.09);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.6);
 }
 
 .pm-field-hint {
@@ -346,15 +359,17 @@
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding: 12px 14px;
-  border-radius: 16px;
-  background: rgba(255, 255, 255, 0.03);
+  padding: 14px 16px;
+  border-radius: 20px;
+  background: rgba(255, 255, 255, 0.04);
   border: 1px dashed rgba(255, 255, 255, 0.2);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
 }
 
 :root[data-theme='light'] .pm-preview-box {
   background: rgba(0, 0, 0, 0.02);
   border: 1px dashed rgba(0, 0, 0, 0.18);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.6);
 }
 
 .pm-preview-header {
@@ -441,28 +456,30 @@
   align-items: center;
   justify-content: center;
   gap: 6px;
-  height: 36px;
-  padding: 0 16px;
-  border-radius: 999px;
+  height: 38px;
+  padding: 0 18px;
+  border-radius: 9999px;
   font: inherit;
   font-size: 13px;
   font-weight: 600;
   cursor: pointer;
   border: 0;
-  transition: all 0.15s;
+  transition: transform 0.15s cubic-bezier(0.16, 1, 0.3, 1), background 0.15s, box-shadow 0.15s;
 }
 
 .pm-btn--primary {
   background: #ffffff;
   color: #000000;
   font-weight: 600;
-  border: 1px solid rgba(255, 255, 255, 0.4);
+  border: 1px solid rgba(255, 255, 255, 0.5);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.2), inset 0 1px 1px rgba(255, 255, 255, 0.8);
 }
 
 :root[data-theme='light'] .pm-btn--primary {
   background: #000000;
   color: #ffffff;
   border: 1px solid #000000;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.15), inset 0 1px 1px rgba(255, 255, 255, 0.2);
 }
 
 .pm-btn--primary:hover:not(:disabled) {

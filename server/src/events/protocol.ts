@@ -45,6 +45,8 @@ export type AppEvent = ComputerEvents
   | Envelope<'conversation.started', { conversationId: string; provider: string; model: string }>
   | Envelope<'planner.stage', { stage: PlannerStage; description?: string }>
   | Envelope<'provider.selected', { provider: string; model: string }>
+  /** Sakhi chose a better model for this turn than the one picked (providers/autoRoute.ts). */
+  | Envelope<'model.switched', { from: { provider: string; model: string }; to: { provider: string; model: string }; need: 'vision' | 'tools' | 'reasoning'; reason: string }>
   | Envelope<'agent.selected', { agent: AgentName }>
   | Envelope<'tool.started', { tool: string; title?: string }>
   | Envelope<'tool.progress', { tool: string; progress: number; message?: string }>

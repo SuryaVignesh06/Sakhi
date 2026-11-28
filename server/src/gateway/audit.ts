@@ -121,10 +121,16 @@ export interface AuditQuery {
   q?: string;
   /** 'allowed' | 'denied' | 'approval' | 'failed' */
   outcome?: string;
+  /** 'security': decisions, approvals, executions, trust and monitoring. 'activity': app lifecycle diagnostics only. */
+  category?: string;
   risk?: string;
   agent?: string;
   tool?: string;
   principal?: string;
+  /** Who decided or what came of it: AUTO_APPROVED, USER_APPROVED, ALLOWED_BY_RULE, POLICY_DENIED, USER_DENIED, EXPIRED, AWAITING_USER — or EXECUTED, VERIFIED, EXECUTION_FAILED. */
+  source?: string;
+  /** The application acted in, as recorded (e.g. "Code", "Antigravity"). */
+  app?: string;
   from?: string;
   to?: string;
   limit?: number;
@@ -156,8 +162,47 @@ export interface AuditEntry {
   durationMs?: number;
   errorCategory?: string;
   conversationId?: string;
+  /** 0–100, and its band: LOW < 30 ≤ MEDIUM < 60 ≤ HIGH < 90 ≤ CRITICAL. */
+  riskScore?: number;
+  riskLevel?: 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
+  /** Where data would go: "none", "local", or "external: host" with secret/personal marks. */
+  exposure?: string;
+  app?: string;
+  /** Who made the decision. */
+  decidedBy?: 'AUTO_APPROVED' | 'USER_APPROVED' | 'ALLOWED_BY_RULE' | 'POLICY_DENIED' | 'USER_DENIED' | 'EXPIRED' | 'AWAITING_USER' | 'CANCELLED';
+  /** What came of it, once it ran. */
+  result?: 'EXECUTED' | 'VERIFIED' | 'EXECUTION_FAILED' | 'CANCELLED';
+  /** How a person approved it: desktop, desktop+pin, phone, phone+pin, voice. */
+  approvedBy?: string;
   /** Every step, oldest first. */
   timeline: { at: string; state: string; message: string; approval: string; decision: string | null; reasonCode: string | null }[];
+}
+
+export const levelOfScore = (n: number): NonNullable<AuditEntry['riskLevel']> =>
+  n >= 90 ? 'CRITICAL' : n >= 60 ? 'HIGH' : n >= 30 ? 'MEDIUM' : 'LOW';
+
+/** Reads one record's decision source into the request's decider and result. */
+function attribute(e: AuditEntry, r: AuditRecord) {
+  if (typeof r.riskScore === 'number') { e.riskScore = Math.max(e.riskScore ?? 0, r.riskScore); e.riskLevel = levelOfScore(e.riskScore); }
+  if (r.exposure && (!e.exposure || e.exposure === 'none')) e.exposure = r.exposure;
+  if (r.app && !e.app) e.app = r.app;
+  if (r.approvedBy) e.approvedBy = r.approvedBy;
+  switch (r.decisionSource) {
+    case 'AUTO_APPROVED': case 'USER_APPROVED': case 'ALLOWED_BY_RULE': case 'AWAITING_USER':
+      e.decidedBy = r.decisionSource; break;
+    case 'DENIED':
+      e.decidedBy = r.state === 'EXPIRED' || r.approval === 'expired' ? 'EXPIRED'
+        : r.state === 'CANCELLED' || r.approval === 'cancelled' ? 'CANCELLED'
+        : r.approval === 'denied' ? 'USER_DENIED' : 'POLICY_DENIED'; break;
+    case 'CANCELLED':
+      if (e.decidedBy === 'AWAITING_USER' || !e.decidedBy) e.decidedBy = 'CANCELLED';
+      else e.result = 'CANCELLED';
+      break;
+    case 'EXECUTED': if (e.result !== 'VERIFIED') e.result = 'EXECUTED'; break;
+    case 'VERIFIED': e.result = 'VERIFIED'; break;
+    case 'EXECUTION_FAILED': e.result = 'EXECUTION_FAILED'; break;
+    default: break;
+  }
 }
 
 function fold(list: AuditRecord[]): AuditEntry[] {
@@ -175,8 +220,10 @@ function fold(list: AuditRecord[]): AuditEntry[] {
         durationMs: r.durationMs, errorCategory: r.errorCategory, conversationId: r.conversationId,
         timeline: [step],
       });
+      attribute(byRequest.get(r.requestId)!, r);
       continue;
     }
+    attribute(e, r);
     e.timeline.push(step);
     e.lastAt = r.at;
     e.state = r.state;
@@ -207,14 +254,18 @@ export function queryAudit(query: AuditQuery = {}): { entries: AuditEntry[]; tot
 
   entries = entries.filter((e) => {
     if (query.outcome && outcomeOf(e) !== query.outcome) return false;
+    if (query.category === 'security' && e.tool === 'activity') return false;
+    if (query.category === 'activity' && e.tool !== 'activity') return false;
     if (query.risk && e.risk !== query.risk) return false;
     if (query.agent && (e.agent ?? 'none') !== query.agent) return false;
     if (query.tool && e.tool !== query.tool) return false;
     if (query.principal && e.principal.kind !== query.principal) return false;
+    if (query.source && e.decidedBy !== query.source && e.result !== query.source) return false;
+    if (query.app && (e.app ?? '').toLowerCase() !== query.app.toLowerCase()) return false;
     if (Number.isFinite(from) && Date.parse(e.at) < from) return false;
     if (Number.isFinite(to) && Date.parse(e.at) > to) return false;
     if (q) {
-      const hay = [e.tool, e.operation, e.agent, e.message, e.reasonCode, e.principal.label, ...e.resources, ...Object.values(e.args)]
+      const hay = [e.tool, e.operation, e.agent, e.message, e.reasonCode, e.principal.label, e.app, ...e.resources, ...Object.values(e.args)]
         .filter(Boolean).join(' ').toLowerCase();
       if (!hay.includes(q)) return false;
     }
@@ -227,12 +278,20 @@ export function queryAudit(query: AuditQuery = {}): { entries: AuditEntry[]; tot
   return { entries: entries.slice(offset, offset + limit), total };
 }
 
-export function auditFacets(): { agents: string[]; tools: string[]; total: number } {
+/** Every request since `fromIso`, newest first, unfiltered and unpaged (for the plain-language view). */
+export function entriesSince(fromIso: string): AuditEntry[] {
+  load();
+  const from = Date.parse(fromIso);
+  return fold(records.filter((r) => !Number.isFinite(from) || Date.parse(r.at) >= from)).reverse();
+}
+
+export function auditFacets(): { agents: string[]; tools: string[]; apps: string[]; total: number } {
   load();
   const entries = fold(records);
   return {
     agents: [...new Set(entries.map((e) => e.agent ?? 'none'))].sort(),
     tools: [...new Set(entries.map((e) => e.tool))].sort(),
+    apps: [...new Set(entries.map((e) => e.app).filter((x): x is string => Boolean(x)))].sort(),
     total: entries.length,
   };
 }

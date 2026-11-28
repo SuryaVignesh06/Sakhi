@@ -16,7 +16,7 @@
  * anywhere: results go back to whoever injected it.
  */
 (() => {
-  const VERSION = 14;
+  const VERSION = 15;
   if (globalThis.__sakhiPage && globalThis.__sakhiPage.version === VERSION) return;
   const cancelled = new Set();
   const checkCancelled = args => { if (args?._requestId && cancelled.has(args._requestId)) throw new Error('Cancelled'); };
@@ -647,6 +647,24 @@
       text: visibleText.slice(0, 18000),
       inaccessibleFrames: [...document.querySelectorAll('iframe')].filter(frame => { try { return !frame.contentDocument; } catch { return true; } }).length };
   }
+  async function settleForm(args, position) {
+    // Fast pages continue after a quiet rendering interval. Lazy pages get
+    // a bounded wait, and cancellation remains responsive throughout.
+    let changed = performance.now(), last = position();
+    const observer = new MutationObserver(() => { changed = performance.now(); });
+    observer.observe(document.documentElement, { childList: true, subtree: true });
+    const deadline = performance.now() + 3000;
+    try {
+      while (performance.now() < deadline) {
+        await new Promise(resolve => setTimeout(resolve, 32));
+        checkCancelled(args);
+        const next = position();
+        if (next !== last) { last = next; changed = performance.now(); }
+        const busy = [...document.querySelectorAll('[aria-busy="true"],[role="progressbar"]')].some(inViewport);
+        if (!busy && performance.now() - changed >= 64) break;
+      }
+    } finally { observer.disconnect(); }
+  }
   async function form_scroll(args) {
     checkCancelled(args);
     const el = scrollHandles.get(String(args.id));
@@ -656,7 +674,7 @@
     if (direction === 'reveal') {
       const before = el.getBoundingClientRect();
       el.scrollIntoView({ behavior: 'instant', block: 'start', inline: 'nearest' });
-      await new Promise(resolve => setTimeout(resolve, 180));
+      await settleForm(args, () => `${el.getBoundingClientRect().top}:${el.getBoundingClientRect().left}`);
       const after = el.getBoundingClientRect();
       return { ok: true, verified: Math.abs(after.top - before.top) > 1 || Math.abs(after.left - before.left) > 1, target: scrollTarget(el) };
     }
@@ -664,12 +682,7 @@
     const amount = Math.max(0.25, Math.min(1, Number(args.amount) || 0.75));
     const top = direction === 'top' ? 0 : before + (direction === 'up' ? -1 : 1) * el.clientHeight * amount;
     el.scrollTo({ top, behavior: 'instant' });
-    // Give scroll listeners / IntersectionObserver time to render lazy questions.
-    await new Promise(resolve => setTimeout(resolve, 180));
-    const until = Date.now() + 3000;
-    while (Date.now() < until && [...document.querySelectorAll('[aria-busy="true"],[role="progressbar"]')].some(inViewport)) {
-      await new Promise(resolve => setTimeout(resolve, 100));
-    }
+    await settleForm(args, () => `${el.scrollTop}:${el.scrollHeight}:${el.clientHeight}`);
     return { ok: true, verified: Math.abs(el.scrollTop - before) > 1, moved: Math.abs(el.scrollTop - before) > 1,
       before, after: el.scrollTop, target: scrollTarget(el) };
   }
@@ -693,8 +706,11 @@
     const before = formControl(el);
     if (args.expected && (before.type !== args.expected.type || before.label !== args.expected.label)) return { ok: false, error: 'control_changed' };
     const visual = visualControl(el);
-    visual.scrollIntoView({ behavior: 'instant', block: 'center', inline: 'nearest' });
-    await new Promise(resolve => setTimeout(resolve, 40));
+    const visible = visibleRect(visual), full = visual.getBoundingClientRect();
+    if (visible.w < full.width - 1 || visible.h < full.height - 1) {
+      visual.scrollIntoView({ behavior: 'instant', block: 'nearest', inline: 'nearest' });
+      await settleForm(args, () => `${visual.getBoundingClientRect().top}:${visual.getBoundingClientRect().left}`);
+    }
     checkCancelled(args);
     const bounds = visibleRect(visual);
     const point = { x: bounds.x + bounds.w / 2, y: bounds.y + bounds.h / 2 };

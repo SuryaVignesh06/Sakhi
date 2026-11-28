@@ -1,0 +1,80 @@
+/* src/shared/aura.css — 5-Layer Gradient Aura per SPEC-v5 Section 5 */
+
+.aura {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  opacity: var(--aura, 0);
+  transition: opacity 600ms ease, filter 800ms ease;
+  border-radius: inherit;
+  overflow: hidden;
+  z-index: 1;
+  background: #000000;
+}
+
+.aura[data-paused="true"] {
+  opacity: calc(var(--aura, 0.75) * 0.8);
+  filter: saturate(80%);
+}
+
+/* Layer 1: Eased Wash (smoothstep in oklab) */
+.aura .wash {
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg in oklab,
+    transparent 0%, transparent 18%,
+    color-mix(in oklab, var(--g-low, #5a2a8a) 4.3%, transparent) 28.3%,
+    color-mix(in oklab, var(--g-low, #5a2a8a) 15.6%, transparent) 38.5%,
+    color-mix(in oklab, var(--g-low, #5a2a8a) 31.6%, transparent) 48.8%,
+    color-mix(in oklab, var(--g-low, #5a2a8a) 50%,   transparent) 59%,
+    color-mix(in oklab, var(--g-low, #5a2a8a) 68.4%, transparent) 69.3%,
+    color-mix(in oklab, var(--g-low, #5a2a8a) 84.4%, transparent) 79.5%,
+    color-mix(in oklab, var(--g-low, #5a2a8a) 95.7%, transparent) 89.8%,
+    var(--g-low, #5a2a8a) 100%);
+}
+
+/* Layer 2: Glow Highlight */
+.aura .glow {
+  position: absolute;
+  inset: 0;
+  mix-blend-mode: screen;
+  opacity: 0.8;
+  background: radial-gradient(70% 90% at var(--glow-x, 20%) 112%, color-mix(in oklab, var(--g-glow, #5ac8fa) 55%, transparent), transparent 70%);
+}
+
+/* Layer 3: Light Leak */
+.aura .leak {
+  position: absolute;
+  inset: 0;
+  opacity: 0.5;
+  background: radial-gradient(40% 50% at 100% 0%, color-mix(in oklab, var(--g-low, #5a2a8a) 28%, transparent), transparent 70%);
+}
+
+/* Layer 4: Grain Simulation (SVG feTurbulence fallback) */
+.aura .grain {
+  position: absolute;
+  inset: 0;
+  opacity: 0.04;
+  mix-blend-mode: soft-light;
+  background-image: radial-gradient(#ffffff 1px, transparent 1px);
+  background-size: 4px 4px;
+}
+
+/* Layer 5: Edge Fade — keeps pure-black outer silhouette */
+.aura .edge {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: inset 0 0 36px 6px #000000, inset 0 0 0 1px rgba(255, 255, 255, 0.08);
+}
+
+.shell.notch-attached .aura,
+.shell.notch-attached .aura .edge {
+  border-top-left-radius: 0 !important;
+  border-top-right-radius: 0 !important;
+  box-shadow: inset 0 0 36px 6px #000000, inset 0 -1px 0 rgba(255, 255, 255, 0.04) !important;
+}
+
+.shell, .app {
+  transition: --g-low 900ms ease, --g-mid 900ms ease, --g-glow 900ms ease, --accent 900ms ease;
+}

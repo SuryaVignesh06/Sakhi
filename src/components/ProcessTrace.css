@@ -1,0 +1,95 @@
+/* The work behind a reply (ProcessTrace.tsx). Quiet type, a thin rail, one
+   moving thing at a time — the way Claude lays out its steps. */
+.pt {
+  --pt-fg: var(--text-1, var(--text-primary, #f5f5f7));
+  --pt-mid: var(--text-2, var(--text-secondary, #b9b9c3));
+  --pt-low: var(--text-3, var(--text-muted, #85858f));
+  --pt-line: var(--line, rgba(255, 255, 255, 0.1));
+  --pt-fill: var(--wg-fill, rgba(255, 255, 255, 0.04));
+  --pt-spring: cubic-bezier(0.23, 1, 0.32, 1);
+  margin: 2px 0 10px;
+  max-width: 720px;
+}
+.pt-head {
+  display: inline-flex; align-items: center; gap: 8px; max-width: 100%;
+  padding: 4px 0; border: 0; border-radius: 0; background: none; box-shadow: none;
+  color: var(--pt-mid); font: inherit; font-size: 14px; font-weight: 500; cursor: pointer; text-align: left;
+  transition: color 160ms ease;
+}
+.pt-head:hover { color: var(--pt-fg); }
+.pt-head-phrase { display: inline-block; }
+.pt-head-text { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pt-head-sub { color: var(--pt-low); }
+.pt-mark { display: grid; place-items: center; width: 20px; height: 20px; color: var(--pt-fg); }
+.pt-mark.is-spinning svg { animation: pt-spin 2.4s linear infinite; }
+@keyframes pt-spin { to { transform: rotate(360deg); } }
+.pt-chev { flex: none; color: var(--pt-low); transition: transform 220ms var(--pt-spring); }
+.pt-chev.is-open { transform: rotate(90deg); }
+
+/* The panel opens by height, smoothly. */
+.pt-panel { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows 420ms var(--pt-spring), opacity 220ms ease; }
+.pt.is-open .pt-panel { grid-template-rows: 1fr; opacity: 1; }
+.pt-panel-in { min-height: 0; overflow: hidden; }
+
+.pt-steps { position: relative; margin: 6px 0 2px 15px; padding: 0 0 0 0; list-style: none; }
+/* The rail the steps hang from. */
+.pt-steps::before { content: ''; position: absolute; left: 0; top: 10px; bottom: 10px; width: 1px; background: var(--pt-line); }
+.pt-step { position: relative; display: flex; align-items: flex-start; gap: 12px; padding: 5px 0 5px 0; animation: pt-in 420ms var(--pt-spring) both; }
+@keyframes pt-in { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: none; } }
+.pt-dot {
+  position: relative; z-index: 1; flex: none; display: grid; place-items: center; width: 22px; height: 22px; margin-left: -11px;
+  border-radius: 50%; background: var(--bg-base, #000); box-shadow: inset 0 0 0 1px var(--pt-line); color: var(--pt-mid);
+}
+.pt-step.is-done .pt-dot { color: var(--pt-mid); }
+.pt-step.is-current .pt-dot { color: var(--pt-fg); box-shadow: inset 0 0 0 1px var(--pt-fg); }
+.pt-step.is-failed .pt-dot { color: #f08a8a; box-shadow: inset 0 0 0 1px rgba(240, 138, 138, 0.6); }
+.pt-pulse { width: 7px; height: 7px; border-radius: 50%; background: var(--pt-fg); animation: pt-pulse 1.1s ease-in-out infinite; }
+@keyframes pt-pulse { 0%, 100% { transform: scale(0.7); opacity: 0.5; } 50% { transform: scale(1); opacity: 1; } }
+
+.pt-body { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 3px; padding-top: 2px; }
+.pt-title { font-size: 13.5px; line-height: 1.45; color: var(--pt-fg); }
+.pt-title b { font-weight: 650; }
+.pt-step.is-done .pt-title { color: var(--pt-mid); }
+.pt-sub { font-size: 12.5px; color: var(--pt-low); line-height: 1.45; }
+.pt-meta { display: inline-flex; align-items: center; gap: 4px; flex: none; font-size: 12px; color: var(--pt-low); font-variant-numeric: tabular-nums; }
+.pt-tool-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; width: 100%; padding: 0; border: 0; background: transparent; font: inherit; text-align: left; color: inherit; cursor: pointer; }
+.pt-tool-head:disabled { cursor: default; }
+.pt-detail {
+  margin: 4px 0 2px; padding: 10px 12px; max-height: 220px; overflow: auto; border-radius: 12px;
+  background: var(--pt-fill); box-shadow: inset 0 0 0 1px var(--pt-line);
+  font: 12px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace; color: var(--pt-mid); white-space: pre-wrap;
+}
+
+/* Model switch: the old name, an arrow, the new one. */
+.pt-from { color: var(--pt-low); text-decoration: line-through; text-decoration-color: color-mix(in srgb, var(--pt-low) 60%, transparent); margin-left: 4px; }
+.pt-arrow { margin: 0 4px -2px; color: var(--pt-low); }
+.pt-to { font-weight: 650; color: var(--pt-fg); background: linear-gradient(90deg, #a9d8ff, #f3b8da); -webkit-background-clip: text; background-clip: text; color: transparent; }
+.pt-step--model { animation: pt-in 420ms var(--pt-spring) both; }
+
+/* ─── Agent hand-off ─── */
+.pt-pick { position: relative; display: flex; gap: 8px; padding: 4px 0 2px; }
+.pt-pick-orb {
+  position: relative; z-index: 1; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%;
+  color: rgba(0, 0, 0, 0.72); background: radial-gradient(circle at 32% 28%, var(--c1), var(--c2));
+  transition: opacity 360ms ease, transform 420ms var(--pt-spring), filter 360ms ease;
+}
+.pt-pick.is-live .pt-pick-orb { animation: pt-orb-in 360ms var(--pt-spring) both; animation-delay: calc(var(--i) * 45ms); }
+@keyframes pt-orb-in { from { opacity: 0; transform: scale(0.4); } to { opacity: 1; transform: none; } }
+.pt-pick-ring {
+  position: absolute; z-index: 2; left: -3px; top: 1px; width: 30px; height: 30px; border-radius: 50%;
+  box-shadow: 0 0 0 1.5px var(--pt-fg), 0 0 14px 2px rgba(169, 216, 255, 0.35);
+  transform: translateX(0); transition: transform 760ms var(--pt-spring) 120ms; pointer-events: none;
+}
+.pt-pick.is-landed .pt-pick-ring { transform: translateX(calc(var(--to) * 32px)); }
+.pt-pick.is-landed .pt-pick-orb:not(.is-chosen) { opacity: 0.26; filter: saturate(0.4); transition-delay: 700ms; }
+.pt-pick.is-landed .pt-pick-orb.is-chosen { transform: scale(1.12); transition-delay: 700ms; }
+.pt-pick:not(.is-live) .pt-pick-ring, .pt-pick:not(.is-live) .pt-pick-orb { transition: none; animation: none; }
+
+.pt-think { margin: 4px 0 0 4px; }
+.pt-think-head { display: inline-flex; align-items: center; gap: 6px; padding: 4px 8px; border: 0; border-radius: 999px; background: transparent; color: var(--pt-low); font: inherit; font-size: 12.5px; cursor: pointer; }
+.pt-think-head:hover { background: var(--pt-fill); color: var(--pt-mid); }
+.pt-think-body { margin: 4px 0 6px 10px; padding-left: 12px; border-left: 1px solid var(--pt-line); font-size: 13px; line-height: 1.55; color: var(--pt-low); white-space: pre-wrap; max-height: 280px; overflow: auto; }
+
+@media (prefers-reduced-motion: reduce) {
+  .pt-step, .pt-pick-orb, .pt-pick-ring, .pt-panel, .pt-mark svg, .pt-pulse { animation: none !important; transition: none !important; }
+}

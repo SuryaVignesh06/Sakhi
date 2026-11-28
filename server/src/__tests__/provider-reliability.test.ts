@@ -53,7 +53,9 @@ test('selection lock rejects another provider or model before any network call',
   } finally { globalThis.fetch = original; }
 });
 
-test('screen reading rejects a text-only selection instead of choosing the first vision model', async () => {
+test('with smart switching off, screen reading rejects a text-only selection instead of choosing the first vision model', async () => {
+  /* Smart switching (providers/autoRoute.ts) is the owner's choice; switched off, the old rule holds exactly. */
+  process.env.SAKHI_AUTO_MODEL = 'off';
   let inventories = 0;
   const provider: Provider = {
     id: 'openrouter', label: 'test', isLocal: false, async isConfigured() { return true; },
@@ -61,8 +63,36 @@ test('screen reading rejects a text-only selection instead of choosing the first
     async listModels() { inventories++; return [{ id: 'mistral/substitute', name: 'Mistral', supportsVision: true }]; },
     async *stream() { throw new Error('No inference expected'); },
   };
-  await assert.rejects(resolveVision({ provider, model: 'inclusionai/ling-3.1-flash' }), /does not support image input/);
-  assert.equal(inventories, 0);
+  try {
+    await assert.rejects(resolveVision({ provider, model: 'inclusionai/ling-3.1-flash' }), /does not support image input/);
+    assert.equal(inventories, 0);
+  } finally { delete process.env.SAKHI_AUTO_MODEL; }
+});
+
+test('a provider refusing the picture is reported as the model not seeing, with models that can — and none is chosen', async () => {
+  const { explainVisionError, modelsThatSee } = await import('../providers/vision.js');
+  const refused = new Error('HTTP 404 — {"error":{"message":"No endpoints found that support image input","code":404,"metadata":{"routing_funnel":[{"step":"Initial Endpoints","endpoint_count":1}]}}}');
+  assert.match(explainVisionError('nvidia/nemotron-3-ultra-550b-a55b:free', refused).message, /^nvidia\/nemotron-3-ultra-550b-a55b:free does not support image input, so it cannot read the screen\. Pick a model that accepts images/);
+  /* Anything else is passed on as it was. */
+  const other = new Error('HTTP 429 — rate limited');
+  assert.equal(explainVisionError('some/model', other), other);
+
+  const provider: Provider = {
+    id: 'openrouter', label: 'test', isLocal: false, async isConfigured() { return true; },
+    async listModels() {
+      return [
+        { id: 'paid/sees', name: 'a', supportsVision: true },
+        { id: 'nvidia/content-safety:free', name: 'b', supportsVision: true },
+        { id: 'text/only:free', name: 'c', supportsVision: false },
+        { id: 'google/sees:free', name: 'd', supportsVision: true },
+        { id: 'chosen/model:free', name: 'e', supportsVision: true },
+      ];
+    },
+    async *stream() { throw new Error('No inference expected'); },
+  };
+  /* Free first for someone on a free model; never a classifier, never the model itself. */
+  assert.deepEqual(await modelsThatSee(provider, 'chosen/model:free'), ['google/sees:free']);
+  assert.deepEqual(await modelsThatSee(provider, 'chosen/paid'), ['paid/sees', 'google/sees:free', 'chosen/model:free']);
 });
 
 test('unknown image capabilities still retain the exact selected model', async () => {

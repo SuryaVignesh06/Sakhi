@@ -1,0 +1,41 @@
+{
+  "theme": {
+    "mode": "dark",
+    "accentSource": "song",
+    "accentFixed": "#ff3b30",
+    "syncWindowsAccent": false,
+    "reducedMotion": "auto"
+  },
+  "island": {
+    "enabled": true,
+    "monitor": "primary",
+    "hotkey": "Alt+Space",
+    "autoCollapseMs": 4000,
+    "pages": ["home", "quick", "music", "chat", "timer", "tray", "clipboard", "notes"],
+    "showSecondsInClock": false,
+    "liveActivities": { "port": 47821, "token": "sakhi-live-activity-token" },
+    "hideInFullscreen": true
+  },
+  "dock": {
+    "enabled": true,
+    "position": "bottom",
+    "iconSize": 48,
+    "magnification": 1.7,
+    "sigma": 70,
+    "radius": 26,
+    "marginFromEdge": 10,
+    "autoHide": "overlap",
+    "reserveWorkArea": false,
+    "showRunningDots": true,
+    "showLabels": true,
+    "hideNativeTaskbar": false,
+    "pinned": "fromWindowsTaskbar"
+  },
+  "quick": {
+    "weather": { "provider": "open-meteo", "units": "metric" }
+  },
+  "lyrics": {
+    "provider": "lrclib",
+    "enabled": true
+  }
+}

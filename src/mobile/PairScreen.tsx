@@ -1,9 +1,10 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Monitor, ArrowRight, Camera, Wifi, ScanLine } from 'lucide-react';
 import { connect, storeToken, type PairingSession } from '../connect/api';
-import { isPackaged, normaliseHost, probeHost, storedHost, storedPin, storeHost } from '../connect/host';
+import { isPackaged, normaliseHost, probeHost, readConnectionCode, storedHost, storedPin, storeHost } from '../connect/host';
 import ParticleOrb from '../components/originkit/ParticleOrb';
 import QrScan, { readPairingLink } from './QrScan';
+import { takePairLink } from './nativeSession';
 
 /**
  * Sakhi Connect — the phone side.
@@ -19,6 +20,8 @@ import QrScan, { readPairingLink } from './QrScan';
 
 /** A code read by the scanner, carried across the reload that switches computer. */
 const PENDING_CODE = 'sakhi.pair.pending';
+/** Set when a typed address chose the computer, so the reload goes straight to the code. */
+const HOST_CHOSEN = 'sakhi.pair.host-chosen';
 function takePendingCode(): string {
   try {
     const c = sessionStorage.getItem(PENDING_CODE) ?? '';
@@ -36,13 +39,20 @@ async function applyScannedLink(text: string, onSameHost: (code: string) => void
   /* Whichever of the computer's addresses answers — and answers with the key
      that was on its screen. A machine that answers with any other key is not
      the one the camera was pointed at, and is not remembered. */
-  let origin: string | null = null;
+  /* All of its addresses at once, and patiently: a phone on a slow wifi takes
+     longer than a couple of seconds to make its first connection, and gave up
+     on a computer that was about to answer. The first right answer wins. */
   let wrongKey = false;
-  for (const candidate of link.origins) {
-    const found = await probeHost(candidate, 2500);
-    if (found?.key === link.key) { origin = candidate; break; }
-    if (found) wrongKey = true;
-  }
+  const origin = await new Promise<string | null>((resolve) => {
+    let left = link.origins.length;
+    for (const candidate of link.origins) {
+      void probeHost(candidate, 7000).then((found) => {
+        if (found?.key === link.key) return resolve(candidate);
+        if (found) wrongKey = true;
+        if (--left === 0) resolve(null);
+      });
+    }
+  });
   if (!origin) {
     return wrongKey
       ? 'A computer answered, but it is not the one that showed this code. Nothing was sent to it. Check the wifi and scan again.'
@@ -78,8 +88,34 @@ export function PairScreen({ onPaired }: { onPaired: () => void }) {
   /* The packaged app has to be told where the desktop is before it can ask
      the desktop anything; the web client already knows, because the desktop
      is what served it. See connect/host.ts. */
-  const [needsHost, setNeedsHost] = useState(() => isPackaged() && !storedHost());
-  if (needsHost) return <HostScreen onFound={() => setNeedsHost(false)} />;
+  /* Until it is paired, the app always opens on "scan or type the code": a
+     computer remembered from an earlier try may have a new address now, and
+     the code screen alone had no way back to the scanner. Skipped only right
+     after a scan or a typed code chose the computer (and reloaded). */
+  const [needsHost, setNeedsHost] = useState(() => {
+    if (!isPackaged()) return false;
+    let chosen = false;
+    try { chosen = sessionStorage.getItem(PENDING_CODE) !== null || sessionStorage.getItem(HOST_CHOSEN) === '1'; sessionStorage.removeItem(HOST_CHOSEN); } catch { /* storage off */ }
+    return !storedHost() || !chosen;
+  });
+  /* Opened from the phone's camera: the link arrives with the app, not through
+     the in-app scanner. Same handling as a scan. */
+  const [linkError, setLinkError] = useState<string | null>(null);
+  useEffect(() => {
+    let alive = true;
+    const take = async () => {
+      const link = await takePairLink();
+      if (!link || !alive) return;
+      const problem = await applyScannedLink(link, pairOnKnownHost);
+      if (problem && alive) setLinkError(problem);
+    };
+    void take();
+    const again = () => { void take(); };
+    window.addEventListener('sakhiPairLink', again);
+    return () => { alive = false; window.removeEventListener('sakhiPairLink', again); };
+  }, []);
+
+  if (needsHost) return <HostScreen onFound={() => setNeedsHost(false)} notice={linkError} />;
 
   return <PairFlow onPaired={onPaired} />;
 }
@@ -91,7 +127,13 @@ export function PairScreen({ onPaired }: { onPaired: () => void }) {
  * fails here — next to the field that caused it — rather than as an
  * unexplained network error after the user has also typed a six-digit code.
  */
-function HostScreen({ onFound }: { onFound: () => void }) {
+/** The computer is already the remembered one: go straight to its code screen with the code filled in. */
+function pairOnKnownHost(code: string) {
+  try { sessionStorage.setItem(PENDING_CODE, code); } catch { /* typed instead */ }
+  window.location.reload();
+}
+
+function HostScreen({ onFound, notice }: { onFound: () => void; notice?: string | null }) {
   const [value, setValue] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -100,14 +142,17 @@ function HostScreen({ onFound }: { onFound: () => void }) {
   const scanned = useCallback(async (text: string) => {
     setScanning(false);
     setBusy(true);
-    const problem = await applyScannedLink(text, () => {});
+    const problem = await applyScannedLink(text, pairOnKnownHost);
     setBusy(false);
     if (problem) setError(problem);
   }, []);
 
   const submit = async () => {
-    const origin = normaliseHost(value);
-    if (!origin) { setError('That does not look like an address.'); return; }
+    /* The code on the laptop carries its address; a bare address still works. */
+    const typed = readConnectionCode(value);
+    const origin = normaliseHost(typed ? typed.address : value);
+    if (!origin) { setError('That is not the code on your laptop. It looks like BWB-482913.'); return; }
+    if (typed) { try { sessionStorage.setItem(PENDING_CODE, typed.code); } catch { /* typed again after the reload */ } }
 
     setBusy(true);
     setError(null);
@@ -127,6 +172,7 @@ function HostScreen({ onFound }: { onFound: () => void }) {
     if (!confirmed || confirmed.key !== reachable.key) { setConfirmed({ origin, ...reachable }); return; }
 
     await storeHost(origin, reachable.key);
+    try { sessionStorage.setItem(HOST_CHOSEN, '1'); } catch { /* asked again after the reload */ }
     /* Reloaded rather than continued: the API base is read once, when the
        bundle loads, and every module that captured it is holding the old
        value. A reload is two seconds and leaves nothing half-configured. */
@@ -142,17 +188,16 @@ function HostScreen({ onFound }: { onFound: () => void }) {
       </header>
 
       <div className="mb-pair-body">
-        <h1 className="mb-pair-title">Find your computer</h1>
+        <h1 className="mb-pair-title">Connect to your laptop</h1>
         <p className="mb-pair-sub">
-          Open Sakhi on your computer and choose <strong>Connect phone</strong>, then scan the
-          QR code it shows.
+          On the laptop open Sakhi → <strong>Phone Connection</strong>. Scan its QR code here, or type the code under it.
         </p>
 
         <button type="button" className="mb-btn mb-btn--primary mb-btn--wide mb-pair-scan-btn" disabled={busy} onClick={() => { setError(null); setScanning(true); }}>
           <ScanLine size={17} strokeWidth={1.6} /> {busy ? 'Connecting…' : 'Scan the QR code'}
         </button>
 
-        <div className="mb-pair-or"><span>or type the address under the code</span></div>
+        <div className="mb-pair-or"><span>or type the code</span></div>
 
         {confirmed ? (
           <div className="mb-notice" role="alert" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 10 }}>
@@ -166,23 +211,19 @@ function HostScreen({ onFound }: { onFound: () => void }) {
           </div>
         ) : null}
 
-        <div className="mb-pair-scan">
-          <Wifi size={17} strokeWidth={1.5} />
-          <span>Both devices have to be on the same wifi. There is no cloud in between.</span>
-        </div>
-
         <input
           className="mb-pair-host"
-          inputMode="url"
-          autoCapitalize="none"
+          inputMode="text"
+          autoCapitalize="characters"
           autoCorrect="off"
           spellCheck={false}
-          placeholder="192.168.1.20"
+          aria-label="Code from your laptop"
+          placeholder="Code, e.g. BWB-482913"
           value={value}
           onChange={(e) => { setValue(e.target.value); setError(null); }}
         />
 
-        {error ? <p className="mb-pair-error">{error}</p> : null}
+        {error ?? notice ? <p className="mb-pair-error">{error ?? notice}</p> : null}
 
         <button
           type="button"
@@ -190,10 +231,10 @@ function HostScreen({ onFound }: { onFound: () => void }) {
           disabled={!value.trim() || busy}
           onClick={() => void submit()}
         >
-          {busy ? 'Looking…' : 'Continue'} <ArrowRight size={15} strokeWidth={1.5} />
+          {busy ? 'Connecting…' : 'Connect'} <ArrowRight size={15} strokeWidth={1.5} />
         </button>
 
-        <p className="mb-pair-foot">You only do this once. Sakhi remembers the computer.</p>
+        <p className="mb-pair-foot"><Wifi size={13} strokeWidth={1.5} /> Phone and laptop on the same wifi. You only do this once. · App 1.6</p>
       </div>
       {scanning ? <QrScan onResult={(t) => void scanned(t)} onClose={() => setScanning(false)} /> : null}
     </div>

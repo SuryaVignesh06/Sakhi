@@ -20,7 +20,6 @@ import { ResearchChip } from './components/chat-extras/ResearchDossier';
 import type { Project } from './api';
 
 import { SearchTrace } from './components/search-trace/SearchTrace';
-import { SourceHistoryPanel } from './components/search-trace/SourceHistoryPanel';
 import { LocalMemoryIndicator } from './components/search-trace/LocalMemoryIndicator';
 import { Markdown, cleanChatText, type Citations } from './AssistantStream';
 import { speak as speakNow, stopSpeaking } from './speech';
@@ -30,9 +29,10 @@ import AttachmentChips from './components/AttachmentChips';
 import { LiveWaveform } from './components/ui/LiveWaveform';
 import VoicePill from './components/reactbits/VoicePill';
 import ShineBorder from '@/registry/magicui/shine-border';
-import { LiveProcess } from './components/LiveProcess';
+import { ProcessTrace, traceFromSession, type TraceData } from './components/ProcessTrace';
 import { useSmoothStream } from './useSmoothStream';
 import './ChatView.css';
+import LiveActivity from './components/LiveActivity';
 
 /**
  * The chat surface.
@@ -63,6 +63,8 @@ export interface ChatMessageItem {
   artifacts?: ArtifactInfo[];
   /** How long each step of the turn took. */
   timings?: StepTiming[];
+  /** The work behind this reply — model, agent, steps, tools — for the trace above it. */
+  trace?: TraceData;
 }
 
 /* ─── ICONS ───────────────────────────────────────────────────────── */
@@ -241,6 +243,50 @@ function citationsOf(pkg?: ResearchPackage): Citations | undefined {
   return c;
 }
 
+/* ─── INLINE READING ALOUD TEXT ───────────────────────────────────── */
+
+const SpeakingAnimatedText = memo(function SpeakingAnimatedText({
+  text,
+  activeWordIndex,
+}: {
+  text: string;
+  activeWordIndex: number;
+}) {
+  const paragraphs = useMemo(() => {
+    return text.split(/\n+/).filter(Boolean);
+  }, [text]);
+
+  let wordCounter = 0;
+
+  return (
+    <div className="as-md cv-speaking-body" aria-live="polite">
+      {paragraphs.map((para, pIdx) => {
+        const words = para.split(/\s+/).filter(Boolean);
+        return (
+          <p key={pIdx} className="as-p cv-speaking-p">
+            {words.map((w, wIdx) => {
+              const currentIdx = wordCounter++;
+              const isSpoken = currentIdx < activeWordIndex;
+              const isCurrent = currentIdx === activeWordIndex;
+
+              return (
+                <span
+                  key={wIdx}
+                  className={`cv-reading-word ${
+                    isCurrent ? 'is-current' : isSpoken ? 'is-spoken' : 'is-unspoken'
+                  }`}
+                >
+                  {w}{' '}
+                </span>
+              );
+            })}
+          </p>
+        );
+      })}
+    </div>
+  );
+});
+
 /* ─── FINISHED MESSAGE ────────────────────────────────────────────── */
 
 const AssistantMessage = memo(function AssistantMessage({
@@ -257,6 +303,7 @@ const AssistantMessage = memo(function AssistantMessage({
   const [copied, setCopied] = useState(false);
   const [shared, setShared] = useState(false);
   const [speaking, setSpeaking] = useState(false);
+  const [activeWordIdx, setActiveWordIdx] = useState(0);
   const [vote, setVote] = useState<'up' | 'down' | null>(() => {
     try {
       return (localStorage.getItem(`sakhi_fb_${m.id}`) as 'up' | 'down') || null;
@@ -284,11 +331,20 @@ const AssistantMessage = memo(function AssistantMessage({
     if (speaking) {
       stopSpeaking();
       setSpeaking(false);
+      setActiveWordIdx(0);
     } else {
       setSpeaking(true);
-      speakNow(cleanChatText(m.text))
+      setActiveWordIdx(0);
+      speakNow(cleanChatText(m.text), {
+        onProgress: ({ wordIndex }) => {
+          setActiveWordIdx(wordIndex);
+        },
+      })
         .catch(() => {})
-        .finally(() => setSpeaking(false));
+        .finally(() => {
+          setSpeaking(false);
+          setActiveWordIdx(0);
+        });
     }
   };
 
@@ -318,7 +374,7 @@ const AssistantMessage = memo(function AssistantMessage({
       <Message from="assistant">
         <MessageAvatar src={logoSrc} fallback="SK" />
         <MessageContent variant="flat" from="assistant">
-          {m.steps && m.steps.length > 0 && (
+          {m.trace ? <ProcessTrace data={m.trace} /> : m.steps && m.steps.length > 0 && (
             <TraceRecord
               steps={m.steps}
               onOpenDetail={(step) => {
@@ -335,9 +391,13 @@ const AssistantMessage = memo(function AssistantMessage({
 
           {shownText && (
             <Response>
-              <TextAnimate animation="blurInUp" by="character" once>
-                <Markdown text={shownText} citations={citationsOf(m.research)} />
-              </TextAnimate>
+              {speaking ? (
+                <SpeakingAnimatedText text={cleanChatText(shownText)} activeWordIndex={activeWordIdx} />
+              ) : (
+                <TextAnimate animation="blurInUp" by="character" once>
+                  <Markdown text={shownText} citations={citationsOf(m.research)} />
+                </TextAnimate>
+              )}
             </Response>
           )}
 
@@ -623,7 +683,7 @@ function Composer({
               sensitivity={1.6}
               smoothingTimeConstant={0.85}
               historySize={120}
-              barColor={pillInk}
+              barColor="var(--waveform-color, currentColor)"
             />
           </div>
         )}
@@ -916,12 +976,7 @@ export default function ChatView({
           {/* ── the live turn ── */}
           {busy && (
             <div className="message-demo-lists w-full flex-shrink-0">
-              <LiveProcess
-                key={startedAt}
-                startedAt={startedAt}
-                session={session}
-                userPrompt={messages.filter((m) => m.sender === 'user').slice(-1)[0]?.text}
-              />
+              <LiveActivity key={startedAt} session={session} startedAt={startedAt} activity={activityOf(session)} userPrompt={lastQuestion} />
 
               {/* The card only appears once there is something to put in it —
                   no empty bubble sitting under the status line. */}
@@ -936,12 +991,9 @@ export default function ChatView({
                     {session.response ? (
                       <>
                         <Response>
-                          <Markdown text={streamedResponse} citations={citationsOf(session.research)} />
+                          <Markdown text={streamedResponse} citations={citationsOf(session.research)} streaming />
                           <span className="cv-caret" aria-hidden />
                         </Response>
-                        {session.crawl.mode === 'online' && session.crawl.sources.length > 0 && (
-                          <SourceHistoryPanel sources={session.crawl.sources} />
-                        )}
                         {session.crawl.mode === 'offline' && session.crawl.totalSources > 0 && (
                           <LocalMemoryIndicator totalSources={session.crawl.totalSources} offlineSources={session.crawl.offlineSources} />
                         )}
@@ -983,9 +1035,9 @@ export default function ChatView({
           </div>
         )}
         {!connected && (
-          <div className="cv-offline">
+          <div className="cv-offline" role="status">
             <AlertTriangle size={13} />
-            Backend not connected — start it with <code>npm run dev</code> in <code>server/</code>.
+            Sakhi can’t connect right now. Try reopening the app.
           </div>
         )}
 

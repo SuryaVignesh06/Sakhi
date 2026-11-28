@@ -397,6 +397,75 @@ test('with the secure fetch installed, the desktop is only ever reached through 
   } finally { globalThis.fetch = real; }
 });
 
+/* The failure that kept every phone from pairing: the app's entry wrapped
+   `fetch` so that requests to the computer were sent credentialed, with the
+   device token as a header — and the channel's own records went out through
+   that wrapper. A WebView cannot accept the listener's `Allow-Origin: *`
+   reply to a credentialed request, so the handshake failed on a wifi that was
+   working, and the token was headed for the network outside the ciphertext.
+   Node's fetch has no CORS, which is why nothing here noticed. */
+test('the channel\'s own records carry no credential, even when the app decorates every request to the computer', async () => {
+  seen.length = 0;
+  const real = globalThis.fetch;
+  const outer: { path: string; headers: http.IncomingHttpHeaders }[] = [];
+  const tap = http.createServer(async (req, res) => {
+    outer.push({ path: req.url ?? '', headers: req.headers });
+    const chunks: Buffer[] = [];
+    for await (const c of req) chunks.push(c as Buffer);
+    const r = await real(`${pin.origin}${req.url}`, { method: req.method, headers: { 'Content-Type': String(req.headers['content-type'] ?? 'application/octet-stream') }, body: req.method === 'POST' ? (Buffer.concat(chunks) as unknown as BodyInit) : undefined });
+    res.writeHead(r.status, { 'Content-Type': r.headers.get('content-type') ?? 'application/octet-stream' });
+    res.end(Buffer.from(await r.arrayBuffer()));
+  });
+  await new Promise<void>((r) => tap.listen(0, '127.0.0.1', () => r()));
+  const viaTap: Pin = { origin: `http://127.0.0.1:${(tap.address() as AddressInfo).port}`, key: pin.key };
+
+  /* What the desktop build does to requests bound for its own API (src/main.tsx). */
+  globalThis.fetch = ((input: RequestInfo | URL, init?: RequestInit) =>
+    real(input, { ...init, headers: { ...Object.fromEntries(new Headers(init?.headers)), Authorization: `Bearer ${TOKEN}`, Cookie: 'sakhi_session=desktop' }, credentials: 'include' })) as typeof fetch;
+  delete (globalThis as { __sakhiSecureFetch?: boolean }).__sakhiSecureFetch;
+  (installSecureFetch as (get: () => Pin | null, token: () => string | null) => void)(() => viaTap, () => TOKEN);
+  try {
+    /* A call that names no device, like most of the app's: the token is added — to the request inside. */
+    const r = await fetch(`${viaTap.origin}/api/echo`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{"a":2}' });
+    assert.deepEqual(await r.json(), { ok: true, echo: '{"a":2}' });
+    assert.equal(seen[0].headers.authorization, `Bearer ${TOKEN}`);
+    assert.ok(outer.some((o) => o.path === '/sc/hello') && outer.some((o) => o.path === '/sc/call'), 'the request did not travel as channel records');
+    for (const o of outer) {
+      assert.equal(o.headers.authorization, undefined, `${o.path} carried the device token outside the ciphertext`);
+      assert.equal(o.headers.cookie, undefined, `${o.path} carried a cookie`);
+    }
+  } finally {
+    globalThis.fetch = real;
+    tap.closeAllConnections?.();
+    await new Promise((r) => tap.close(r));
+  }
+
+  /* And said outright on every record, whatever carries it. */
+  const sent: RequestInit[] = [];
+  const spy = ((input: RequestInfo | URL, init?: RequestInit) => { sent.push(init ?? {}); return real(input, init); }) as typeof fetch;
+  const ch = new Channel(pin, spy);
+  await ch.fetch('/api/echo', { method: 'POST', headers: auth, body: 'x' });
+  const stop = ch.stream('/api/stream', auth, { data() {}, end() {} });
+  await sleep(150);
+  stop();
+  assert.ok(sent.length >= 3, 'the handshake, a call and a stream were expected');
+  for (const init of sent) assert.equal(init.credentials, 'omit');
+
+  /* The phone build must not put the desktop's wrapper back around fetch. */
+  const entry = fs.readFileSync(path.resolve(import.meta.dirname, '../../../src/main.tsx'), 'utf8');
+  assert.match(entry, /if \(isPackaged\(\)\) \{[\s\S]*?installSecureFetch\([\s\S]*?\} else \{[\s\S]*?credentials: 'include'/, 'src/main.tsx decorates fetch in the phone app again');
+});
+
+test('an encrypted socket can be listened to for its close, like the socket it stands in for', async () => {
+  const s = new Channel(pin).socket('/device-events', {}, auth);
+  await new Promise<void>((r) => { s.onopen = () => r(); });
+  let assigned = 0, listened = 0;
+  s.onclose = () => { assigned++; };
+  s.addEventListener('close', () => { listened++; });
+  s.close();
+  assert.deepEqual([assigned, listened], [1, 1]);
+});
+
 /* ─── TOKENS ──────────────────────────────────────────────────────── */
 
 test('a device token is read from the Authorization header only — never from a URL', () => {

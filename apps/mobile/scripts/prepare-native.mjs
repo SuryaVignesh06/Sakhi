@@ -16,12 +16,18 @@ copyFileSync(path.join(source, 'AndroidManifest.xml'), path.join(main, 'AndroidM
 const writeResource = (name, content) => {
   const target = path.join(main, 'res', name); mkdirSync(path.dirname(target), { recursive: true }); writeFileSync(target, content);
 };
-// The native island can contact this desktop's private LAN addresses only.
-// Keep cleartext disabled for every other destination.
+// Plain HTTP is allowed to any address. It used to be allowed only to the
+// addresses this computer had at the moment the APK was built — and Android
+// has no way to say "any private address" — so the app stopped reaching the
+// desktop every time its wifi address changed (a new network, a new DHCP
+// lease) until the APK was rebuilt. What goes over that HTTP is the secure
+// channel's ciphertext: the app's own fetch refuses anything else
+// (src/connect/secure/channel.ts, installSecureFetch).
 const addresses = Object.values(os.networkInterfaces()).flat().filter(entry => entry && entry.family === 'IPv4' && !entry.internal && /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(entry.address)).map(entry => entry.address);
 const domains = [...new Set(['localhost', '127.0.0.1', ...addresses])].map(address => `<domain includeSubdomains="false">${address}</domain>`).join('');
-writeResource('xml/sakhi_network_security.xml', `<network-security-config><base-config cleartextTrafficPermitted="false"/><domain-config cleartextTrafficPermitted="true">${domains}</domain-config></network-security-config>`);
-console.log('Private LAN destinations for this APK:', addresses.join(', ') || '(none)');
+void domains;
+writeResource('xml/sakhi_network_security.xml', `<network-security-config><base-config cleartextTrafficPermitted="true"/></network-security-config>`);
+console.log('This APK reaches the desktop at any address (current:', addresses.join(', ') || 'none', ')');
 copyFileSync(path.join(source, 'sakhi_notification.xml'), path.join(main, 'res/drawable/sakhi_notification.xml'));
 // Reuse Sakhi's actual logo and tint its alpha silhouette; no substitute artwork.
 copyFileSync(path.resolve(mobile, '../../src/logo.png'), path.join(main, 'res/drawable/sakhi_logo.png'));
@@ -32,5 +38,5 @@ for (const name of ['ic_launcher', 'ic_launcher_round']) {
   writeResource(`mipmap-anydpi/${name}.xml`, `<layer-list xmlns:android="http://schemas.android.com/apk/res/android"><item><shape><solid android:color="#FFFFFF"/></shape></item><item android:left="10dp" android:top="10dp" android:right="10dp" android:bottom="10dp"><bitmap android:src="@drawable/sakhi_logo" android:gravity="fill" android:tint="#000000"/></item></layer-list>`);
 }
 const gradle = path.join(mobile, 'android/app/build.gradle');
-writeFileSync(gradle, readFileSync(gradle, 'utf8').replace(/versionCode \d+/, 'versionCode 2').replace(/versionName "[^"]+"/, 'versionName "1.1"'));
+writeFileSync(gradle, readFileSync(gradle, 'utf8').replace(/versionCode \d+/, 'versionCode 6').replace(/versionName "[^"]+"/, 'versionName "1.6"'));
 console.log('Native session, system island, and Sakhi launcher resources prepared.');

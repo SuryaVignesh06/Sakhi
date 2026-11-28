@@ -12,7 +12,10 @@ import {
 } from 'lucide-react';
 import logoImg from './logo.png';
 import SettingsView from './SettingsView';
+import WindowControls from './components/WindowControls';
 import SecurityLogView from './SecurityLogView';
+import { traceFromSession } from './components/ProcessTrace';
+import { installScreenRecorder } from './screenRecorder';
 import { GoogleCalendarView } from './GoogleCalendarView';
 import CalendarView, { type ViewMode as CalendarViewMode } from './CalendarView';
 import ModelSelector from './ModelSelector';
@@ -165,8 +168,14 @@ const RAIL_NAV: NavEntry[] = [
  * calendar rather than a page of its own. Nothing 404s: an old entry point
  * still lands on the page that owns the feature now.
  */
+/** "Take a screenshot", "screenshot this", "capture my screen". */
+const SCREENSHOT_ASK = /^\s*(?:hey\s+sakhi[, ]*)?(?:please\s+|can you\s+|could you\s+)?(?:take|grab|capture|get)\s+(?:a\s+|me\s+a\s+)?(?:screen\s*shot|screenshot|picture of (?:my|the) screen)\b|^\s*screenshot(?:\s+(?:this|my screen|the screen))?\s*[.!]?\s*$/i;
+/** "Record my screen", "start screen recording", "stop recording". */
+const RECORD_ASK = /^\s*(?:hey\s+sakhi[, ]*)?(?:please\s+|can you\s+)?(?:(?:start|begin)\s+(?:a\s+)?(?:screen\s+)?record(?:ing)?(?:\s+(?:my|the)\s+screen)?|record\s+(?:my|the)\s+screen|(?:stop|end|finish)\s+(?:the\s+)?(?:screen\s+)?record(?:ing)?)\b/i;
+
 const TAB_ALIASES: Record<string, string> = {
   Home:        'Chat',
+  Mobile:      'Remote',
   Dashboard:   'Chat',
   Tools:       'Agents',
   Tasks:       'Calendar',
@@ -198,13 +207,10 @@ const transcriptOf = (msgs: { sender: string; text: string }[]) =>
  */
 /** The bar's destinations, in the order they are read. */
 const NAV_TABS = [
-  { id: 'Chat', label: 'New chat' },
-  { id: 'Projects', label: 'Projects' },
+  { id: 'Chat', label: 'Chat' },
   { id: 'Agents', label: 'Agents' },
   { id: 'Calendar', label: 'Calendar' },
-  { id: 'Books', label: 'Search' },
-  { id: 'Library', label: 'Library' },
-  { id: 'Remote', label: 'Remote' },
+  { id: 'Remote', label: 'Mobile' },
 ];
 
 const FULL_BLEED_TABS = new Set([
@@ -376,13 +382,13 @@ const MemorySectionView = ({ messages }: { messages: MessageItem[] }) => {
   });
 
   return (
-    <div className="nav-section-wrapper stagger-1">
+    <div className="nav-section-wrapper memory-view">
       <div className="section-header-block">
         <div className="section-header-title">
-          <h2>Long-Term Memory & Context Knowledgebase</h2>
-          <p>All conversation entries and extracted user facts stored in structured memory format</p>
+          <h2>Memory</h2>
+          <p>Find saved preferences, project details and conversation history.</p>
         </div>
-        <div style={{ display: 'flex', gap: '8px' }}>
+        <div className="section-header-actions">
           <button className="btn-secondary" style={{ height: 34, fontSize: 12.5 }} onClick={handleDownloadMemories}>
             <Download size={14} /> Download Memory
           </button>
@@ -399,6 +405,7 @@ const MemorySectionView = ({ messages }: { messages: MessageItem[] }) => {
           <input
             type="text"
             placeholder="Search long-term memories..."
+            aria-label="Search memories"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
@@ -408,6 +415,7 @@ const MemorySectionView = ({ messages }: { messages: MessageItem[] }) => {
             <button
               key={f}
               className={`filter-pill ${filter === f ? 'active' : ''}`}
+              aria-pressed={filter === f}
               onClick={() => setFilter(f)}
             >
               {f}
@@ -492,6 +500,7 @@ const MemorySectionView = ({ messages }: { messages: MessageItem[] }) => {
         </div>
       )}
 
+      {filteredMemories.length === 0 && filter !== 'Conversations' && <p className="memory-empty">No memories found. Try another search or add a memory.</p>}
       <div className="memory-grid">
         {filteredMemories.map((m: any) => (
           <div key={m.id} className="feature-glass-card" style={{ position: 'relative' }}>
@@ -504,6 +513,8 @@ const MemorySectionView = ({ messages }: { messages: MessageItem[] }) => {
                 <button
                   onClick={() => handleDeleteMemory(m.id)}
                   title="Delete memory"
+                  className="memory-delete"
+                  aria-label={`Delete memory: ${m.title}`}
                   style={{ background: 'none', border: 'none', color: 'var(--text-muted)', cursor: 'pointer', padding: '2px' }}
                 >
                   <Trash2 size={13} />
@@ -1247,6 +1258,7 @@ export const App = () => {
   /* The outline colours chosen in Settings → Appearance. */
   const outline = useOutline();
   const [activeTab, setActiveTabRaw] = useState('Chat');
+  const [settingsOpen, setSettingsOpen] = useState(false);
   /* Which tab of a multi-tab workspace to open on arrival. Only set when the
      caller asked for a retired destination that is now a section of a page. */
   const [tabSection, setTabSection] = useState<string | undefined>(undefined);
@@ -1260,6 +1272,8 @@ export const App = () => {
    */
   const setActiveTab = useCallback((name: string) => {
     const resolved = resolveTab(name);
+    setSettingsOpen(resolved === 'Settings');
+    if (resolved === 'Settings') return;
     setActiveTabRaw(resolved);
     setTabSection(TAB_ALIAS_SECTION[name]);
     if (resolved !== 'Settings') setSettingsCategory(undefined);
@@ -1344,6 +1358,15 @@ export const App = () => {
      useState here could not be reached by the Settings panel, which is why its
      Light/Dark/System buttons did nothing. */
   const { preference, applied, setPreference, toggle: toggleTheme } = useTheme();
+  /* Screen recording from the island runs in this page (src/screenRecorder.ts). */
+  useEffect(() => installScreenRecorder(), []);
+  /* Reserve a draggable title strip for the transparent window controls. */
+  useEffect(() => {
+    const api = (window as any).sakhi;
+    if (!api?.windowControl) return;
+    document.documentElement.classList.add('has-titlebar');
+    return () => document.documentElement.classList.remove('has-titlebar');
+  }, []);
   const [selectedModel, setSelectedModel] = useState('Gemini 2.5 Pro');
   const [isOfflineMode, setIsOfflineMode] = useState(false);
   const [modelDropdownOpen, setModelDropdownOpen] = useState(false);
@@ -1604,6 +1627,7 @@ export const App = () => {
         ...(session.research ? { research: session.research } : {}),
         ...(session.artifacts.length ? { artifacts: session.artifacts } : {}),
         ...(turnStartedAt ? { timings: stepTimings(session.stages, turnStartedAt, Date.now(), session.respondedAt) } : {}),
+        trace: { ...traceFromSession(session, Date.now()), startedAt: session.startedAt ?? turnStartedAt ?? Date.now() },
     });
 
     /* Sakhi asked something back ("which Chrome profile?"). Say it out loud
@@ -1780,6 +1804,34 @@ export const App = () => {
       return;
     }
 
+    /* A screenshot or a screen recording is one button the shell presses
+       itself (electron/main.cjs) — no model, no wait. */
+    const shell = (window as any).sakhi;
+    const shotAsk = SCREENSHOT_ASK.test(text) && text.length <= 80;
+    const recordAsk = RECORD_ASK.test(text) && text.length <= 80 ? (/^\s*(?:please\s+)?(?:stop|end|finish)\b/i.test(text) ? 'stop' : 'start') : null;
+    if ((shotAsk && shell?.screenshot) || (recordAsk && shell?.toggleRecording)) {
+      if (textOverride === undefined) setChatInput('');
+      const stamp = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+      let reply: string;
+      if (shotAsk) {
+        const r = await shell.screenshot();
+        reply = r?.ok ? 'Done — saved to **Pictures › Screenshots** and copied to your clipboard.' : `I couldn't take it: ${r?.error ?? 'unknown error'}`;
+      } else {
+        const now = await shell.recordingState?.().catch(() => null);
+        if ((recordAsk === 'stop') !== Boolean(now?.recording)) reply = recordAsk === 'stop' ? 'Nothing is being recorded right now.' : 'Already recording — say “stop recording” when you’re done.';
+        else {
+          const r = await shell.toggleRecording();
+          reply = !r?.ok ? `I couldn't ${recordAsk} the recording: ${r?.error ?? 'unknown error'}`
+            : r.recording ? 'Recording your screen. Say **stop recording** (or tap the red dot on the island) when you’re done.'
+            : 'Stopped — the video is saved in **Videos › Sakhi Recordings**.';
+        }
+      }
+      setMessages(prev => [...prev,
+        { id: `u${Date.now()}`, sender: 'user', text, timestamp: stamp },
+        { id: `a${Date.now()}`, sender: 'assistant', text: reply, timestamp: stamp }]);
+      return;
+    }
+
     if (CONNECT_PHONE.test(text) && text.length <= 120) {
       if (textOverride === undefined) setChatInput('');
       const stamp = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
@@ -1873,16 +1925,16 @@ export const App = () => {
       const proof = await askPin({
         purpose: `pending:${held.pendingId}`,
         title: held.reason === 'locked' ? 'Sakhi is locked' : 'Verify it\u2019s you',
-        detail: held.reason === 'locked' ? 'Enter your PIN to run this one request. Sakhi stays locked.' : 'Enter your PIN to run this request.',
+        detail: held.reason === 'locked' ? 'Enter your PIN to unlock Sakhi and send this.' : 'Enter your PIN to run this request.',
         quote: text,
-        confirmLabel: 'Verify and run',
+        confirmLabel: held.reason === 'locked' ? 'Unlock and send' : 'Verify and run',
       });
       if (!proof) {
         void trustApi.cancelPending(held.pendingId).catch(() => {});
         appendToTurn({ id: `h${Date.now()}c`, sender: 'assistant', text: 'Okay — I didn\u2019t run that.', timestamp: stamp() });
         return;
       }
-      try { await trustApi.resumePending(held.pendingId, proof); }
+      try { await trustApi.resumePending(held.pendingId, proof, held.reason === 'locked'); }
       catch (e) { appendToTurn({ id: `h${Date.now()}e`, sender: 'assistant', text: (e as Error).message, timestamp: stamp(), error: true }); }
       return;
     }
@@ -1966,7 +2018,7 @@ export const App = () => {
   }, [speakReplies]);
 
   useEffect(() => {
-    if (activeTab !== 'Settings') return;
+    if (!settingsOpen) return;
     let alive = true;
     const read = async () => {
       const s = await fetchSystem();
@@ -1975,7 +2027,7 @@ export const App = () => {
     void read();
     const t = setInterval(read, 2000);
     return () => { alive = false; clearInterval(t); };
-  }, [activeTab]);
+  }, [settingsOpen]);
 
   /**
    * What the backend is doing, when "working" is not specific enough.
@@ -2235,8 +2287,8 @@ export const App = () => {
     if (!api?.updateWidget) return;
     /* Nothing open: the island rests. */
     const showQuestion = session.clarify && !session.active && session.clarify.question !== widgetQuestionClosed;
-    if (!isVoiceModeActive && !widgetTyping && !showQuestion) {
-      api.updateWidget({ active: false, mode: 'voice', state: 'idle', level: 0, say: [], partial: '', you: '', sakhi: '', ask: null, agent: undefined, isDark: applied === 'dark' });
+    if (!isVoiceModeActive && !widgetTyping && !showQuestion && !session.active && !session.permissions.length && session.securityDecision?.decision !== 'DENY') {
+      api.updateWidget({ active: false, mode: 'voice', state: 'idle', level: 0, say: [], partial: '', you: '', sakhi: '', ask: null, approval: null, agent: undefined, isDark: applied === 'dark' });
       return;
     }
 
@@ -2246,10 +2298,15 @@ export const App = () => {
     const you = voice ? call.heard || '' : widgetAsked;
     /* Typing has no call to report on, so the state comes off the session. */
     const typedState = session.permissions.length ? 'waiting_permission'
+      : session.securityDecision?.decision === 'DENY' ? 'blocked'
+      : session.active && session.computerUse?.state === 'VERIFYING' ? 'verifying'
       : session.active ? (voiceActivity ?? 'thinking') : 'idle';
     api.updateWidget({
       active: true,
-      mode: voice ? 'voice' : 'text',
+      /* The island's chat box opens only for a conversation that is happening
+         in the island. A turn typed in the main window shows there as a small
+         status pill, not as a second chat panel over the app. */
+      mode: voice || !(widgetTyping || widgetAsked) ? 'voice' : 'text',
       state: voice ? call.state : typedState,
       /* The words being spoken right now — the live transcript. */
       partial: voice ? call.partial ?? '' : '',
@@ -2258,11 +2315,13 @@ export const App = () => {
       agent: session.agent && session.agent !== 'planner' ? session.agent : undefined,
       isDark: applied === 'dark',
       doing,
+      approval: session.permissions[0] ?? null,
       /* The island says it in words when trust is what is holding things up,
          or when the last action was refused rather than done. */
       trust: trust?.state === 'AUTHENTICATION_REQUIRED' ? 'Verify it’s you — open Sakhi'
         : trust?.state === 'LOCKED' ? 'Locked'
         : session.permissions[0]?.ownerAuth ? 'Needs your PIN'
+        : session.securityDecision?.decision === 'DENY' ? session.securityDecision.message
         : trust?.state === 'GUEST_SESSION' && !doing ? 'Guest mode'
         : undefined,
       /* A question back ("which Chrome profile?"): the island asks it with
@@ -2271,7 +2330,7 @@ export const App = () => {
         ? { question: session.clarify.question, choices: session.clarify.choices, upload: session.clarify.upload, fields: session.clarify.fields, setup: session.clarify.setup }
         : null,
     });
-  }, [isVoiceModeActive, widgetTyping, widgetAsked, widgetQuestionClosed, call.state, call.partial, call.heard, session.response, session.active, session.permissions.length, voiceActivity, session.agent, messages, applied, doing, session.clarify, trust?.state, session.permissions[0]?.ownerAuth]);
+  }, [isVoiceModeActive, widgetTyping, widgetAsked, widgetQuestionClosed, call.state, call.partial, call.heard, session.response, session.active, session.permissions, session.securityDecision, session.computerUse?.state, voiceActivity, session.agent, messages, applied, doing, session.clarify, trust?.state]);
 
   /* The overlay's chat box and close button, forwarded by the main process. */
   useEffect(() => {
@@ -2708,10 +2767,12 @@ export const App = () => {
       {/* One column of chrome and nothing above the content. The nav carries
           what the top bar used to: brand, destinations, theme, notifications,
           settings and sign-out. */}
+      <div className="app-titlebar" aria-hidden="true" />
+      <WindowControls />
       <div className="app-columns">
         <SideNav
           tabs={NAV_TABS}
-          activeTab={activeTab}
+          activeTab={settingsOpen ? 'Settings' : activeTab}
           onTab={handleSidebarTab}
           theme={applied}
           onToggleTheme={toggleTheme}
@@ -2720,6 +2781,7 @@ export const App = () => {
           onToggleCollapse={setSidebarCollapsed}
           profile={userProfile}
           onOpenProfile={() => setProfileModalOpen(true)}
+          profileOpen={profileModalOpen}
         />
 
         <main className="app-main-panel">
@@ -2798,7 +2860,7 @@ export const App = () => {
             out of the centred 940px measure the chat column uses. Leaving them
             inside it was what squeezed the Books grid into a column narrower
             than one book card. */}
-        <div className={`content-col ${(FULL_BLEED_TABS.has(activeTab) || (activeTab === 'Chat' && researchPanelOpen)) ? 'content-col--full' : ''}`}>
+        <div key={activeTab} data-workspace={activeTab} className={`content-col ${(FULL_BLEED_TABS.has(activeTab) || (activeTab === 'Chat' && researchPanelOpen)) ? 'content-col--full' : ''}`}>
           {activeTab === 'Planner' ? (
             <PlannerView
               tasks={plannerTasks}
@@ -2931,9 +2993,9 @@ export const App = () => {
       </div>
 
       {/* Settings Modal View */}
-      {activeTab === 'Settings' && (
+      {settingsOpen && (
         <SettingsView
-          onClose={() => setActiveTab('Chat')}
+          onClose={() => setSettingsOpen(false)}
           metrics={{
             cpu: sysInfo?.cpu ?? 0,
             mem: sysInfo?.mem ?? 0,

@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle, Bot, Check, ChevronDown, Code2, Copy, Eye, Globe,
   HardDrive, Loader2, Monitor, Search, Shield, Sparkles, Square, Volume2, Wrench, X, Zap,
@@ -6,7 +6,10 @@ import {
 import type { AgentName, SessionState, ToolCall } from './events';
 import { ShimmeringText } from './components/ui/shimmering-text';
 import { apiUrl } from './api';
+import katex from 'katex';
+import 'katex/dist/katex.min.css';
 import './AssistantStream.css';
+import './response.css';
 
 /* Icons per agent/tool. Unknown names fall back rather than render nothing —
    a backend can introduce a tool before the frontend knows its icon. */
@@ -178,6 +181,8 @@ export function cleanChatText(text: string): string {
     .replace(/\s*\([^)]*Gemini[^)]*\)\s*/gi, '')
     .replace(/\s*via Gemini[\w\.\-]*\b/gi, '')
     .replace(/\s*\[Offline Engine — Gemini[^\]]*\]/gi, '')
+    .replace(/^\s*(?:\*\*)?(?:Answer|Bottom line):\s*(?:\*\*)?\s*/i, '')
+    .replace(/^([ \t]*)(?:\*\*)?(?:Answer|Bottom line):\s*(?:\*\*)?\s*/gmi, '$1')
     .trim();
 }
 
@@ -206,9 +211,65 @@ function CodeBlock({ code, lang }: { code: string; lang?: string }) {
           {copied ? 'Copied' : 'Copy'}
         </button>
       </div>
-      <pre><code>{code}</code></pre>
+      <pre><code>{highlight(code, lang)}</code></pre>
     </div>
   );
+}
+
+/* A light, dependency-free colouring for code: comments, strings, numbers,
+   keywords. Enough to read code at a glance; never changes the text. */
+const KEYWORDS = /^(?:const|let|var|function|return|if|else|for|while|do|switch|case|break|continue|class|extends|new|import|from|export|default|async|await|try|catch|finally|throw|typeof|instanceof|in|of|def|lambda|elif|pass|yield|with|as|is|not|and|or|None|True|False|null|undefined|true|false|this|self|public|private|protected|static|void|int|float|double|string|bool|struct|enum|interface|type|fn|mut|pub|use|impl|match|package|func|go|defer|select|SELECT|FROM|WHERE|JOIN|ON|GROUP|BY|ORDER|INSERT|UPDATE|DELETE|INTO|VALUES|print|echo)$/;
+function highlight(code: string, lang?: string): React.ReactNode[] {
+  if (code.length > 20000 || /^(?:text|plain|txt|output)$/i.test(lang ?? '')) return [code];
+  const re = /(\/\/[^\n]*|#(?!include)[^\n]*|\/\*[\s\S]*?\*\/|"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`|\b\d+(?:\.\d+)?\b|\b[A-Za-z_]\w*\b)/g;
+  const hashComments = /^(?:py|python|sh|bash|shell|zsh|ps1|powershell|yaml|yml|toml|r|rb|ruby)$/i.test(lang ?? '');
+  const out: React.ReactNode[] = [];
+  let last = 0, k = 0;
+  for (const m of code.matchAll(re)) {
+    const t = m[0], at = m.index ?? 0;
+    if (at > last) out.push(code.slice(last, at));
+    let cls = '';
+    if (t.startsWith('//') || t.startsWith('/*') || (t.startsWith('#') && hashComments)) cls = 'tk-c';
+    else if (/^["'`]/.test(t)) cls = 'tk-s';
+    else if (/^\d/.test(t)) cls = 'tk-n';
+    else if (KEYWORDS.test(t)) cls = 'tk-k';
+    else if (code[at + t.length] === '(') cls = 'tk-f';
+    out.push(cls ? <span key={k++} className={cls}>{t}</span> : t);
+    last = at + t.length;
+  }
+  if (last < code.length) out.push(code.slice(last));
+  return out;
+}
+
+/** TeX, rendered by KaTeX; the source itself if it does not parse. */
+function Tex({ tex, block }: { tex: string; block?: boolean }) {
+  const html = useMemo(() => {
+    try { return katex.renderToString(tex, { displayMode: Boolean(block), throwOnError: false, output: 'html', strict: 'ignore' }); }
+    catch { return null; }
+  }, [tex, block]);
+  if (!html) return <code className="as-icode">{tex}</code>;
+  return block
+    ? <div className="as-math" dangerouslySetInnerHTML={{ __html: html }} />
+    : <span className="as-imath" dangerouslySetInnerHTML={{ __html: html }} />;
+}
+
+/**
+ * While an answer streams, its last line is often cut mid-way through
+ * `**bold`, a `code span or a $$ block. Closing those for display keeps the
+ * half-written answer looking like the finished one instead of flashing raw
+ * symbols. The text itself is never changed.
+ */
+export function closeOpenMarks(text: string): string {
+  let t = text;
+  const fences = (t.match(/^\s*```/gm) ?? []).length;
+  if (fences % 2) t += '\n```';
+  else {
+    const tail = t.slice(t.lastIndexOf('\n') + 1);
+    if (((tail.match(/\*\*/g) ?? []).length) % 2) t += '**';
+    if (((tail.replace(/\*\*/g, '').match(/`/g) ?? []).length) % 2) t += '`';
+    if (((t.match(/\$\$/g) ?? []).length) % 2) t += '\n$$';
+  }
+  return t;
 }
 
 /** Research sources by id, so `[S3]` in an answer becomes a link to S3. */
@@ -216,7 +277,7 @@ export type Citations = Record<string, { url: string; title: string; domain: str
 
 function inline(text: string, key: string, cites?: Citations) {
   // Split on code spans, bold, italic, links and [S#] citations, keeping the delimiters.
-  const parts = text.split(/(`[^`]+`|\*\*[^*]+\*\*|\*[^*]+\*|\[[^\]]+\]\([^)]+\)|\[S\d+\])/g);
+  const parts = text.split(/(`[^`]+`|\$[^$\n]+?\$(?!\d)|\\\([^)]*?\\\)|\*\*\*[^*]+\*\*\*|\*\*[^*]+\*\*|~~[^~]+~~|\*[^*\s][^*]*\*|\[[^\]]+\]\([^)]+\)|\[S\d+\])/g);
   return parts.filter(Boolean).map((p, i) => {
     const k = `${key}-${i}`;
     const cite = cites && p.match(/^\[(S\d+)\]$/);
@@ -232,6 +293,10 @@ function inline(text: string, key: string, cites?: Citations) {
       );
     }
     if (p.startsWith('`') && p.endsWith('`')) return <code key={k} className="as-icode">{p.slice(1, -1)}</code>;
+    if (p.length > 2 && p.startsWith('$') && p.endsWith('$') && !/^\$\d/.test(p)) return <Tex key={k} tex={p.slice(1, -1)} />;
+    if (p.startsWith('\\(') && p.endsWith('\\)')) return <Tex key={k} tex={p.slice(2, -2)} />;
+    if (p.startsWith('***') && p.endsWith('***')) return <strong key={k}><em>{p.slice(3, -3)}</em></strong>;
+    if (p.startsWith('~~') && p.endsWith('~~')) return <del key={k}>{p.slice(2, -2)}</del>;
     if (p.startsWith('**') && p.endsWith('**')) return <strong key={k}>{p.slice(2, -2)}</strong>;
     if (p.startsWith('*') && p.endsWith('*')) return <em key={k}>{p.slice(1, -1)}</em>;
     const link = p.match(/^\[([^\]]+)\]\(([^)]+)\)$/);
@@ -240,9 +305,9 @@ function inline(text: string, key: string, cites?: Citations) {
   });
 }
 
-export const Markdown = memo(function Markdown({ text, citations }: { text: string; citations?: Citations }) {
+export const Markdown = memo(function Markdown({ text, citations, streaming = false }: { text: string; citations?: Citations; streaming?: boolean }) {
   const inline_ = (t: string, k: string) => inline(t, k, citations);
-  const cleaned = cleanChatText(text);
+  const cleaned = streaming ? closeOpenMarks(cleanChatText(text)) : cleanChatText(text);
   if (!cleaned) return null;
   const out: React.ReactNode[] = [];
   const lines = cleaned.split('\n');
@@ -259,6 +324,25 @@ export const Markdown = memo(function Markdown({ text, citations }: { text: stri
       while (i < lines.length && !lines[i].trimStart().startsWith('```')) body.push(lines[i++]);
       i++; // closing fence
       out.push(<CodeBlock key={`c${i}`} code={body.join('\n')} lang={lang} />);
+      continue;
+    }
+
+    // Display math: $$ … $$ (one line or several) and \[ … \].
+    const mathOpen = line.trim().match(/^(\$\$|\\\[)(.*)$/);
+    if (mathOpen) {
+      const close = mathOpen[1] === '$$' ? '$$' : '\\]';
+      let rest = mathOpen[2];
+      const body: string[] = [];
+      if (rest.trim().endsWith(close) && rest.trim().length > close.length - 1) {
+        body.push(rest.trim().slice(0, -close.length));
+        i++;
+      } else {
+        if (rest.trim()) body.push(rest);
+        i++;
+        while (i < lines.length && !lines[i].trim().endsWith(close)) body.push(lines[i++]);
+        if (i < lines.length) { const endLine = lines[i].trim().slice(0, -close.length); if (endLine) body.push(endLine); i++; }
+      }
+      out.push(<Tex key={`m${i}`} tex={body.join('\n')} block />);
       continue;
     }
 
@@ -347,7 +431,7 @@ export const Markdown = memo(function Markdown({ text, citations }: { text: stri
     // Paragraph
     const para: string[] = [];
     para.push(lines[i++]);
-    while (i < lines.length && lines[i].trim() && !/^\s*([-*]\s+|\d+\.\s+|#{1,6}\s|>|```|\||!\[)/.test(lines[i])) {
+    while (i < lines.length && lines[i].trim() && !/^\s*([-*]\s+|\d+\.\s+|#{1,6}\s|>|```|\||!\[|\$\$|\\\[)/.test(lines[i])) {
       para.push(lines[i++]);
     }
     out.push(<p key={`p${i}`} className="as-p">{inline_(para.join(' '), `p${i}`)}</p>);

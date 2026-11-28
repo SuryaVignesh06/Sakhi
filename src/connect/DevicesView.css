@@ -290,3 +290,64 @@
   padding-left: max(var(--s-6, 24px), calc((100% - 820px) / 2));
   padding-right: max(var(--s-6, 24px), calc((100% - 820px) / 2));
 }
+
+/* ─── Phone connection: black cards ──────────────────────────────────
+   One status card that says whether a phone is connected and how to connect
+   one, then a card per device with what it is allowed to do on its face. */
+.dv-wrap { max-width: 940px; gap: 20px; }
+.dv-title { font-size: 30px; font-weight: 700; letter-spacing: -0.02em; }
+.dv-sub { max-width: 62ch; font-size: 14px; }
+.dv-primary { min-height: 44px; padding: 0 20px; border-radius: 999px; font-size: 14px; font-weight: 650; }
+.dv-section { margin: 6px 0 -6px; font-size: 15px; font-weight: 700; color: var(--text-1, #fff); }
+
+.dv-hero, .dv-item, .dv-audit { border-radius: 24px; background: #000; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.11); }
+:root[data-theme='light'] :is(.dv-hero, .dv-item, .dv-audit) { background: #fff; box-shadow: inset 0 0 0 1px rgba(20, 20, 40, 0.1), 0 14px 30px -20px rgba(20, 20, 40, 0.25); }
+.dv-hero { display: flex; flex-direction: column; gap: 18px; padding: 22px; }
+.dv-hero-state { display: flex; align-items: center; gap: 14px; }
+.dv-hero-state > div { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.dv-hero-state b { font-size: 17px; font-weight: 700; color: var(--text-1, #fff); }
+.dv-hero-state span { font-size: 13px; color: var(--text-2, #A0A0A0); }
+.dv-hero-icon { flex: none; width: 48px; height: 48px; border-radius: 16px; display: grid; place-items: center; color: var(--text-2, #A0A0A0); background: rgba(255, 255, 255, 0.06); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1); }
+.dv-hero-icon.is-on { color: #6ee7b7; background: rgba(52, 211, 153, 0.12); box-shadow: inset 0 0 0 1px rgba(52, 211, 153, 0.4), 0 0 0 6px rgba(52, 211, 153, 0.07); }
+.dv-hero-cta { flex: none; }
+.dv-steps { margin: 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.dv-steps li { display: flex; gap: 11px; padding: 14px; border-radius: 18px; background: rgba(255, 255, 255, 0.04); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.07); }
+.dv-steps i { flex: none; width: 26px; height: 26px; border-radius: 999px; display: grid; place-items: center; font-style: normal; font-size: 12.5px; font-weight: 700; color: #000; background: linear-gradient(135deg, #7dd3fc, #f9a8d4); }
+.dv-steps div { min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.dv-steps b { font-size: 13.5px; font-weight: 650; color: var(--text-1, #fff); }
+.dv-steps span { font-size: 12.5px; line-height: 1.5; color: var(--text-2, #A0A0A0); }
+.dv-safety { margin: 0; padding: 14px 0 0; list-style: none; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px 22px; border-top: 1px solid rgba(255, 255, 255, 0.08); }
+.dv-safety li { display: flex; gap: 9px; font-size: 12.5px; line-height: 1.55; color: var(--text-2, #A0A0A0); }
+.dv-safety li svg { flex: none; margin-top: 2px; color: #7dd3fc; }
+.dv-safety b { font-weight: 650; color: var(--text-1, #fff); }
+:root[data-theme='light'] .dv-steps li { background: rgba(20, 20, 40, 0.03); box-shadow: inset 0 0 0 1px rgba(20, 20, 40, 0.08); }
+:root[data-theme='light'] .dv-safety { border-top-color: rgba(20, 20, 40, 0.1); }
+
+.dv-list { border-top: 0; display: flex; flex-direction: column; gap: 12px; }
+.dv-item { border-bottom: 0; padding: 2px 18px; }
+.dv-row { padding: 16px 0; gap: 14px; }
+.dv-status { width: 9px; height: 9px; }
+.dv-status.is-on { border-color: #34d399; background: #34d399; box-shadow: 0 0 0 4px rgba(52, 211, 153, 0.16); }
+.dv-icon { width: 40px; height: 40px; border-radius: 13px; background: rgba(255, 255, 255, 0.06); }
+.dv-name { font-size: 15px; font-weight: 650; }
+.dv-meta { font-size: 12px; }
+.dv-chips { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 9px; }
+.dv-chips span { padding: 3px 9px; border-radius: 999px; font-size: 11px; font-weight: 600; color: var(--text-2, #A0A0A0); background: rgba(255, 255, 255, 0.05); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.09); }
+.dv-chips span.is-risky { color: #fde68a; box-shadow: inset 0 0 0 1px rgba(251, 191, 36, 0.35); }
+.dv-ghost { min-height: 34px; padding: 0 14px; border-radius: 999px; font-weight: 600; }
+.dv-perms { padding-bottom: 16px; }
+.dv-audit { padding: 20px 22px; }
+.dv-audit-title { margin-top: 0; }
+@media (max-width: 760px) {
+  .dv-steps, .dv-safety { grid-template-columns: 1fr; }
+  .dv-hero-state { flex-wrap: wrap; }
+  .dv-row { flex-wrap: wrap; }
+}
+/* A phone's request that needs the owner's yes. */
+.dv-waiting { display: flex; flex-direction: column; gap: 10px; }
+.dv-wait { display: flex; align-items: center; gap: 10px; padding: 16px 18px; border-radius: 22px; background: #000; box-shadow: inset 0 0 0 1px rgba(251, 191, 36, 0.45); }
+.dv-wait > div { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 3px; }
+.dv-wait b { font-size: 14.5px; font-weight: 650; color: var(--text-1, #fff); }
+.dv-wait span { font-size: 12px; color: var(--text-2, #A0A0A0); }
+.dv-wait .dv-primary { min-height: 36px; padding: 0 16px; }
+:root[data-theme='light'] .dv-wait { background: #fff; }

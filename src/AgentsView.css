@@ -107,7 +107,7 @@
   background: var(--pl-surface-2, rgba(255, 255, 255, 0.045));
   animation: ag-in 260ms var(--ease, ease) both;
 }
-:root:not([data-theme='light']) .ag-editor { background: #000; }
+:root[data-theme='dark'] .ag-editor { background: #000; }
 @keyframes ag-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 
 .ag-editor-row { display: flex; align-items: center; gap: 14px; margin-bottom: 18px; }
@@ -183,7 +183,7 @@
   background: var(--pl-surface-2, rgba(255, 255, 255, 0.045));
   transition: border-color 160ms var(--ease);
 }
-:root:not([data-theme='light']) .ag-card { background: #000; }
+:root[data-theme='dark'] .ag-card { background: #000; }
 .ag-card:hover { border-color: var(--pl-line-strong, rgba(255, 255, 255, 0.16)); }
 .ag-card.is-paused { opacity: 0.55; }
 .ag-card-body { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 8px; }
@@ -457,4 +457,368 @@
 :root[data-theme='light'] .ag-pop.sk-glass {
   --g-fill-top: rgba(255, 255, 255, 0.97);
   --g-fill-bottom: rgba(246, 246, 250, 0.95);
+}
+
+/* ─── Black cards, abilities on the card ─────────────────────────────
+   The Security map and every agent card sit on true black with a hairline,
+   so they read as one family; what an agent is good at is on its card, and
+   a click opens the full brief. */
+:root[data-theme='dark'] .sec-map.sk-glass,
+:root[data-theme='dark'] .ag-tile.sk-glass,
+:root[data-theme='dark'] .ag-pop.sk-glass,
+:root[data-theme='dark'] .ag-editor.sk-glass,
+:root[data-theme='dark'] .ag-empty-card.sk-glass {
+  --g-fill-top: #000;
+  --g-fill-bottom: #000;
+  background: #000;
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.11), 0 24px 60px -34px rgba(0, 0, 0, 1);
+}
+.ag-tiles { grid-template-columns: repeat(auto-fill, minmax(232px, 1fr)); gap: 14px; }
+.ag-tile { align-items: flex-start; text-align: left; gap: 7px; padding: 18px 18px 16px; border: 0; color: inherit; }
+.ag-tile-orb { width: 52px; height: 52px; margin-bottom: 8px; }
+.ag-tile-name { font-size: 16px; }
+.ag-tile-role { font-size: 12.5px; -webkit-line-clamp: 2; }
+.ag-tile-caps { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 4px; }
+.ag-tile-caps i {
+  font-style: normal; font-size: 11px; font-weight: 600; line-height: 1;
+  padding: 5px 9px; border-radius: 999px; color: var(--g-ink-2);
+  background: rgba(255, 255, 255, 0.06); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.09);
+}
+.ag-tile-more { display: inline-flex; align-items: center; gap: 3px; margin-top: 8px; font-size: 11.5px; font-weight: 650; color: var(--g-ink-3); transition: color 160ms ease; }
+.ag-tile:hover .ag-tile-more, .ag-tile.is-on .ag-tile-more { color: #7dd3fc; }
+:root[data-theme='dark'] .ag-tile.sk-glass:hover,
+:root[data-theme='dark'] .ag-tile.sk-glass.is-on {
+  box-shadow: inset 0 0 0 1px rgba(125, 211, 252, 0.6), 0 22px 50px -28px rgba(125, 211, 252, 0.45);
+}
+:root[data-theme='light'] .ag-tile-caps i { background: rgba(20, 20, 40, 0.05); box-shadow: inset 0 0 0 1px rgba(20, 20, 40, 0.1); }
+.ag-pop { max-height: calc(100vh - 24px); overflow-y: auto; padding: 18px; border-radius: 24px; }
+.ag-pop-desc { font-size: 14px; }
+.ag-pop-label:first-of-type { margin-top: 2px; }
+/* An agent in the Security map is a control, and looks like one (its hover
+   pill is in security.css, drawn outside the box the lines are measured to). */
+.sec-node.is-on .sec-node-name { color: var(--g-ink-1); }
+
+/* ─── What the agents and the gateway did lately ─── */
+.ag-activity { margin-top: 32px; padding: 20px 22px; border-radius: 24px; background: #000; box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.11); }
+:root[data-theme='light'] .ag-activity { background: #fff; box-shadow: inset 0 0 0 1px rgba(20, 20, 40, 0.1); }
+.ag-activity-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.ag-activity-head strong { font-size: 15px; font-weight: 700; color: var(--g-ink-1); }
+.ag-activity-empty { margin: 10px 0 0; font-size: 13px; color: var(--g-ink-3); }
+.ag-activity ul { list-style: none; margin: 12px 0 0; padding: 0; display: flex; flex-direction: column; }
+.ag-activity li { display: flex; align-items: flex-start; gap: 11px; padding: 10px 0; border-top: 1px solid rgba(255, 255, 255, 0.07); }
+.ag-activity li > div { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.ag-activity li b { font-size: 13px; font-weight: 650; color: var(--g-ink-1); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ag-activity li span { font-size: 12px; line-height: 1.45; color: var(--g-ink-2); overflow-wrap: anywhere; }
+.ag-activity li small { flex: none; font-size: 11.5px; color: var(--g-ink-3); }
+.ag-activity-dot { flex: none; width: 8px; height: 8px; margin-top: 6px; border-radius: 999px; background: #6b7280; }
+.ag-activity-dot.is-allow { background: #34d399; }
+.ag-activity-dot.is-deny { background: #f87171; }
+.ag-activity-dot.is-require_approval { background: #fbbf24; }
+
+/* ─── Dark black only ────────────────────────────────────────────────
+   Every card on this page — the Security map, the agent tiles, the brief
+   that opens from one, the editor and the activity list — is the same flat
+   true black in light and dark themes alike: no frosted fill, no sheen, a
+   hairline edge. Light text is set on the card itself, so a light theme
+   cannot put dark ink on it. The doubled :not(#…) outranks glass.css, which
+   pins the editor and the empty card with !important. */
+:root[data-theme='dark']:not(#sk-glass):not(#ag-black) .sec-map.sk-glass,
+:root[data-theme='dark']:not(#sk-glass):not(#ag-black) .ag-tile.sk-glass,
+:root[data-theme='dark']:not(#sk-glass):not(#ag-black) .ag-pop.sk-glass,
+:root[data-theme='dark']:not(#sk-glass):not(#ag-black) .ag-editor,
+:root[data-theme='dark']:not(#sk-glass):not(#ag-black) .ag-empty-card,
+:root[data-theme='dark']:not(#sk-glass):not(#ag-black) .ag-activity {
+  --g-fill-top: #000; --g-fill-bottom: #000;
+  --g-ink-1: #f5f5f7; --g-ink-2: rgba(235, 235, 245, 0.64); --g-ink-3: rgba(235, 235, 245, 0.4);
+  --g-hover: rgba(255, 255, 255, 0.07); --g-press: rgba(255, 255, 255, 0.11); --g-line: rgba(255, 255, 255, 0.09);
+  --pl-text-1: #fafafa; --pl-text-2: #a1a1aa; --pl-text-3: #71717a;
+  --pl-surface-1: #0a0a0a; --pl-surface-2: rgba(255, 255, 255, 0.045); --pl-surface-3: rgba(255, 255, 255, 0.08);
+  --pl-line-strong: rgba(255, 255, 255, 0.16);
+  color: var(--g-ink-1);
+  background: #000 !important;
+  border-color: transparent !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.11), 0 24px 60px -34px rgba(0, 0, 0, 1) !important;
+}
+:root[data-theme='dark']:not(#sk-glass):not(#ag-black) .sec-map.sk-glass::after,
+:root[data-theme='dark']:not(#sk-glass):not(#ag-black) .ag-tile.sk-glass::after,
+:root[data-theme='dark']:not(#sk-glass):not(#ag-black) .ag-pop.sk-glass::after { content: none; }
+:root[data-theme='dark']:not(#sk-glass):not(#ag-black) .sec-map.sk-glass::before,
+:root[data-theme='dark']:not(#sk-glass):not(#ag-black) .ag-tile.sk-glass::before,
+:root[data-theme='dark']:not(#sk-glass):not(#ag-black) .ag-pop.sk-glass::before { background: transparent; }
+:root[data-theme='dark']:not(#sk-glass):not(#ag-black) .ag-tile.sk-glass:hover,
+:root[data-theme='dark']:not(#sk-glass):not(#ag-black) .ag-tile.sk-glass.is-on {
+  box-shadow: inset 0 0 0 1px rgba(125, 211, 252, 0.6), 0 22px 50px -28px rgba(125, 211, 252, 0.45) !important;
+}
+:root[data-theme='dark']:not(#sk-glass):not(#ag-black) .ag-tile.sk-glass.is-on::before { background: linear-gradient(135deg, #7dd3fc, #f9a8d4); }
+:root[data-theme='dark']:not(#sk-glass):not(#ag-black) .ag-tile-caps i { background: rgba(255, 255, 255, 0.06); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.09); }
+:root[data-theme='dark']:not(#sk-glass):not(#ag-black) .ag-activity li { border-top-color: rgba(255, 255, 255, 0.07); }
+
+/* ─── LIGHT THEME FOR AGENTS PAGE ─────────────────────────────────── */
+:root[data-theme='light'] .ag-root {
+  color: #0f172a;
+}
+
+:root[data-theme='light'] .ag-title {
+  background: linear-gradient(180deg, #0f172a 0%, #334155 100%);
+  -webkit-background-clip: text;
+  -webkit-text-fill-color: transparent;
+}
+
+:root[data-theme='light'] .ag-sub {
+  color: #475569;
+}
+
+:root[data-theme='light'] .ag-sub code {
+  background: rgba(15, 23, 42, 0.07);
+  color: #0f172a;
+  border: 1px solid rgba(15, 23, 42, 0.12);
+}
+
+:root[data-theme='light'] .ag-new,
+:root[data-theme='light'] .ag-primary {
+  background: #0f172a !important;
+  color: #ffffff !important;
+  box-shadow: 0 2px 8px rgba(15, 23, 42, 0.15) !important;
+}
+
+:root[data-theme='light'] .ag-new:hover,
+:root[data-theme='light'] .ag-primary:hover:not(:disabled) {
+  background: #1e293b !important;
+  color: #ffffff !important;
+  opacity: 1 !important;
+}
+
+:root[data-theme='light'] .ag-ghost {
+  border: 1px solid rgba(15, 23, 42, 0.16) !important;
+  background: rgba(15, 23, 42, 0.04) !important;
+  color: #0f172a !important;
+}
+
+:root[data-theme='light'] .ag-ghost:hover {
+  background: rgba(15, 23, 42, 0.08) !important;
+}
+
+:root[data-theme='light'] .ag-icon {
+  border: 1px solid rgba(15, 23, 42, 0.12) !important;
+  background: rgba(15, 23, 42, 0.04) !important;
+  color: #475569 !important;
+}
+
+:root[data-theme='light'] .ag-icon:hover {
+  color: #0f172a !important;
+  background: rgba(15, 23, 42, 0.08) !important;
+}
+
+:root[data-theme='light'] .ag-section-title {
+  color: #0f172a !important;
+}
+
+:root[data-theme='light'] .ag-section-badge {
+  background: rgba(15, 23, 42, 0.06) !important;
+  color: #475569 !important;
+  border: 1px solid rgba(15, 23, 42, 0.08) !important;
+}
+
+:root[data-theme='light'] .ag-tabs-nav {
+  background: rgba(15, 23, 42, 0.05) !important;
+  border: 1px solid rgba(15, 23, 42, 0.1) !important;
+}
+
+:root[data-theme='light'] .ag-tab-btn {
+  color: #64748b !important;
+}
+
+:root[data-theme='light'] .ag-tab-btn:hover {
+  color: #0f172a !important;
+}
+
+:root[data-theme='light'] .ag-tab-btn.is-active {
+  background: #ffffff !important;
+  color: #0f172a !important;
+  box-shadow: 0 1px 4px rgba(15, 23, 42, 0.12) !important;
+  font-weight: 700 !important;
+}
+
+/* Agent cards and tiles in light mode */
+:root[data-theme='light'] .ag-tile.sk-glass,
+:root[data-theme='light'] .ag-tile,
+:root[data-theme='light'] .ag-card {
+  --g-ink-1: #0f172a;
+  --g-ink-2: #475569;
+  --g-ink-3: #64748b;
+  background: #ffffff !important;
+  border: 1px solid rgba(15, 23, 42, 0.12) !important;
+  box-shadow: 0 4px 18px -4px rgba(15, 23, 42, 0.08), 0 1px 3px rgba(15, 23, 42, 0.04) !important;
+  color: #0f172a !important;
+}
+
+:root[data-theme='light'] .ag-tile:hover {
+  border-color: rgba(37, 99, 235, 0.45) !important;
+  box-shadow: 0 10px 28px -6px rgba(37, 99, 235, 0.18) !important;
+}
+
+:root[data-theme='light'] .ag-tile-name {
+  color: #0f172a !important;
+}
+
+:root[data-theme='light'] .ag-tile-role {
+  color: #475569 !important;
+}
+
+:root[data-theme='light'] .ag-tile-caps i {
+  background: rgba(15, 23, 42, 0.05) !important;
+  color: #334155 !important;
+  box-shadow: inset 0 0 0 1px rgba(15, 23, 42, 0.1) !important;
+}
+
+:root[data-theme='light'] .ag-tile-more {
+  color: #2563eb !important;
+}
+
+/* Agent detail popover modal in light mode */
+:root[data-theme='light'] .ag-pop.sk-glass,
+:root[data-theme='light'] .ag-pop {
+  --g-ink-1: #0f172a;
+  --g-ink-2: #475569;
+  --g-ink-3: #64748b;
+  background: #ffffff !important;
+  border: 1px solid rgba(15, 23, 42, 0.14) !important;
+  box-shadow: 0 24px 60px -12px rgba(15, 23, 42, 0.25) !important;
+  color: #0f172a !important;
+}
+
+:root[data-theme='light'] .ag-pop-titles h3 {
+  color: #0f172a !important;
+}
+
+:root[data-theme='light'] .ag-pop-titles span {
+  color: #64748b !important;
+}
+
+:root[data-theme='light'] .ag-pop-desc {
+  color: #334155 !important;
+}
+
+:root[data-theme='light'] .ag-pop-label {
+  color: #475569 !important;
+}
+
+:root[data-theme='light'] .ag-pop-tag {
+  background: rgba(15, 23, 42, 0.06) !important;
+  color: #0f172a !important;
+  box-shadow: inset 0 0 0 1px rgba(15, 23, 42, 0.1) !important;
+}
+
+:root[data-theme='light'] .ag-pop-tool {
+  background: rgba(15, 23, 42, 0.05) !important;
+  color: #0284c7 !important;
+  box-shadow: inset 0 0 0 1px rgba(15, 23, 42, 0.1) !important;
+}
+
+:root[data-theme='light'] .ag-pop-examples button {
+  background: rgba(15, 23, 42, 0.04) !important;
+  color: #0f172a !important;
+  border: 1px solid rgba(15, 23, 42, 0.08) !important;
+}
+
+:root[data-theme='light'] .ag-pop-examples button:hover {
+  background: rgba(15, 23, 42, 0.08) !important;
+  border-color: rgba(15, 23, 42, 0.16) !important;
+}
+
+:root[data-theme='light'] .ag-pop-x {
+  color: #64748b !important;
+}
+
+:root[data-theme='light'] .ag-pop-x:hover {
+  color: #0f172a !important;
+  background: rgba(15, 23, 42, 0.08) !important;
+}
+
+/* Custom agent editor in light mode */
+:root[data-theme='light'] .ag-editor.sk-glass,
+:root[data-theme='light'] .ag-editor {
+  background: #ffffff !important;
+  border: 1px solid rgba(15, 23, 42, 0.12) !important;
+  box-shadow: 0 8px 30px -10px rgba(15, 23, 42, 0.08) !important;
+  color: #0f172a !important;
+}
+
+:root[data-theme='light'] .ag-name-input,
+:root[data-theme='light'] .ag-desc {
+  background: #f8fafc !important;
+  border: 1px solid rgba(15, 23, 42, 0.14) !important;
+  color: #0f172a !important;
+}
+
+:root[data-theme='light'] .ag-name-input:focus,
+:root[data-theme='light'] .ag-desc:focus {
+  border-color: #2563eb !important;
+  box-shadow: 0 0 0 3px rgba(37, 99, 235, 0.12) !important;
+}
+
+:root[data-theme='light'] .ag-name-input::placeholder,
+:root[data-theme='light'] .ag-desc::placeholder {
+  color: #94a3b8 !important;
+}
+
+:root[data-theme='light'] .ag-label {
+  color: #475569 !important;
+}
+
+:root[data-theme='light'] .ag-examples {
+  color: #64748b !important;
+}
+
+:root[data-theme='light'] .ag-examples button {
+  background: #f1f5f9 !important;
+  color: #0f172a !important;
+  border: 1px solid rgba(15, 23, 42, 0.1) !important;
+}
+
+:root[data-theme='light'] .ag-examples button:hover {
+  background: #e2e8f0 !important;
+}
+
+:root[data-theme='light'] .ag-empty-card {
+  border-color: rgba(15, 23, 42, 0.2) !important;
+  background: #ffffff !important;
+}
+
+:root[data-theme='light'] .ag-empty-title {
+  color: #0f172a !important;
+}
+
+:root[data-theme='light'] .ag-empty {
+  color: #475569 !important;
+}
+
+:root[data-theme='light'] .ag-activity {
+  background: #ffffff !important;
+  border: 1px solid rgba(15, 23, 42, 0.1) !important;
+  box-shadow: 0 4px 16px rgba(15, 23, 42, 0.06) !important;
+}
+
+:root[data-theme='light'] .ag-activity-head strong {
+  color: #0f172a !important;
+}
+
+:root[data-theme='light'] .ag-activity li {
+  border-top: 1px solid rgba(15, 23, 42, 0.08) !important;
+}
+
+:root[data-theme='light'] .ag-activity li b {
+  color: #0f172a !important;
+}
+
+:root[data-theme='light'] .ag-activity li span {
+  color: #475569 !important;
+}
+
+:root[data-theme='light'] .ag-activity li small {
+  color: #94a3b8 !important;
 }

@@ -1,7 +1,14 @@
+import { awayNeedsOwner, awayStatus, awaySystem, startAway, stopAway } from '../system/awayMode.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import express, { Router, type Request, type Response } from 'express';
 import { localOnly } from './security.js';
+import { getProtection, IDLE_MINUTES, protectionDamaged, ProtectionRejected, updateProtection } from '../trust/protection.js';
+import { addStanding, listStanding, revokeStanding, StandingRejected } from '../trust/standing.js';
+import { pausedByLock, resumeMediaAfterUnlock } from '../trust/lockMedia.js';
+import { adminStatus, alertAdmin, clearProviderCredentials, confirmAdminVerification, setProviderCredentials, startAdminVerification } from '../notify/adminAlerts.js';
+import { accessRequestStatus, AccessRejected, createAccessRequest, endGrant, listAccessRequests } from '../trust/accessRequests.js';
+import { orchestrator } from '../orchestrator/orchestrator.js';
 import { hub } from '../events/emitter.js';
 import { queryAudit } from '../gateway/audit.js';
 import { getPolicy } from '../gateway/policy.js';
@@ -16,7 +23,7 @@ import { clearObservations, listObservations, scan } from '../learning/learner.j
 import { authStatus, PinRejected, removePin, setPin, verifyMessage, verifyPin } from '../trust/pin.js';
 import { endGuest, GUEST_OFFERABLE, GuestRejected, narrowGuest, startGuest } from '../trust/guest.js';
 import {
-  announce, endOwnerSession, issueProof, lock, ownerOnlyVoice, spendProof, trustStatus, unlock, type Actor,
+  announce, endOwnerSession, isLocked, issueProof, lock, ownerOnlyVoice, spendProof, trustStatus, unlock, type Actor,
 } from '../trust/session.js';
 import { updatePolicy } from '../gateway/policy.js';
 import { canLoosen } from '../gateway/catalog.js';
@@ -132,9 +139,147 @@ trust.delete('/pin', async (req, res) => {
   res.json({ ok: true });
 });
 
+/* ─── PROTECTION: idle guard, autopilot, administrator alerts ─────────── */
+
+const ownerFor = (req: Request) => !authStatus().configured || spendProof(typeof req.body?.proof === 'string' ? req.body.proof : undefined, 'settings') === 'ok';
+const lockedOut = (res: Response) => res.status(423).json({ error: 'Sakhi is locked. Unlock it to change this.', code: 'LOCKED' });
+
+/** What the desktop shell and the lock screen need, every couple of seconds. Carries no secret. */
+trust.get('/guard', (_req, res) => {
+  const auth = authStatus();
+  const p = getProtection();
+  const a = adminStatus();
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({
+    locked: isLocked(), pinConfigured: auth.configured && auth.storage === 'ok', storage: auth.storage, retryAfterMs: auth.retryAfterMs,
+    idle: p.idle, pauseOnLock: p.media.pauseOnLock,
+    admin: { configured: a.configured, lastResult: a.lastResult, lastAttemptAt: a.lastAttemptAt, allowTemporaryGrant: p.admin.allowTemporaryGrant },
+    pausedMedia: pausedByLock().map((m) => ({ app: m.app })),
+  });
+});
+
+trust.get('/protection', (_req, res) => {
+  const p = getProtection();
+  res.json({
+    protection: { ...p, admin: { ...p.admin, phone: undefined } }, damaged: protectionDamaged, idleOptions: IDLE_MINUTES,
+    admin: adminStatus(), standing: listStanding(), accessRequests: listAccessRequests(),
+  });
+});
+
+trust.post('/protection', (req, res) => {
+  if (isLocked()) return lockedOut(res);
+  try {
+    const out = updateProtection(req.body?.patch ?? {}, ownerFor(req));
+    if (out.changes.length) logTrust({ operation: 'protection.widened', risk: 'high', message: `Protection settings changed with the PIN: ${out.changes.join('; ')}.` });
+    else logTrust({ operation: 'protection.changed', message: 'Protection settings were changed.' });
+    res.json({ protection: { ...out.protection, admin: { ...out.protection.admin, phone: undefined } }, admin: adminStatus() });
+  } catch (e) {
+    if (e instanceof ProtectionRejected) return e.code === 'owner' ? needPin(res) : res.status(400).json({ error: e.message });
+    fail(res, e);
+  }
+});
+
+/* ─── AWAY MODE: the island's eye (system/awayMode.ts) ──────────────── */
+
+trust.get('/away', (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const p = getProtection();
+  res.json({ away: awayStatus(), pinConfigured: authStatus().configured, security: { idleLock: p.idle.enabled, autopilot: p.autopilot.enabled } });
+});
+trust.get('/away/apps', async (_req, res) => {
+  try { res.json({ apps: await awaySystem.apps() }); } catch (e) { fail(res, e); }
+});
+trust.post('/away/start', async (req, res) => {
+  if (isLocked()) return lockedOut(res);
+  const b = req.body ?? {};
+  const apps = Array.isArray(b.apps) ? b.apps.map((a: { process?: unknown; app?: unknown }) => ({ process: String(a?.process ?? ''), app: String(a?.app ?? a?.process ?? '') })) : [];
+  const approve = b.approve === true && apps.length > 0;
+  const owner = !awayNeedsOwner(approve) || ownerFor(req);
+  if (!owner) return needPin(res);
+  try {
+    res.json({ away: await startAway({ minutes: b.minutes === null ? null : Number(b.minutes), lid: b.lid === true, approve, apps }, owner) });
+  } catch (e) {
+    if (e instanceof ProtectionRejected) return e.code === 'owner' ? needPin(res) : res.status(400).json({ error: e.message });
+    fail(res, e);
+  }
+});
+/* Stopping only ever narrows: no PIN. */
+trust.post('/away/stop', async (_req, res) => {
+  try { res.json({ away: await stopAway('stopped') }); } catch (e) { fail(res, e); }
+});
+
+trust.post('/admin/credentials', (req, res) => {
+  if (isLocked()) return lockedOut(res);
+  if (!ownerFor(req)) return needPin(res);
+  const provider = req.body?.provider === 'twilio' || req.body?.provider === 'webhook' ? req.body.provider : null;
+  if (req.body?.clear === true) { clearProviderCredentials(); logTrust({ operation: 'admin.credentials-cleared', message: 'SMS provider credentials were removed.' }); return res.json({ admin: adminStatus() }); }
+  if (!provider) return res.status(400).json({ error: 'Choose Twilio or a webhook.' });
+  setProviderCredentials(provider, req.body?.values ?? {});
+  logTrust({ operation: 'admin.credentials-set', args: { provider }, message: `SMS provider credentials for ${provider} were saved to the encrypted key store.` });
+  res.json({ admin: adminStatus() });
+});
+
+trust.post('/admin/verify/start', async (_req, res) => {
+  if (isLocked()) return lockedOut(res);
+  const r = await startAdminVerification();
+  res.status(r.accepted ? 200 : 400).json({ ok: r.accepted, status: r.status, error: r.error });
+});
+trust.post('/admin/verify/confirm', (req, res) => {
+  if (isLocked()) return lockedOut(res);
+  const ok = confirmAdminVerification(req.body?.code);
+  res.status(ok ? 200 : 400).json({ ok, admin: adminStatus(), error: ok ? undefined : 'That code is not right, or it has expired.' });
+});
+trust.post('/admin/test', async (_req, res) => {
+  if (isLocked()) return lockedOut(res);
+  const r = await alertAdmin('test');
+  res.status(r.accepted ? 200 : 400).json({ ok: r.accepted, status: r.status, error: r.error, admin: adminStatus() });
+});
+
+trust.get('/standing', (_req, res) => res.json({ standing: listStanding() }));
+trust.post('/standing', (req, res) => {
+  if (isLocked()) return lockedOut(res);
+  const method = authStatus().configured ? (spendProof(typeof req.body?.proof === 'string' ? req.body.proof : undefined, 'settings') === 'ok' ? 'pin' : null) : 'desktop';
+  if (!method) return needPin(res);
+  try {
+    const s = addStanding(req.body?.spec ?? {}, method);
+    logTrust({ operation: 'standing.approved', risk: 'high', args: { operation: s.operation, apps: s.apps.join(', '), command: s.command ?? '' },
+      message: `A standing approval was given: ${s.name} (until ${s.expiresAt.slice(0, 10)}).` });
+    res.json({ standing: listStanding() });
+  } catch (e) { e instanceof StandingRejected ? res.status(400).json({ error: e.message }) : fail(res, e); }
+});
+/* Taking an approval back needs nothing. */
+trust.post('/standing/:id/revoke', (req, res) => {
+  const ok = revokeStanding(req.params.id);
+  if (ok) logTrust({ operation: 'standing.revoked', message: 'A standing approval was revoked.' });
+  res.json({ ok, standing: listStanding() });
+});
+
+/* The lock screen asks the administrator. Allowed while locked; it opens nothing. */
+trust.post('/access-requests', async (req, res) => {
+  try {
+    const r = await createAccessRequest(req.body?.reason);
+    res.status(202).json({ id: r.id, status: r.status, expiresAt: r.expiresAt, notified: r.notified });
+  } catch (e) { e instanceof AccessRejected ? res.status(429).json({ error: e.message }) : fail(res, e); }
+});
+trust.get('/access-requests/:id', (req, res) => {
+  const s = accessRequestStatus(req.params.id);
+  if (!s) return res.status(404).json({ error: 'No such request.' });
+  res.json(s);
+});
+/* Ending temporary access early only ever narrows. */
+trust.post('/access-grant/end', (_req, res) => res.json({ ended: endGrant() }));
+
+trust.post('/media/resume', async (_req, res) => {
+  if (isLocked()) return lockedOut(res);
+  res.json({ resumed: await resumeMediaAfterUnlock() });
+});
+
 /* ─── LOCK AND SESSION ──────────────────────────────────────────────── */
 
 trust.post('/lock', (_req, res) => {
+  /* The screen is protected at once. Work already running keeps reading and
+     computing; anything it would change or control waits (gateway.ts). */
+  void orchestrator;
   const r = lock(OWNER);
   res.status(r.ok ? 200 : 400).json({ ...r, status: trustStatus() });
 });
@@ -189,6 +334,11 @@ trust.get('/pending', (_req, res) => res.json({ pending: listPendingRequests() }
 trust.post('/pending/:id/resume', async (req, res) => {
   const out = resumePending(req.params.id, typeof req.body?.proof === 'string' ? req.body.proof : undefined);
   if (!out.ok) return res.status(401).json({ error: out.error });
+  /* The owner has just proved the PIN for this request. When the window
+     asked for it as "unlock and send" — the lock that lands after five idle
+     minutes — the same verification opens Sakhi again, so the PIN is typed
+     once rather than for every message. */
+  if (req.body?.unlock === true && trustStatus().locked) unlock(issueProof('unlock'), OWNER);
   /* What runs is what was parked — the words and options the server kept —
      and not anything in this request's body. */
   const turn = await startDesktopTurn({ ...(out.payload as Partial<TurnBody>), message: out.message }, out.context);

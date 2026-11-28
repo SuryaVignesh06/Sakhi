@@ -17,6 +17,7 @@ import { findInstalledApp } from '../tools/installed.js';
 import { parseMusic, knownSpotifyNames } from './music.js';
 import { _internals as desktopInternals } from '../tools/desktop.js';
 import { typeTextIntoApp, sendShortcut, sendKey } from '../tools/desktopControl.js';
+import { listElements } from '../tools/uiAutomation.js';
 import { knownFolders, KNOWN_FOLDERS, type KnownFolder } from '../tools/organize.js';
 import {
   discoverLaptopFeatures,
@@ -85,7 +86,8 @@ type Pending =
   | { kind: 'profile'; action: BrowserAction; choices: Choice[]; at: number; asked: number }
   | { kind: 'folder'; op: 'analyze' | 'organize'; choices: Choice[]; at: number; asked: number }
   | { kind: 'confirm-organize'; folders: FolderRef[]; choices: Choice[]; at: number; asked: number }
-  | { kind: 'troubleshoot'; problemCategory: string; actions: TroubleshootAction[]; at: number; asked: number };
+  | { kind: 'troubleshoot'; problemCategory: string; actions: TroubleshootAction[]; at: number; asked: number }
+  | { kind: 'confirm-message'; message: OutgoingMessage; choices: Choice[]; at: number; asked: number };
 
 const pending = new Map<string, Pending>();
 /** What was looked at last, so "organize it" knows what "it" is. */
@@ -891,6 +893,93 @@ function applyFixes(h: RequestHandle, actions: TroubleshootAction[]) {
     executeTroubleshootFixes(actions, (_pct, msg) => h.emit('planner.stage', { stage: 'Executing', description: msg })));
 }
 
+/* ─── MESSAGES ──────────────────────────────────────────────────────────
+   "Send hi to Amma on WhatsApp", "open WhatsApp and send good night to Ravi",
+   "message Priya on Telegram saying I'm on my way". No model is needed to
+   understand or to do this, so none is used. A message cannot be unsent, so
+   it is read back and confirmed first, every time, and Enter is pressed only
+   after the open chat is seen to be the right person's. */
+
+export interface OutgoingMessage { app: 'whatsapp' | 'telegram'; to: string; text: string }
+const MSG_APPS: Record<OutgoingMessage['app'], { title: string; process: string; search: string }> = {
+  whatsapp: { title: 'WhatsApp', process: 'WhatsApp', search: 'ctrl+f' },
+  telegram: { title: 'Telegram', process: 'Telegram', search: 'ctrl+f' },
+};
+const MSG_APP = String.raw`(whats\s?app|telegram)`;
+const MSG_PATTERNS: RegExp[] = [
+  /* send <text> to <name> on <app> */
+  new RegExp(String.raw`^(?:open\s+${MSG_APP}\s+(?:and\s+)?)?send\s+(?:a\s+message\s+)?["“']?(.+?)["”']?\s+to\s+(.+?)\s+(?:on|in|via|using|through)\s+${MSG_APP}\s*[.!]?$`, 'i'),
+  /* (open <app> and) send/message <name> (saying|:) <text> on <app>? */
+  new RegExp(String.raw`^(?:open\s+${MSG_APP}\s+(?:and\s+)?)?(?:send\s+(?:a\s+)?message\s+to|message|text|whatsapp)\s+(.+?)(?:\s+on\s+${MSG_APP})?(?:\s+saying|\s+that\s+says|\s+telling\s+(?:them|him|her)|\s*:|\s+-|\s*,)\s*["“']?(.+?)["”']?\s*[.!]?$`, 'i'),
+  /* open <app> and send <text> to <name> */
+  new RegExp(String.raw`^open\s+${MSG_APP}\s+(?:and\s+)?send\s+["“']?(.+?)["”']?\s+to\s+(.+?)\s*[.!]?$`, 'i'),
+];
+
+export function parseOutgoing(message: string): OutgoingMessage | null {
+  const m = stripSofteners(message).trim();
+  const appOf = (x?: string) => (x && /telegram/i.test(x) ? 'telegram' : x ? 'whatsapp' : null);
+  let r = m.match(MSG_PATTERNS[0]);
+  if (r) return clean({ app: appOf(r[4] ?? r[1])!, text: r[2], to: r[3] });
+  r = m.match(MSG_PATTERNS[1]);
+  if (r && (r[1] || r[3] || /^whats\s?app\b/i.test(m))) return clean({ app: appOf(r[1] ?? r[3] ?? 'whatsapp')!, to: r[2], text: r[4] });
+  r = m.match(MSG_PATTERNS[2]);
+  if (r) return clean({ app: appOf(r[1])!, text: r[2], to: r[3] });
+  return null;
+  function clean(x: { app: OutgoingMessage['app'] | null; to: string; text: string }): OutgoingMessage | null {
+    const to = x.to.replace(/^(?:my\s+)?/i, '').replace(/[.,!]+$/, '').trim();
+    const text = x.text.trim();
+    if (!x.app || !to || !text || to.split(/\s+/).length > 4 || text.length > 1000) return null;
+    return { app: x.app, to, text };
+  }
+}
+
+async function messageTask(_h: RequestHandle, message: string, opts: TaskOptions): Promise<TaskTurn | null> {
+  const out = parseOutgoing(message);
+  if (!out) return null;
+  const app = MSG_APPS[out.app];
+  const question = `Send “${out.text.length > 120 ? `${out.text.slice(0, 120)}…` : out.text}” to ${out.to} on ${app.title}?`;
+  const choices: Choice[] = [{ id: 'send', label: 'Send it' }, { id: 'no', label: 'Cancel' }];
+  pending.set(opts.conversationId, { kind: 'confirm-message', message: out, choices, at: Date.now(), asked: 1 });
+  return { text: question, intent: 'message.confirm', clarify: { question, choices } };
+}
+
+async function sendMessage(h: RequestHandle, out: OutgoingMessage): Promise<TaskTurn> {
+  const app = MSG_APPS[out.app];
+  h.emit('planner.stage', { stage: 'Executing', description: `Messaging ${out.to} on ${app.title}` });
+  const launched = parse(await tools.invoke('desktop', { action: 'launch_app', app_name: out.app }, h));
+  if (launched.notInstalled) return { text: `${app.title} for Windows isn't installed, so I couldn't send it. Install it from the Microsoft Store and ask again.`, intent: 'message.send' };
+  if (launched.success === false) return { text: `I couldn't open ${app.title}. ${launched.error ?? ''}`.trim(), intent: 'message.send' };
+  const front = await bringToFront(app.title, app.process);
+  if (!front) return { text: `${app.title} opened but didn't come to the front, so I stopped before typing anything.`, intent: 'message.send' };
+  await sleep(700);
+
+  await step(h, 'desktop', `Finding ${out.to}`, { action: 'type_text', text: out.to, app_name: out.app }, async () => {
+    await sendShortcut(app.search);
+    await sleep(400);
+    await enterText(out.to);
+    await sleep(1400);
+    await sendKey('enter');
+    await sleep(1100);
+  });
+
+  /* The right chat must be open before anything is typed into it: the chat
+     header (read through accessibility) has to carry the person's name. */
+  const seen = await listElements(app.process, { focus: false, includeText: true, signal: AbortSignal.timeout(15_000) }).catch(() => null);
+  const name = out.to.toLowerCase();
+  const open = !!seen?.ok && (seen.elements ?? []).some((e) => !/edit|search/i.test(e.type) && e.name.toLowerCase().includes(name));
+  if (!open) {
+    await sendKey('escape').catch(() => {});
+    return { text: `I couldn't confirm that the chat with ${out.to} is open in ${app.title}, so I didn't type or send anything. Open their chat and ask me again.`, intent: 'message.send' };
+  }
+
+  await step(h, 'desktop', `Sending to ${out.to}`, { action: 'type_text', text: out.text, app_name: out.app, submit: true }, async () => {
+    await enterText(out.text);
+    await sleep(300);
+    await sendKey('enter');
+  });
+  return { text: `Sent “${out.text}” to ${out.to} on ${app.title}.`, intent: 'message.send' };
+}
+
 export async function appWorkflow(h: RequestHandle, message: string, opts: TaskOptions): Promise<TaskTurn | null> {
   const m = stripSofteners(message).replace(PROFILE_PHRASE, ' ').trim();
   const wf = m.match(WORKFLOW);
@@ -1066,6 +1155,13 @@ async function answerPending(h: RequestHandle, message: string, opts: TaskOption
   const p = pendingQuestion(opts.conversationId);
   if (!p) return null;
   const m = message.trim();
+
+  if (p.kind === 'confirm-message') {
+    pending.delete(opts.conversationId);
+    if (CONFIRM.test(m) || /^send\b/i.test(m) || pickChoice(m, p.choices).hit?.id === 'send') return sendMessage(h, p.message);
+    if (CANCEL.test(m) || pickChoice(m, p.choices).hit?.id === 'no') return { text: "Okay — I didn't send it.", intent: 'message.cancel' };
+    return null;
+  }
 
   if (p.kind === 'confirm-organize') {
     if (CONFIRM.test(m) || pickChoice(m, p.choices).hit?.id === 'yes') {
@@ -1300,6 +1396,7 @@ export async function tryTask(h: RequestHandle, message: string, opts: TaskOptio
       (await filesTask(h, text, opts)) ??
       (await fileLookup(h, text)) ??
       (await musicTask(h, text, opts)) ??
+      (await messageTask(h, text, opts)) ??
       (await appWorkflow(h, text, opts)) ??
       (await openApp(h, text)) ??
       (await browserTask(h, text, opts))

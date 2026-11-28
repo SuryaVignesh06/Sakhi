@@ -1,12 +1,12 @@
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
 import { existsSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as pause } from 'node:timers/promises';
 import { pageAct, pageDriverAvailable, NoPageDriver } from '../browser/pageDriver.js';
+import { authorizeScreenStep, describeFormAction, sameTarget } from '../computerUse/authorize.js';
 import type { ToolContext } from './registry.js';
 import { rememberForm, clearForm, pendingForm } from './formFollowup.js';
 import { whileOnScreen, screenPulse } from '../remote/screenActivity.js';
+import { runWarmScript } from '../system/warmShell.js';
 import { parseNativeFormResult, extractJsonFromModelText, normalizeFormPlan } from './nativeFormJson.js';
 import { readFormSources, formUploadFiles, type FormAttachment, type FormSource } from './formInputs.js';
 import { nativeFormFailure } from './nativeFormFailure.js';
@@ -16,7 +16,6 @@ import { completeText } from '../providers/complete.js';
 import type { ComputerUseSession } from '../computerUse/session.js';
 import { RecoveryEngine, LoopDetector, screenChanged } from '../computerUse/recovery.js';
 import { FormFillingEngine } from '../computerUse/forms.js';
-import { requestPermission } from './permissions.js';
 import { expandChoiceSelection } from './choiceGroups.js';
 import { answerCatalog, modelQuestions, compileAnswers, resolveFormTarget, singleAnswerPlan, questionAnswered } from '../computerUse/answerLayer.js';
 
@@ -40,6 +39,7 @@ export interface FormScrollTarget {
   page?: boolean; viewportHeight?: number; bounds?: { x: number; y: number; w: number; h: number };
 }
 export interface FormSnapshot {
+  browser?: boolean;
   via?: string;
   windows?: { id: string; title: string; app?: string }[];
   focusedControl?: { id: string; type: string; label: string; password?: boolean };
@@ -77,7 +77,6 @@ export interface ScreenTaskResult {
   asked?: { question: string; choices: never[]; fields?: string[]; upload?: { label: string; accept: string }; setup?: { kind: 'browser-helper'; goal: string } };
   evidence: { action: FormAction; control: string; verified: boolean }[];
 }
-const exec = promisify(execFile);
 
 export async function nativeFormOperation(op: string, args: Record<string, unknown>, signal: AbortSignal) {
   signal.throwIfAborted();
@@ -86,8 +85,10 @@ export async function nativeFormOperation(op: string, args: Record<string, unkno
   if (!script) throw new Error('The Windows form controller is missing.');
   const payload = Buffer.from(JSON.stringify({ op, ...args }), 'utf8').toString('base64');
   try {
-    const { stdout } = await exec('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script, payload],
-      { windowsHide: true, timeout: op === 'snapshot' && !args.visualOnly ? 15000 : 30000, maxBuffer: 16 * 1024 * 1024, signal });
+    /* A PowerShell started ahead of time (system/warmShell.ts): one fresh
+       process per operation as before, minus ~0.7 s of start-up each time. */
+    const { stdout } = await runWarmScript(script, [payload],
+      { timeout: op === 'snapshot' && !args.visualOnly ? 15000 : 30000, maxBuffer: 16 * 1024 * 1024, signal });
     return parseNativeFormResult(stdout);
   } catch (error) {
     if (signal.aborted && op === 'computer_act' && args.type === 'DRAG') {
@@ -125,9 +126,18 @@ export function nativeSnapshotReader(window: string | undefined, capture: boolea
         }
       }
       signal.throwIfAborted();
+      // UIA can return an empty success rather than timing out (Electron/canvas
+      // apps). Retry a capture before concluding that nothing is readable.
+      if (capture && !visualOnly && !result.image && !result.controls?.length && !result.scrollTargets?.length) {
+        result = await operation('snapshot', { window: result.window || window, capture: true, visualOnly: true }, signal);
+      }
       if (result.window) window = result.window;
       if (result.via === 'windows-visual') visualOnly = true;
       if (result.image) result.ok = true;
+      if (result.browser && result.image?.bounds && !result.scrollTargets?.length && result.via === 'windows-visual') {
+        result.scrollTargets = [{ id: 'uia:page-scroll', label: 'Browser page', probe: true,
+          canScrollUp: false, canScrollDown: true, height: result.image.bounds.h, bounds: result.image.bounds }];
+      }
       return result;
     },
   };
@@ -206,7 +216,7 @@ export async function screenFormDriver(signal: AbortSignal, files: FormAttachmen
   if (process.platform !== 'win32') throw new Error('No active browser control session is available. Direct native screen control currently supports Windows.');
   const reader = nativeSnapshotReader(nativeTarget?.window || foregroundBrowser, capture);
   const first = await reader.read(signal);
-  if ((!first.ok || !(first.controls?.length || first.scrollTargets?.length || first.image)) && !allowEmpty) throw new Error('The current screen exposes no usable controls. Bring the target window into view; inaccessible screens require image support in your selected model. No browser helper is required.');
+  if ((!first.ok || !(first.controls?.length || first.scrollTargets?.length || first.image)) && !allowEmpty) throw new Error('Sakhi could not capture or read the target window. Restore it from the taskbar and retry. Local OCR can read visible text without an image-capable model; protected or hidden windows cannot be read.');
   let initial: FormSnapshot | null = first;
   let pageProbeMoved = false;
   const probeState = (snapshot: FormSnapshot): FormSnapshot => ({ ...snapshot,
@@ -226,11 +236,16 @@ export async function screenFormDriver(signal: AbortSignal, files: FormAttachmen
         const result = await native('visual_act', { ...action, window: before.window, anchor, bounds: visual!.bounds,
           viewport: before.viewport, visualOnly: true }, s);
         if (result.ok === false) return result;
-        await pause(250, undefined, { signal: s });
         const fresh = await reader.read(s);
-        const verified = screenChanged(current, fresh);
+        let verified = screenChanged(current, fresh);
+        if (current.via === 'windows-visual' && fresh.via === 'windows-visual') {
+          const { applicationPerception } = await import('../computerUse/applicationPerception.js');
+          const oldPixels = await applicationPerception(current, s), newPixels = await applicationPerception(fresh, s);
+          verified = !!oldPixels?.text.trim() && !!newPixels?.text.trim() && oldPixels.text !== newPixels.text;
+        }
         if (verified) pageProbeMoved = action.direction !== 'top';
-        return { ...result, verified, snapshotAfter: probeState(fresh) };
+        // Visual wrappers must enrich this new capture before verifying fields.
+        return { ...result, verified };
       }
       if (action.action === 'scroll') {
         const result = await native('scroll', { ...action, window: before.window, anchor }, s);
@@ -821,9 +836,6 @@ export async function executeFormTask(goal: string, ctx: ToolContext, suppliedDr
       }
       if (++attempts > 200) break;
       const key = JSON.stringify({ ...action, confidence: undefined, reason: undefined });
-      loops.check(action, snapshot);
-      seen.set(key, (seen.get(key) || 0) + 1);
-      if (action.action !== 'scroll' && seen.get(key)! > 2) throw new Error('The same form action repeated without progress. Stopped to avoid a loop.');
       const control = snapshot.controls.find(c => c.id === action.id) || snapshot.scrollTargets?.find(t => t.id === action.id);
       if (!control) {
         if (recovery.retry('The requested control is no longer visible on screen.')) { session?.recovery('Re-observing the screen to find the missing control'); break; }
@@ -838,31 +850,50 @@ export async function executeFormTask(goal: string, ctx: ToolContext, suppliedDr
         formEngine.record(action, snapshot, ctx.reasoner?.knownData, sources, goal, ctx.reasoner?.history);
         dequeueChoice(action); session?.verification(true); continue;
       }
+      // Overlapping scroll views legitimately repeat already-filled answers.
+      // Count only dispatched mutations toward the no-progress limit.
+      loops.check(action, snapshot);
+      seen.set(key, (seen.get(key) || 0) + 1);
+      if (action.action !== 'scroll' && seen.get(key)! > 2) throw new Error('The same form action repeated without progress. Stopped to avoid a loop.');
       if (action.action === 'click' && SUBMIT_LABEL.test(control.label) && allowSubmit) {
         const missing = formEngine.missing(snapshot);
         if (missing.length) return needInput({ message: `Before submission, provide or correct: ${missing.join(', ')}.`, missingFields: missing }, snapshot);
       }
-      const consent = 'type' in control && (action.action === 'check' && action.checked === true || action.action === 'click')
-        && /\b(?:agree|consent|accept.*terms|terms (?:of|and)|privacy policy|authori[sz]e|certify)\b/i.test(control.label);
-      const irreversible = action.action === 'click' && /\b(?:pay|buy|purchase|delete|reset|register|sign up|place order|transfer|book)\b/i.test(control.label);
-      let confirmedByUser = false;
-      if (consent || irreversible) {
-        session?.emit('computer_use.user_required', 'WAITING', 'Waiting for confirmation of this sensitive control');
-        const permission = await requestPermission(`computer-action:${crypto.randomUUID()}`, `Confirm ${action.action} on "${control.label}". This action expresses consent or may be irreversible.`, ctx.signal, ctx.channel);
+      /* Every step that sends input is the gateway's to judge, as what it
+         does. A control's name is not a decision: what pressing it would
+         approve is read from the words around it, and what cannot be read is
+         not guessed at (gateway/screenAction.ts). */
+      const described = describeFormAction(action, control, snapshot);
+      const gate = await authorizeScreenStep(described, ctx);
+      ctx.signal.throwIfAborted();
+      if (!gate.allowed) {
+        return needInput({ message: gate.reasonCode === 'APPROVAL_DENIED'
+          ? 'That action was declined. I stopped before changing the sensitive control.'
+          : `I stopped before that step and changed nothing. ${gate.message}` }, snapshot);
+      }
+      const confirmedByUser = gate.approved;
+      if (gate.approved && described) {
+        /* The yes was for what was on screen then. Look again before acting on it. */
+        const fresh = await whileOnScreen('reading', 'reading', () => driver.snapshot(ctx.signal));
         ctx.signal.throwIfAborted();
-        if (!permission.granted) return needInput({ message: 'That action was declined. I stopped before changing the sensitive control.' }, snapshot);
-        confirmedByUser = true;
+        if (!sameTarget(described, { targetId: action.id }, snapshot, fresh)) {
+          gate.finish(false, 'The screen changed after this was approved, so nothing was pressed.');
+          session?.recovery('The screen changed while waiting for approval; reading it again');
+          break;
+        }
       }
       ctx.progress(Math.min(90, 15 + evidence.length * 3), `${action.action === 'scroll' ? 'Scrolling' : action.action === 'fill' ? 'Typing into' : action.action === 'check' ? 'Selecting' : action.action === 'select' ? 'Choosing an option in' : 'Clicking'} ${control.label || 'form control'}`);
       let result: Awaited<ReturnType<FormDriver['act']>>;
       try { result = await whileOnScreen('acting', action.action === 'scroll' ? 'scrolling' : action.action === 'fill' ? 'typing' : 'working', () => driver.act(action, snapshot, ctx.signal, allowSubmit)); }
       catch (error) {
+        gate.finish(false, ctx.signal.aborted ? 'Stopped before it finished.' : (error as Error).message);
         ctx.signal.throwIfAborted();
         if (!recovery.retry((error as Error).message)) throw error;
         interrupted = { action, before: snapshot, control: control.label, confirmedByUser };
         session?.recovery('Input inspection was interrupted; checking the actual screen before continuing');
         break;
       }
+      if (result.ok === false) gate.finish(false, result.error || 'The control did not take the change.');
       ctx.signal.throwIfAborted();
       if (result.ok === false && /^(?:control_covered|control_offscreen)$/.test(result.error || '')) {
         decisionFeedback = 'The previous control was covered or clipped; no input was sent. Inspect the current visible target and its actual state before retrying. Do not toggle blindly or skip this question.';
@@ -892,6 +923,7 @@ export async function executeFormTask(goal: string, ctx: ToolContext, suppliedDr
         let after: FormSnapshot;
         try { after = result.snapshotAfter || await whileOnScreen('reading', 'reading', () => driver.snapshot(ctx.signal)); }
         catch (error) {
+          gate.finish(false, 'Sent, but its result could not be read back.');
           ctx.signal.throwIfAborted();
           if (!recovery.retry((error as Error).message)) throw error;
           interrupted = { action, before: snapshot, control: control.label, confirmedByUser };
@@ -899,6 +931,7 @@ export async function executeFormTask(goal: string, ctx: ToolContext, suppliedDr
         }
         verified = screenChanged(snapshot, after);
       }
+      gate.finish(verified, verified ? 'Sent, and its effect was seen on screen.' : 'Sent, but its effect could not be seen on screen.');
       // Native accessibility may bring a clipped control into view and give
       // it a new geometry-based ID. Keep the ID observed after the mutation.
       const observedAction = verified && action.action !== 'scroll' && result.after?.id ? { ...action, id: result.after.id } : action;

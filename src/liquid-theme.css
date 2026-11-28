@@ -1,0 +1,248 @@
+/* Glass is an independent theme. Keep this layer after the legacy materials. */
+html:root[data-theme='glass']:not(#sakhi-liquid) {
+  --bg-base: transparent; --bg-sunken: rgba(226,242,242,.24);
+  --text-on-active: #090a0f;
+  --text-1: #f2f5fb; --text-2: #d0d9e8; --text-3: #afbdd1;
+  --ink: 242,245,251; --shadow: 32,86,100;
+  --text-primary: var(--text-1); --text-secondary: var(--text-2); --text-muted: var(--text-3);
+  --line: rgba(46,100,112,.16); --line-2: rgba(46,100,112,.28); --hairline: var(--line);
+  --bg-hover: rgba(255,255,255,.08); --bg-active: rgba(255,255,255,.14);
+  --surface-1: rgba(18,30,48,.5); --surface-2: rgba(24,38,58,.8);
+  --surface-3: rgba(45,62,84,.85); --surface-inset: rgba(8,15,28,.3);
+  --fill-1: #d2e4fa; --on-fill: #102138; --accent: #d2e4fa; --accent-soft: #b3cbe7;
+  --text-on-accent: #102138; --accent-tint-08: #387c8414; --accent-tint-16: #387c8429;
+  --shine-lit: #ffffffeb; --shine-mid: #ffffff80; --shine-dim: #ffffff30;
+  --wg-fill: rgba(6,14,32,.42);
+  --wg-fill-strong: rgba(12,22,42,.92);
+  --wg-edge: rgba(255,255,255,.35); --wg-edge-strong: #fffffff2;
+  --wg-shadow: inset 1px 1px 0 #ffffffb8, inset -1px -1px 0 #ffffff18, 0 4px 12px #1828380a, 0 18px 44px -24px #18283835;
+  --wg-blur: blur(32px) saturate(115%);
+  --glass-bg: var(--wg-fill); --glass-blur: var(--wg-blur); --glass-border: var(--wg-edge);
+  --logo-filter: brightness(0) invert(1); --r-panel: 28px; --r-item: 20px;
+}
+html:root[data-theme='glass']:not([data-sakhi-widget]):not([data-sakhi-glow]) {
+  background: radial-gradient(ellipse at 85% 18%, #315a8860, transparent 52%), radial-gradient(ellipse at 15% 90%, #18386150, transparent 58%), #080e1bc9 !important;
+}
+html:root[data-theme='glass']:not(#sakhi-liquid) :is(body, #root, .app-shell, .app-main-panel, .content-col, .main-content, .chat-view, .chat-messages, .cv-messages, .settings-content) { background: transparent !important; }
+html:root[data-theme='glass']:not(#sakhi-liquid) :is(.app-global-blur-overlay, .bg-noise-grain, .app-background, .bg-shader) { display: none !important; }
+html:root[data-theme='glass']:not(#sakhi-liquid) :is(.sknav, .sidebar-liquid-inner, .composer, .composer-box-inner, .settings-modal-card, .retro-modal-card, .settings-card, .settings-sidebar, .settings-main, .ms-pop, .plus-menu, .profile-menu, .sknav-menu, .action-card, .feature-glass-card, .retro-card, .metric-box, .pm-card, .rd, .ag-editor, .ag-empty-card, .aa-card, .pv-card, .pl-card, .user-message-bubble, .ctx-panel--sheet, .rsp-container, .sl-row, .sl-search, .sl-note, .sl-scenario, .pa-row, .pa-stat) {
+  background: var(--wg-fill) !important; border: 1px solid var(--wg-edge) !important;
+  border-radius: 26px !important; box-shadow: var(--wg-shadow) !important;
+  backdrop-filter: var(--wg-blur) !important; -webkit-backdrop-filter: var(--wg-blur) !important;
+  color: var(--text-1) !important;
+}
+html:root[data-theme='glass']:not(#sakhi-liquid) .sknav { border-radius: 0 28px 28px 0 !important; }
+html:root[data-theme='glass']:not(#sakhi-liquid) :is(.settings-modal-card, .retro-modal-card, .ms-pop, .plus-menu, .profile-menu, .sknav-menu, .pm-card) { background: var(--wg-fill-strong) !important; }
+html:root[data-theme='glass']:not(#sakhi-liquid) .settings-modal-overlay {
+  background: rgba(0, 0, 0, 0.55) !important;
+  backdrop-filter: blur(18px) !important;
+  -webkit-backdrop-filter: blur(18px) !important;
+}
+html:root[data-theme='glass']:not(#sakhi-liquid) .retro-modal-card {
+  background: rgba(14, 18, 28, 0.65) !important;
+  backdrop-filter: blur(36px) saturate(190%) !important;
+  -webkit-backdrop-filter: blur(36px) saturate(190%) !important;
+  border: 1px solid rgba(255, 255, 255, 0.16) !important;
+  border-radius: 28px !important;
+  box-shadow: 0 30px 90px rgba(0, 0, 0, 0.75), inset 0 1px 0 rgba(255, 255, 255, 0.22) !important;
+}
+html:root[data-theme='glass']:not(#sakhi-liquid) .retro-category-sidebar {
+  background: rgba(0, 0, 0, 0.22) !important;
+  border-right: 1px solid rgba(255, 255, 255, 0.1) !important;
+}
+html:root[data-theme='glass']:not(#sakhi-liquid) .retro-category-item {
+  color: var(--text-2) !important;
+}
+html:root[data-theme='glass']:not(#sakhi-liquid) .retro-category-item:hover {
+  background: rgba(255, 255, 255, 0.06) !important;
+  color: var(--text-1) !important;
+}
+html:root[data-theme='glass']:not(#sakhi-liquid) .retro-category-item.active {
+  background: rgba(255, 255, 255, 0.12) !important;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.2) !important;
+  color: var(--text-1) !important;
+}
+html:root[data-theme='glass']:not(#sakhi-liquid) .retro-card {
+  background: rgba(255, 255, 255, 0.04) !important;
+  border: 1px solid rgba(255, 255, 255, 0.1) !important;
+  border-radius: 20px !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12), 0 8px 24px -6px rgba(0, 0, 0, 0.3) !important;
+  backdrop-filter: blur(20px) saturate(180%) !important;
+  -webkit-backdrop-filter: blur(20px) saturate(180%) !important;
+}
+html:root[data-theme='glass']:not(#sakhi-liquid) :is(.retro-input, .retro-select, .setting-input-text, .setting-select) {
+  background: rgba(0, 0, 0, 0.35) !important;
+  border: 1px solid rgba(255, 255, 255, 0.14) !important;
+  color: var(--text-1) !important;
+}
+html:root[data-theme='glass']:not(#sakhi-liquid) :is(.provider-pill, .sknav-new, .topbar-mode-btn, .model-selector, .animated-theme-toggler-btn, .pl-quick, .settings-toggle, .btn-secondary, .liquid-white-btn) {
+  color: var(--text-1) !important; background: rgba(255,255,255,.08) !important;
+  border: 1px solid #ffffff59 !important; border-radius: 999px !important;
+  box-shadow: inset 1px 1px 0 #ffffffb8, inset -1px -1px 0 #ffffff18, 0 4px 12px #29435b12 !important;
+  backdrop-filter: blur(28px);
+}
+html:root[data-theme='glass']:not(#sakhi-liquid) :is(.provider-pill.active, .sknav-item.is-active) { background: #aac9f222 !important; color: var(--text-1) !important; }
+html:root[data-theme='glass']:not(#sakhi-liquid) :is(.composer-input, .composer textarea, .cv-input-stack textarea, .greeting-line-1, .greeting-line-2, .user-message-bubble *, .assistant-message-card *, .nav-item .nav-text) { color: var(--text-1) !important; -webkit-text-fill-color: var(--text-1) !important; }
+html:root[data-theme='glass']:not(#sakhi-liquid) :is(input, textarea)::placeholder { color: var(--text-3) !important; -webkit-text-fill-color: var(--text-3) !important; }
+html:root[data-theme='glass']:not(#sakhi-liquid) :is(input:not([type='checkbox']):not([type='range']), select) { color: var(--text-1); background-color: #ffffff45; border-color: var(--line); }
+html:root[data-theme='glass'] :focus-visible { outline-color: #236b78; }
+/* The island remains dark in every app theme. Hover reveals smoked glass,
+   with readable white controls over both pale and busy desktop backgrounds. */
+html:root[data-sakhi-widget]:not(#sakhi-liquid) {
+  --text-1: #f5f7fb; --text-2: #d2dce7; --text-3: #aebdce;
+  --text-primary: #f5f7fb; --text-secondary: #d2dce7; --ink: 245,247,251;
+  --bg-hover: #ffffff12; --bg-active: #ffffff20; --line: #ffffff24;
+  --surface-1: #121820; --surface-2: #1c2530; --surface-3: #26323f;
+}
+html:root[data-sakhi-widget]:not(#sakhi-liquid) .di-root .di-island {
+  isolation: isolate;
+  background: rgba(14, 18, 28, 0.58) !important;
+  color: #f5f7fb;
+  border: 1px solid rgba(255, 255, 255, 0.18) !important;
+  box-shadow:
+    inset 0 1.5px 0.5px rgba(255, 255, 255, 0.55),
+    inset 1px 0 0 rgba(255, 255, 255, 0.22),
+    inset 0 -1px 0.5px rgba(0, 0, 0, 0.4),
+    0 10px 34px -6px rgba(0, 0, 0, 0.6),
+    0 2px 8px rgba(0, 0, 0, 0.35) !important;
+  backdrop-filter: blur(28px) saturate(180%) brightness(1.08) !important;
+  -webkit-backdrop-filter: blur(28px) saturate(180%) brightness(1.08) !important;
+  transition: background-color 200ms ease, box-shadow 200ms ease, border-color 200ms ease;
+}
+html:root[data-sakhi-widget]:not(#sakhi-liquid) .di-root .di-island:is(:hover, :focus-within) {
+  background: rgba(16, 22, 34, 0.65) !important;
+  border-color: rgba(255, 255, 255, 0.32) !important;
+  box-shadow:
+    inset 0 2px 1px rgba(255, 255, 255, 0.65),
+    inset 0 -1px 1px rgba(0, 0, 0, 0.45),
+    0 16px 44px -8px rgba(0, 0, 0, 0.7),
+    0 4px 16px rgba(0, 0, 0, 0.4) !important;
+  backdrop-filter: blur(32px) saturate(180%) brightness(1.1) !important;
+  -webkit-backdrop-filter: blur(32px) saturate(180%) brightness(1.1) !important;
+}
+html[data-sakhi-widget] .di-island::after {
+  content: ''; position: absolute; inset: 0; border-radius: inherit; z-index: -1; pointer-events: none;
+  background-image: var(--desktop-image); background-size: var(--desktop-size); background-position: var(--desktop-position);
+  filter: blur(20px) saturate(.7); opacity: 0; transition: opacity 180ms ease;
+}
+html[data-sakhi-widget] .di-island:is(:hover, :focus-within)::after { opacity: .13; }
+html:root[data-sakhi-widget]:not(#sakhi-liquid) .di-root :is(.di-time-white, .di-date-pill, .di-time-large, .di-text, .di-work-text, .di-btn, .di-music-title, .di-input, .di-cal-day, .di-cal-header, .wl-tile, .wl-switch, .wl-mic, .wl-btn, .wl-head, .wl-line, .wl-result p, .wl-pin-input, .wl-chip, .wl-back) { color: #f5f7fb !important; }
+html:root[data-sakhi-widget]:not(#sakhi-liquid) .di-root :is(.di-panel-status, .di-panel-eyebrow, .di-music-artist, .wl-note, .wl-sub, .wl-app-title, .wl-result-label, .wl-pin-why) { color: #c4d2e2 !important; }
+html:root[data-sakhi-widget]:not(#sakhi-liquid) .di-root :is(.wl-tile, .wl-switch, .wl-chip, .di-input-wrap) { background: #ffffff0d; border-color: #ffffff24; }
+html:root[data-sakhi-widget]:not(#sakhi-liquid) .di-root :is(.wl-tile, .wl-switch, .wl-btn):hover { background: #ffffff20; }
+html:root[data-sakhi-widget]:not(#sakhi-liquid) .di-root input::placeholder { color: #b8c8d8 !important; -webkit-text-fill-color: #b8c8d8 !important; }
+html:root[data-sakhi-widget]:not(#sakhi-liquid) .di-clock-face { background: radial-gradient(circle at 32% 20%, #334558, #141e2b); color: #f0f5ff; box-shadow: inset 0 1px 2px #ffffff70, 0 0 0 1px #ffffff38; }
+html:root[data-sakhi-widget]:not(#sakhi-liquid) .di-clock-number { color: #e9f1fb; }
+html:root[data-sakhi-widget]:not(#sakhi-liquid) .di-clock-hand { background: #e9f1fb; }
+html:root[data-sakhi-widget]:not(#sakhi-liquid) :is(.di-clock-hand.second, .di-clock-pin) { background: #8ecfff; }
+html:root[data-sakhi-widget]:not(#sakhi-liquid) .di-clock-tick::before { background: #b6c9df; }
+@media (prefers-reduced-transparency: reduce) {
+  html:root[data-theme='glass']:not(#sakhi-liquid) { --wg-fill: #152238; --wg-fill-strong: #152238; --wg-blur: none; }
+}
+
+html:root[data-theme='glass']:not(#sakhi-liquid) :is(.sknav-item, .sknav-section) { color: var(--text-2) !important; }
+
+html:root[data-theme='glass']:not([data-sakhi-widget]):not(#sakhi-liquid) :is(.settings-row-label, .setting-label, .sknav-menu-item, .ms-item, .pl-card, .pv-card) { color: var(--text-1) !important; }
+html:root[data-theme='glass']:not([data-sakhi-widget]):not(#sakhi-liquid) :is(.composer, .sknav, .settings-modal-card) { border-top-color: #ffffff99 !important; border-bottom-color: #ffffff28 !important; }
+@media (prefers-reduced-motion: reduce) { html[data-sakhi-widget] .di-island::after { transition: none; } }
+html:root[data-sakhi-widget]:not(#sakhi-liquid) .di-root :is(.wl-btn.is-primary, .wl-chip.is-on) { background: #355f85; color: #fff !important; }
+html:root[data-sakhi-widget]:not(#sakhi-liquid) .di-root :is(.di-input, .wl-pin-input) { background: transparent !important; -webkit-text-fill-color: #f5f7fb !important; }
+
+/* Material and content are separate: only background pixels are blurred. */
+html:root[data-theme='glass']:not(#sakhi-liquid), html[data-sakhi-widget] .di-root {
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "Segoe UI", sans-serif;
+}
+html:root[data-sakhi-widget]:not(#sakhi-liquid) .di-island:is(:hover,:focus-within) :is(.di-body-in, .di-bar) {
+  background: rgba(10,18,29,.42); border-radius: inherit;
+}
+html:root[data-sakhi-widget]:not(#sakhi-liquid) .di-island.is-open .di-body-in > * { animation: none; filter: none; }
+html:root[data-sakhi-widget]:not(#sakhi-liquid) .di-player-horizontal {
+  grid-template-columns: 92px minmax(0,1fr); gap: 18px; padding: 4px 0;
+}
+html:root[data-sakhi-widget]:not(#sakhi-liquid) .di-player-cover { grid-row: 1; }
+html:root[data-sakhi-widget]:not(#sakhi-liquid) .di-player-cover .di-media-art {
+  width: 92px; height: 92px; border-radius: 24px; background: #adcfff18;
+  box-shadow: inset 1px 1px 0 #ffffff65, 0 8px 22px -12px #0008;
+}
+html:root[data-sakhi-widget]:not(#sakhi-liquid) .di-player-horizontal .di-music-title {
+  font-size: 18px; font-weight: 600; line-height: 1.35; white-space: normal;
+  display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+}
+html:root[data-sakhi-widget]:not(#sakhi-liquid) .di-player-horizontal :is(.di-music-album,.di-music-artist,.di-panel-eyebrow) { color: #d3dfef; }
+html:root[data-sakhi-widget]:not(#sakhi-liquid) .di-player-horizontal .di-music-controls {
+  grid-column: 1 / -1; grid-row: 3; justify-content: center; gap: 18px;
+}
+html:root[data-sakhi-widget]:not(#sakhi-liquid) .di-player-horizontal .di-music-controls button {
+  width: 44px; height: 44px; border-radius: 50%; color: #f5f8ff;
+  background: rgba(255,255,255,.09); border: 1px solid #ffffff35;
+  box-shadow: inset 1px 1px 0 #ffffff50, 0 4px 10px #00000012;
+}
+html:root[data-sakhi-widget]:not(#sakhi-liquid) .di-player-horizontal .di-music-controls .di-play-toggle {
+  width: 56px; height: 56px; background: #d6e8fa; color: #142538;
+}
+html:root[data-sakhi-widget]:not(#sakhi-liquid) .di-player-horizontal .di-music-controls button:disabled { opacity: .45; }
+html:root[data-sakhi-widget]:not(#sakhi-liquid) .di-player-timeline { grid-column: 1 / -1; grid-row: 2; color: #d3dfef; font-variant-numeric: tabular-nums; gap: 12px; }
+html:root[data-sakhi-widget]:not(#sakhi-liquid) .di-player-timeline .di-media-progress { background: #ffffff30; }
+html:root[data-sakhi-widget]:not(#sakhi-liquid) .di-player-timeline .di-media-progress i { background: #c4ddf7; }
+html:root[data-sakhi-widget]:not(#sakhi-liquid) .di-player-close { width: 28px; height: 28px; right: -12px; top: -18px; color: #e4effb; background: #ffffff12; border-radius: 50%; }
+html:root[data-sakhi-widget]:not(#sakhi-liquid) :is(button,[role='slider']):focus-visible { outline: 2px solid #b8dcff; outline-offset: 3px; }
+@media (prefers-reduced-transparency: reduce) {
+  html:root[data-sakhi-widget]:not(#sakhi-liquid) .di-root .di-island:is(:hover,:focus-within) { background: #14202e !important; backdrop-filter: none; }
+  html[data-sakhi-widget] .di-island::after { display: none; }
+}
+
+/* Reference player: artwork spans the left side; all playback UI sits right. */
+html:root[data-sakhi-widget]:not(#sakhi-liquid) .di-island.is-media-expanded {
+  container-type: inline-size; border-radius: 32px;
+  border-color: #e3efff38 !important;
+  box-shadow: inset 1px 1px 0 #ffffff50, inset -1px -1px 0 #b9d6ff20, 0 12px 32px -22px #0009 !important;
+}
+html:root[data-sakhi-widget]:not(#sakhi-liquid) .di-island.is-media-expanded:is(:hover,:focus-within) {
+  background: rgba(5,12,30,.32) !important;
+}
+html:root[data-sakhi-widget]:not(#sakhi-liquid) .di-island.is-media-expanded .di-body-in {
+  padding: 22px; background: rgba(8,16,32,.22); border-radius: inherit;
+}
+html[data-sakhi-widget] .di-island.is-media-expanded:is(:hover,:focus-within)::after {
+  opacity: .78; filter: blur(24px) saturate(115%) brightness(.62);
+}
+html:root[data-sakhi-widget]:not(#sakhi-liquid) .di-player-horizontal {
+  grid-template-columns: clamp(88px, 29cqw, 164px) minmax(0,1fr);
+  grid-template-rows: auto auto auto; gap: 12px 22px; padding: 0;
+  font-family: "SF Pro Display", "Segoe UI Variable Display", "Segoe UI", sans-serif;
+}
+html:root[data-sakhi-widget]:not(#sakhi-liquid) .di-player-cover {
+  grid-column: 1; grid-row: 1 / 4; align-self: stretch;
+}
+html:root[data-sakhi-widget]:not(#sakhi-liquid) .di-player-cover .di-media-art {
+  width: 100%; height: 100%; min-height: 164px; border-radius: 24px;
+  box-shadow: inset 0 0 0 1px #ffffff28; overflow: hidden;
+}
+html:root[data-sakhi-widget]:not(#sakhi-liquid) .di-player-cover .di-media-art img { width: 100%; height: 100%; object-fit: cover; }
+html:root[data-sakhi-widget]:not(#sakhi-liquid) .di-player-horizontal .di-music-info { grid-column: 2; grid-row: 1; gap: 6px; padding-right: 10px; }
+html:root[data-sakhi-widget]:not(#sakhi-liquid) .di-player-horizontal .di-music-title { font-size: 24px; font-weight: 600; letter-spacing: -.5px; line-height: 1.2; }
+html:root[data-sakhi-widget]:not(#sakhi-liquid) .di-player-horizontal .di-music-artist { font-size: 17px; font-weight: 400; color: #e2e9f5 !important; }
+html:root[data-sakhi-widget]:not(#sakhi-liquid) .di-player-horizontal :is(.di-music-album, .di-panel-eyebrow, .di-cover-service) { display: none; }
+html:root[data-sakhi-widget]:not(#sakhi-liquid) .di-player-timeline { grid-column: 2; grid-row: 2; gap: 9px; font-size: 12px; color: #f1f5fc; }
+html:root[data-sakhi-widget]:not(#sakhi-liquid) .di-player-timeline .di-media-progress { height: 5px; background: #ffffff45; }
+html:root[data-sakhi-widget]:not(#sakhi-liquid) .di-player-timeline .di-media-progress i { background: #fff; }
+html:root[data-sakhi-widget]:not(#sakhi-liquid) .di-media-progress.is-seekable b { opacity: 1; transform: none; box-shadow: 0 1px 3px #0003; }
+html:root[data-sakhi-widget]:not(#sakhi-liquid) .di-player-horizontal .di-music-controls { grid-column: 2; grid-row: 3; justify-content: space-between; gap: 8px; }
+html:root[data-sakhi-widget]:not(#sakhi-liquid) .di-player-horizontal .di-music-controls button,
+html:root[data-sakhi-widget]:not(#sakhi-liquid) .di-player-horizontal .di-music-controls .di-play-toggle {
+  width: 44px; height: 44px; background: transparent; border: 0; box-shadow: none; color: #fff;
+}
+html:root[data-sakhi-widget]:not(#sakhi-liquid) .di-player-horizontal .di-music-controls button:hover { background: #ffffff12; }
+html:root[data-sakhi-widget]:not(#sakhi-liquid) .di-music-controls svg { width: 24px; height: 24px; }
+html:root[data-sakhi-widget]:not(#sakhi-liquid) .di-music-controls .di-play-toggle svg { width: 32px; height: 32px; }
+html:root[data-sakhi-widget]:not(#sakhi-liquid) .di-music-controls .di-stop-media svg { width: 14px; height: 14px; }
+@container (max-width: 370px) {
+  html:root[data-sakhi-widget]:not(#sakhi-liquid) .di-player-horizontal { gap: 10px 12px; }
+  html:root[data-sakhi-widget]:not(#sakhi-liquid) .di-player-cover .di-media-art { min-height: 140px; border-radius: 18px; }
+  html:root[data-sakhi-widget]:not(#sakhi-liquid) .di-player-horizontal .di-music-title { font-size: 18px; }
+  html:root[data-sakhi-widget]:not(#sakhi-liquid) .di-player-horizontal .di-music-artist { font-size: 13px; }
+  html:root[data-sakhi-widget]:not(#sakhi-liquid) .di-player-timeline { font-size: 10px; gap: 6px; }
+  html:root[data-sakhi-widget]:not(#sakhi-liquid) .di-player-horizontal .di-music-controls { gap: 3px; }
+  html:root[data-sakhi-widget]:not(#sakhi-liquid) .di-player-horizontal .di-music-controls button,
+  html:root[data-sakhi-widget]:not(#sakhi-liquid) .di-player-horizontal .di-music-controls .di-play-toggle { width: 32px; height: 36px; }
+}

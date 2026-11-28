@@ -425,19 +425,9 @@ export const LiveWaveform = ({
       needsRedrawRef.current = active
       ctx.clearRect(0, 0, rect.width, rect.height)
 
-      let computedBarColor = "#FFFFFF"
-      if (barColor) {
-        if (barColor.startsWith("var(")) {
-          const varName = barColor.replace(/var\((--[^)]+)\)/, "$1").trim()
-          const val = getComputedStyle(document.documentElement).getPropertyValue(varName).trim()
-          computedBarColor = val || "#FFFFFF"
-        } else {
-          computedBarColor = barColor
-        }
-      } else {
-        const val = getComputedStyle(canvas).color
-        computedBarColor = val || "#FFFFFF"
-      }
+      // The browser resolves nested CSS variables and fallback values.
+      canvas.style.color = barColor || 'var(--waveform-color, currentColor)';
+      const computedBarColor = getComputedStyle(canvas).color;
 
       const step = barWidth + barGap
       const barCount = Math.floor(rect.width / step)

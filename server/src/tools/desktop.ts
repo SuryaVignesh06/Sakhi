@@ -841,12 +841,27 @@ export async function runDesktop(args: DesktopArgs, ctx: ToolContext): Promise<s
      looks (remote/screenActivity.ts → electron/main.cjs). */
   if (args.action === 'read_screen') {
     const { readScreen, visionAvailable } = await import('../remote/vision.js');
-    if (!await visionAvailable(ctx.reasoner, ctx.signal)) {
-      return JSON.stringify({
-        success: false,
-        error: 'Reading the screen needs a model that can read screenshots. Select or configure one in Settings. No browser helper is needed.',
-      });
-    }
+    /* A model that cannot take a picture: say so, and say which of the same
+       provider's models can — the person picks; nothing is switched for them. */
+    const cannotSee = async (e: unknown) => {
+      const message = (e as Error).message;
+      let pick = '';
+      if (/does not support image input/.test(message) && ctx.reasoner) {
+        const { modelsThatSee } = await import('../providers/vision.js');
+        const names = await modelsThatSee(ctx.reasoner.provider, ctx.reasoner.model).catch(() => []);
+        if (names.length) pick = ` Models here that can: ${names.join(', ')}.`;
+      }
+      ctx.progress(100, 'Could not read the screen.');
+      return JSON.stringify({ success: false, error: `I couldn't read the screen: ${message}${pick}` });
+    };
+    try {
+      if (!await visionAvailable(ctx.reasoner, ctx.signal)) {
+        return JSON.stringify({
+          success: false,
+          error: 'Reading the screen needs a model that can read screenshots. Select or configure one in Settings. No browser helper is needed.',
+        });
+      }
+    } catch (e) { return cannotSee(e); }
     const ask = String(args.question || args.query || args.text || 'What is on my screen?').trim();
     ctx.progress(25, 'Reading your screen…');
     try {
@@ -855,8 +870,7 @@ export async function runDesktop(args: DesktopArgs, ctx: ToolContext): Promise<s
       ctx.progress(100, 'Read the screen.');
       return JSON.stringify({ success: true, message: seen, reply: seen });
     } catch (e) {
-      ctx.progress(100, 'Could not read the screen.');
-      return JSON.stringify({ success: false, error: `I couldn't read the screen: ${(e as Error).message}` });
+      return cannotSee(e);
     }
   }
 

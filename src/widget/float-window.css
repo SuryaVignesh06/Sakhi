@@ -1,0 +1,294 @@
+/* ═══════════════════════════════════════════════════════════════════
+   SAKHI ISLAND — FLOAT WINDOW (Prompt v5 Section 4 & 5)
+   Top-Right Orb (44x44 r22) · Ask Sakhi Copy Toast (380x76 r28) · Detached Chat
+   ═══════════════════════════════════════════════════════════════════ */
+
+/* ── Section 4: TOP-RIGHT ORB (44x44, r22) ── */
+.float-orb-wrap {
+  position: absolute;
+  top: 0;
+  right: 0;
+  width: 44px;
+  height: 44px;
+  border-radius: 22px;
+  background: rgba(255, 255, 255, 0.08);
+  box-shadow:
+    inset 0 1px 1.5px rgba(255, 255, 255, 0.4),
+    inset 0 -1px 2px rgba(0, 0, 0, 0.5),
+    0 8px 24px rgba(0, 0, 0, 0.5);
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  padding: 0 11px;
+  cursor: pointer;
+  overflow: hidden;
+  user-select: none;
+  transition: width 240ms cubic-bezier(0.16, 1, 0.3, 1), background 160ms ease;
+}
+
+@supports (corner-shape: superellipse(2.2)) {
+  .float-orb-wrap {
+    corner-shape: superellipse(2.2);
+  }
+}
+
+.float-orb-wrap:hover {
+  width: 140px;
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.float-orb-face {
+  width: 22px;
+  height: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.float-orb-pill-text {
+  margin-left: 10px;
+  font-family: var(--font-body);
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--text-2);
+  white-space: nowrap;
+  opacity: 0;
+  transition: opacity 180ms ease 40ms;
+}
+
+.float-orb-wrap:hover .float-orb-pill-text {
+  opacity: 1;
+}
+
+/* ── Section 5: ASK SAKHI COPY TOAST (380x76, r28) ── */
+.float-toast-card {
+  position: relative;
+  width: 380px;
+  height: 76px;
+  border-radius: 28px;
+  background: #000000;
+  box-shadow:
+    inset 0 1px 1px rgba(255, 255, 255, 0.3),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.08),
+    0 16px 40px rgba(0, 0, 0, 0.7);
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  overflow: hidden;
+  user-select: none;
+  animation: toast-slide-in 320ms cubic-bezier(0.16, 1, 0.3, 1);
+  transition: transform 220ms ease, opacity 220ms ease;
+}
+
+@supports (corner-shape: superellipse(2.2)) {
+  .float-toast-card {
+    corner-shape: superellipse(2.2);
+  }
+}
+
+.float-toast-card.is-dismissing {
+  transform: translateX(40px);
+  opacity: 0;
+}
+
+@keyframes toast-slide-in {
+  0% { transform: translateX(60px); opacity: 0; }
+  100% { transform: translateX(0); opacity: 1; }
+}
+
+.toast-ambient {
+  opacity: 0.25;
+}
+
+.toast-content {
+  padding: 10px 14px 6px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  position: relative;
+  z-index: 2;
+}
+
+.toast-top-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.toast-snippet-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
+}
+
+.toast-sakhi-icon {
+  color: var(--accent, #FF7AB6);
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+
+.toast-snippet-text {
+  font-family: var(--font-body);
+  font-size: 12px;
+  color: var(--text-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  line-height: 1.2;
+}
+
+.toast-close-btn {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--fill-neutral);
+  border: 0;
+  color: var(--text-3);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease;
+  flex-shrink: 0;
+}
+.toast-close-btn:hover {
+  background: var(--fill-neutral-hover);
+  color: var(--text-1);
+}
+
+.toast-actions-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.toast-chip {
+  background: rgba(255, 255, 255, 0.08);
+  box-shadow: inset 0 1px 1px rgba(255, 255, 255, 0.2), inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+  border-radius: 999px;
+  border: 0;
+  color: var(--text-1);
+  font-family: var(--font-body);
+  font-size: 11px;
+  font-weight: 500;
+  padding: 4px 10px;
+  cursor: pointer;
+  transition: background 140ms ease, transform 120ms ease;
+  user-select: none;
+}
+.toast-chip:hover {
+  background: var(--accent-tint);
+  color: var(--accent);
+  transform: scale(1.04);
+}
+.toast-chip:active {
+  transform: scale(0.96);
+}
+
+.toast-progress-bar {
+  height: 2px;
+  background: rgba(255, 255, 255, 0.08);
+  position: relative;
+  overflow: hidden;
+  z-index: 2;
+}
+
+.toast-progress-fill {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 100%;
+  background: var(--accent, #FF7AB6);
+}
+
+@keyframes toast-progress {
+  0% { width: 100%; }
+  100% { width: 0%; }
+}
+
+/* ── DETACHED COMPACT CHAT (440x420) ── */
+.detached-chat-card {
+  position: relative;
+  width: 440px;
+  height: 420px;
+  border-radius: 32px;
+  background: #000000;
+  box-shadow: var(--glass-rim), 0 24px 60px rgba(0, 0, 0, 0.85);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  user-select: none;
+}
+
+.detached-header {
+  height: 42px;
+  padding: 0 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.detached-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-family: var(--font-display);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent);
+}
+
+.detached-messages {
+  flex: 1;
+  padding: 14px 16px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.detached-msg {
+  max-width: 85%;
+  border-radius: 16px;
+  padding: 10px 14px;
+  font-family: var(--font-body);
+  font-size: 13px;
+  line-height: 1.4;
+}
+
+.detached-msg.user {
+  align-self: flex-end;
+  background: var(--accent-tint);
+  color: var(--text-1);
+}
+
+.detached-msg.assistant {
+  align-self: flex-start;
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text-1);
+}
+
+.detached-input-bar {
+  height: 52px;
+  padding: 0 16px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.detached-input {
+  flex: 1;
+  background: transparent;
+  border: 0;
+  outline: none;
+  font-family: var(--font-body);
+  font-size: 13px;
+  color: var(--text-1);
+}

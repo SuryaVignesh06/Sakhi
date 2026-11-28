@@ -10,19 +10,88 @@
    rule here is scoped with `:root:not(#sk-glass)`: the id inside :not()
    lifts specificity above them without touching their markup. */
 
+/* ─── GLASS & UNIVERSAL ADAPTIVE TOKENS ─────────────────────────────────── */
+@property --ring-angle { syntax: "<angle>"; inherits: false; initial-value: 0deg; }
+@property --bloom      { syntax: "<number>"; inherits: true;  initial-value: 0.55; }
+
+:root {
+  /* geometry */
+  --r-pill: 999px;
+  --r-card: 28px;
+  --edge: 1px;
+
+  /* motion */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --ease-std: cubic-bezier(0.4, 0, 0.2, 1);
+  --t-tone: 320ms;
+
+  /* glass material defaults (tone "mid") */
+  --glass-blur: 22px;
+  --glass-sat: 1.8;
+  --glass-bright: 1.04;
+  --glass-fill: rgba(255, 255, 255, 0.10);
+  --glass-scrim: rgba(0, 0, 0, 0.22);
+  --glass-shade-top: rgba(255, 255, 255, 0.16);
+  --glass-shade-bot: rgba(0, 0, 0, 0.14);
+  --edge-hi: rgba(255, 255, 255, 0.55);
+  --edge-lo: rgba(255, 255, 255, 0.08);
+  --glass-shadow: 0 18px 50px -12px rgba(0, 0, 0, 0.45);
+  --fg: #ffffff;
+  --fg-dim: rgba(255, 255, 255, 0.72);
+}
+
+[data-tone="dark"] {
+  --glass-fill: rgba(255, 255, 255, 0.07);
+  --glass-scrim: rgba(0, 0, 0, 0.10);
+  --glass-bright: 1.15;
+  --edge-hi: rgba(255, 255, 255, 0.40);
+  --glass-shadow: 0 18px 50px -12px rgba(0, 0, 0, 0.70);
+}
+[data-tone="mid"] {
+  --glass-fill: rgba(255, 255, 255, 0.10);
+  --glass-scrim: rgba(0, 0, 0, 0.22);
+}
+[data-tone="light"] {
+  --glass-fill: rgba(255, 255, 255, 0.22);
+  --glass-scrim: rgba(35, 25, 70, 0.30);
+  --glass-bright: 0.92;
+  --glass-sat: 1.6;
+  --edge-hi: rgba(255, 255, 255, 0.85);
+  --glass-shadow: 0 18px 40px -14px rgba(60, 40, 120, 0.35);
+  --fg: #0f172a;
+  --fg-dim: rgba(15, 23, 42, 0.72);
+}
+[data-tone="vivid"] {
+  --glass-fill: rgba(0, 0, 0, 0.26);
+  --glass-scrim: rgba(0, 0, 0, 0.18);
+  --glass-sat: 2.0;
+  --glass-bright: 1.0;
+}
+
 :root:not(#sk-glass) {
   --wg-accent: #7dd3fc;
   --wg-accent-2: #f9a8d4;
   --wg-on-accent: #0a0a0a;
-  /* Black glass: near-black fills, so panels and menus read as black on the
-     black page, set apart by the rim and the top highlight rather than by
-     being grey. */
-  --wg-fill: linear-gradient(180deg, rgba(12, 12, 14, 0.82), rgba(2, 2, 3, 0.92));
-  --wg-fill-strong: linear-gradient(180deg, rgba(10, 10, 12, 0.97), rgba(2, 2, 3, 0.985));
-  --wg-edge: rgba(255, 255, 255, 0.09);
-  --wg-edge-strong: rgba(255, 255, 255, 0.22);
-  --wg-shadow: 0 20px 50px -18px rgba(0, 0, 0, 0.7), 0 2px 10px rgba(0, 0, 0, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.10);
-  --wg-blur: blur(24px) saturate(170%);
+  /* Background-Adaptive Glass UI v2 (Liquid/Frosted by default; Dark when [data-theme='dark']) */
+  --wg-fill: linear-gradient(148deg, rgba(255, 255, 255, 0.14) 0%, rgba(255, 255, 255, 0.04) 48%, rgba(255, 255, 255, 0.09) 100%), rgba(16, 18, 24, 0.34);
+  --wg-fill-strong: linear-gradient(148deg, rgba(255, 255, 255, 0.16) 0%, rgba(255, 255, 255, 0.05) 48%, rgba(255, 255, 255, 0.10) 100%), rgba(14, 16, 22, 0.56);
+  --wg-edge: rgba(255, 255, 255, 0.22);
+  --wg-edge-strong: rgba(255, 255, 255, 0.45);
+  --wg-shadow:
+    0 0 0 1px rgba(0, 0, 0, 0.18),
+    inset 0 1px 0 rgba(255, 255, 255, 0.42),
+    inset 0 -1px 0 rgba(255, 255, 255, 0.12),
+    inset 0 0 22px rgba(255, 255, 255, 0.05),
+    0 12px 32px rgba(0, 0, 0, 0.45);
+  --wg-blur: blur(28px) saturate(170%) brightness(1.04);
+}
+
+:root[data-theme='dark']:not(#sk-glass) {
+  --wg-fill: linear-gradient(160deg, rgba(20, 20, 26, 0.88), rgba(10, 10, 14, 0.94));
+  --wg-fill-strong: linear-gradient(160deg, rgba(16, 16, 22, 0.95), rgba(8, 8, 12, 0.97));
+  --wg-edge: rgba(255, 255, 255, 0.14);
+  --wg-edge-strong: rgba(255, 255, 255, 0.28);
+  --wg-blur: blur(36px) saturate(140%);
 }
 
 :root[data-theme='light']:not(#sk-glass) {
@@ -46,7 +115,6 @@
 :root:not(#sk-glass) .feature-glass-card,
 :root:not(#sk-glass) .prompt-card-v2,
 :root:not(#sk-glass) .pm-pop,
-:root:not(#sk-glass) .sknav-menu,
 :root:not(#sk-glass) .quick-actions-popover-v2,
 :root:not(#sk-glass) .qa-app-card,
 :root:not(#sk-glass) .ag-editor,
@@ -63,7 +131,6 @@
 /* Popovers sit over busy content, so they get a denser fill. */
 :root:not(#sk-glass) .ms-pop,
 :root:not(#sk-glass) .pm-pop,
-:root:not(#sk-glass) .sknav-menu,
 :root:not(#sk-glass) .quick-actions-popover-v2,
 :root:not(#sk-glass) .settings-modal-card {
   background: var(--wg-fill-strong) !important;
@@ -124,19 +191,20 @@
 .cv-msg-timings { margin-right: 10px; }
 
 /* ── Light mode: no black cards ──────────────────────────────────────
-   The dark theme's surfaces were pinned by rules that also applied in light
-   mode: your message bubble stayed near-black (#111318), and project cards
-   kept a dark radial fill that washed out to a murky grey on white. In light
-   mode they become light glass like everything else. */
-:root[data-theme='light']:not(#sk-glass) .user-message-bubble {
-  background: linear-gradient(180deg, rgba(244, 244, 248, 0.95), rgba(234, 234, 240, 0.9)) !important;
-  border: 1px solid rgba(0, 0, 0, 0.07) !important;
-  box-shadow: 0 6px 18px -8px rgba(20, 20, 40, 0.18), inset 0 1px 0 #fff !important;
+/* In light mode, the user query bubble remains sleek dark (#111216) with crisp white text
+   for high contrast and visual priority, matching modern conversational UI standards. */
+:root[data-theme='light']:not(#sk-glass) .user-message-bubble,
+:root[data-theme='light'] .user-message-bubble {
+  background: #111216 !important;
+  border: 1px solid rgba(0, 0, 0, 0.3) !important;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.18) !important;
 }
 :root[data-theme='light']:not(#sk-glass) .user-message-bubble,
-:root[data-theme='light']:not(#sk-glass) .user-message-bubble * {
-  color: #1d1d1f !important;
-  -webkit-text-fill-color: #1d1d1f !important;
+:root[data-theme='light']:not(#sk-glass) .user-message-bubble *,
+:root[data-theme='light'] .user-message-bubble,
+:root[data-theme='light'] .user-message-bubble * {
+  color: #ffffff !important;
+  -webkit-text-fill-color: #ffffff !important;
 }
 
 :root[data-theme='light']:not(#sk-glass) .pv-card {
@@ -163,10 +231,6 @@
    footer) were grey slabs inside the black panel. */
 :root:not([data-theme='light']):not(#sk-glass) .settings-modal-card :is(.retro-card, .settings-card) {
   background: rgba(255, 255, 255, 0.025) !important;
-}
-:root:not([data-theme='light']):not(#sk-glass) .sknav-menu {
-  border-color: rgba(255, 255, 255, 0.10) !important;
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.8), inset 0 1px 0 rgba(255, 255, 255, 0.06) !important;
 }
 
 /* ─── MOBILE: the same glass as the desktop ──────────────────────────
@@ -440,3 +504,195 @@
 :root:not([data-theme='light']):not(#sk-glass) .cal-editor :is(.cal-editor-head, .cal-editor-foot) {
   background: transparent !important;
 }
+
+/* Primary phone buttons stay solid. The glass pane above gives every .mb-btn
+   a near-black fill, and the primary button keeps its dark label — which left
+   "Scan the QR code", "Connect" and "It matches" as black text on black. */
+:root:not(#sk-glass) .mb-root .mb-btn--primary,
+:root:not(#sk-glass) .mb-pair .mb-btn--primary {
+  background: #ffffff !important;
+  border-color: #ffffff !important;
+  color: #050508 !important;
+  font-weight: 650;
+}
+:root:not(#sk-glass) .mb-root .mb-btn--primary:active,
+:root:not(#sk-glass) .mb-pair .mb-btn--primary:active { background: #e4e4ea !important; }
+:root:not(#sk-glass) .mb-root .mb-btn--primary:disabled,
+:root:not(#sk-glass) .mb-pair .mb-btn--primary:disabled { opacity: 0.45; }
+:root:not(#sk-glass) .mb-root .mb-btn:not(.mb-btn--primary),
+:root:not(#sk-glass) .mb-pair .mb-btn:not(.mb-btn--primary) { color: #f5f5f7 !important; }
+/* The same for the other solid buttons the glass pane flattened: "Approve"
+   on a waiting action was black text on black. */
+:root:not(#sk-glass) .mb-root .mb-exec-btn--primary { background: #ffffff !important; border-color: #ffffff !important; color: #050508 !important; font-weight: 650; }
+:root:not(#sk-glass) .mb-root .mb-exec-btn:not(.mb-exec-btn--primary),
+:root:not(#sk-glass) .mb-root .mb-sheet-actions button { color: #f5f5f7 !important; }
+:root[data-theme='light']:not(#sk-glass) .mb-root .mb-exec-btn--primary { background: #111114 !important; border-color: #111114 !important; color: #ffffff !important; }
+:root[data-theme='light']:not(#sk-glass) .mb-root .mb-exec-btn:not(.mb-exec-btn--primary),
+:root[data-theme='light']:not(#sk-glass) .mb-root .mb-sheet-actions button { color: #111114 !important; }
+:root:not(#sk-glass) .mb-root .mb-exec-btn--primary:disabled { opacity: 0.5; }
+:root[data-theme='light']:not(#sk-glass) .mb-root .mb-btn--primary,
+:root[data-theme='light']:not(#sk-glass) .mb-pair .mb-btn--primary { background: #111114 !important; border-color: #111114 !important; color: #ffffff !important; }
+:root[data-theme='light']:not(#sk-glass) .mb-root .mb-btn:not(.mb-btn--primary),
+:root[data-theme='light']:not(#sk-glass) .mb-pair .mb-btn:not(.mb-btn--primary) { color: #111114 !important; }
+/* The code box: light text, readable placeholder. */
+:root:not(#sk-glass) .mb-pair .mb-pair-host { color: #ffffff !important; font-size: 17px; letter-spacing: 0.04em; text-align: center; }
+:root:not(#sk-glass) .mb-pair .mb-pair-host::placeholder { color: rgba(235, 235, 245, 0.5); letter-spacing: 0; }
+:root[data-theme='light']:not(#sk-glass) .mb-pair .mb-pair-host { color: #111114 !important; }
+:root[data-theme='light']:not(#sk-glass) .mb-pair .mb-pair-host::placeholder { color: rgba(20, 20, 30, 0.45); }
+
+/* ─── UNIVERSAL ADAPTIVE GLASS COMPONENT (Part 3 & 5 Spec) ──────────────── */
+.glass {
+  position: relative;
+  isolation: isolate;
+  contain: paint;
+  color: var(--fg);
+  border-radius: var(--r-card);
+
+  /* L1 backdrop + L2 tint + L4 inner shading */
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat)) brightness(var(--glass-bright));
+          backdrop-filter: blur(var(--glass-blur)) saturate(var(--glass-sat)) brightness(var(--glass-bright));
+  background:
+    linear-gradient(180deg, var(--glass-shade-top), transparent 35%, var(--glass-shade-bot)),
+    var(--glass-fill);
+
+  /* L6 inner glow + L7 ambient shadow */
+  box-shadow:
+    inset 0 1px 0 rgba(255,255,255,.30),
+    inset 0 -1px 0 rgba(0,0,0,.18),
+    inset 0 0 22px rgba(255,255,255,.05),
+    var(--glass-shadow);
+
+  transition:
+    background-color var(--t-tone) var(--ease-std),
+    box-shadow var(--t-tone) var(--ease-std);
+}
+
+.glass--pill { border-radius: var(--r-pill); }
+
+/* L3 legibility scrim — sits under content, above the blur */
+.glass::before {
+  content: "";
+  position: absolute; inset: 0;
+  border-radius: inherit;
+  background: var(--glass-scrim);
+  opacity: .6;
+  z-index: -1;
+  transition: background var(--t-tone) var(--ease-std);
+  pointer-events: none;
+}
+
+/* L5 specular edge — gradient border via mask, bright on two diagonal corners */
+.glass::after {
+  content: "";
+  position: absolute; inset: 0;
+  border-radius: inherit;
+  padding: var(--edge);
+  background: linear-gradient(135deg,
+      var(--edge-hi) 0%,
+      var(--edge-lo) 28%,
+      var(--edge-lo) 72%,
+      var(--edge-hi) 100%);
+  -webkit-mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+          mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+          mask-composite: exclude;
+  pointer-events: none;
+}
+
+/* Nested glass: do not blur twice, just tint + edge */
+.glass .glass {
+  -webkit-backdrop-filter: none;
+          backdrop-filter: none;
+  background: linear-gradient(180deg, rgba(255,255,255,.10), rgba(0,0,0,.18));
+  box-shadow: inset 0 1px 0 rgba(255,255,255,.25);
+}
+
+/* ─── PRISMATIC RING ICON BUTTON ─── */
+.ring-btn {
+  --size: 48px;
+  --ring-w: 2px;
+  --ring-angle: 0deg;
+  --spectrum: conic-gradient(from var(--ring-angle),
+      #ffffff   0deg,
+      #ffe9a8  14deg,
+      #ffb02e  32deg,
+      #ff5a1f  58deg,
+      #b8267a  86deg,
+      #2f55ff 118deg,
+      #1fd0ff 150deg,
+      #2bd27a 176deg,
+      #ffb02e 200deg,
+      #ff3d2e 226deg,
+      #1a1a22 252deg,
+      #1a1a22 330deg,
+      #ffffff 360deg);
+
+  position: relative;
+  display: inline-grid; place-items: center;
+  width: var(--size); aspect-ratio: 1;
+  border: 0; padding: 0; border-radius: 50%;
+  background: none; cursor: pointer;
+  isolation: isolate;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform 180ms var(--ease-out);
+  animation: ring-orbit 10s linear infinite;
+}
+
+.ring-btn__disc {
+  position: absolute; inset: var(--ring-w);
+  border-radius: 50%;
+  display: grid; place-items: center;
+  background:
+    radial-gradient(120% 120% at 30% 20%, rgba(255,255,255,.14), transparent 55%),
+    linear-gradient(180deg, rgba(40,40,48,.92), rgba(14,14,18,.96));
+  box-shadow:
+    inset 0 1px 0 rgba(255,255,255,.22),
+    inset 0 -6px 14px rgba(0,0,0,.45);
+  z-index: 1;
+}
+
+.ring-btn__ring {
+  position: absolute; inset: 0; border-radius: 50%;
+  padding: var(--ring-w);
+  background: var(--spectrum);
+  -webkit-mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+          mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor; mask-composite: exclude;
+  z-index: 2;
+}
+
+.ring-btn__ring::after {
+  content: ""; position: absolute; inset: 0; border-radius: 50%;
+  background: repeating-conic-gradient(from var(--ring-angle),
+      rgba(255,255,255,.0) 0 3deg, rgba(255,255,255,.35) 3deg 4deg);
+  mix-blend-mode: overlay; opacity: .12;
+}
+
+.ring-btn__bloom {
+  position: absolute; inset: -6px; border-radius: 50%;
+  background: var(--spectrum);
+  filter: blur(14px);
+  opacity: var(--bloom);
+  mix-blend-mode: screen;
+  z-index: 0;
+  transition: opacity 300ms var(--ease-std);
+  -webkit-mask: radial-gradient(circle, transparent 58%, #000 66%);
+          mask: radial-gradient(circle, transparent 58%, #000 66%);
+}
+
+.ring-btn__icon {
+  width: calc(var(--size) * .44); aspect-ratio: 1;
+  background: linear-gradient(180deg, #ffffff 0%, #d9dbe2 45%, #9fa3b0 100%);
+  -webkit-mask: var(--icon) center / contain no-repeat;
+          mask: var(--icon) center / contain no-repeat;
+  filter: drop-shadow(0 1px 0 rgba(255,255,255,.35)) drop-shadow(0 3px 6px rgba(0,0,0,.55));
+}
+
+.ring-btn:hover  { --bloom: .85; animation-duration: 3s; }
+.ring-btn:active { transform: scale(.96); }
+.ring-btn:focus-visible { --bloom: 1; animation-duration: 2s; outline: 2px solid rgba(255,255,255,.8); outline-offset: 4px; }
+
+[data-tone="light"] .ring-btn__bloom { mix-blend-mode: normal; --bloom: .35; }
+
+@keyframes ring-orbit { to { --ring-angle: 360deg; } }
+@media (prefers-reduced-motion: reduce) { .ring-btn { animation: none; } }

@@ -1,6 +1,7 @@
 import os from 'node:os';
 import path from 'node:path';
-import type { Effect, ReasonCode, RiskLevel, Surface } from './types.js';
+import type { Effect, Origin, ReasonCode, RiskLevel, Surface } from './types.js';
+import { classifyScreenAction, SCREEN_ACTION } from './screenAction.js';
 
 /**
  * The operation catalogue: what every tool call actually is.
@@ -61,6 +62,12 @@ export type Classified =
       connectorId?: string;
       /** A connector's read-only claim that the name alone backs up. */
       corroboratedRead?: boolean;
+      /**
+       * Operations of the same tool this one happens inside. A rule that
+       * covers one of them covers this step of it: a rule for "fill the
+       * weekly form" need not list every click the form takes.
+       */
+      within?: string[];
     }
   | { ok: false; code: Extract<ReasonCode, 'UNKNOWN_TOOL' | 'UNKNOWN_OPERATION' | 'INVALID_ARGUMENTS' | 'PROHIBITED_OPERATION'>; message: string; ruleId: string };
 
@@ -372,6 +379,8 @@ export interface ClassifyEnv {
   knownFolders: Record<string, string>;
   /** Root of the demo workspace, when a demo request is being judged. */
   demoRoot?: string;
+  /** Who raised the request. Some operations exist only for server code. */
+  origin?: Origin;
 }
 
 /** Mirrors tools/files.ts: every path is relative to the workspace root. */
@@ -461,6 +470,16 @@ export function classify(tool: string, rawArgs: unknown, meta: ToolMeta | undefi
     return { ok: false, code: 'INVALID_ARGUMENTS', ruleId: 'args.shape', message: 'Tool arguments must be an object.' };
   }
   const args = (rawArgs ?? {}) as Record<string, unknown>;
+
+  /* One step of a running screen task, or one tap from a phone's mirror.
+     Raised by server code from what was observed on screen; it is not an
+     action of the desktop tool, so a model that names it is refused like any
+     other invented operation. */
+  if (tool === 'desktop' && args.action === SCREEN_ACTION) {
+    if (env.origin !== 'nested' && env.origin !== 'remote-input') return unknownOp('desktop', SCREEN_ACTION);
+    return classifyScreenAction(args, env.origin);
+  }
+
   const bad = schemaProblem(args, meta?.schema);
   if (bad) return { ok: false, code: 'INVALID_ARGUMENTS', ruleId: 'args.schema', message: `${tool}: ${bad}` };
 

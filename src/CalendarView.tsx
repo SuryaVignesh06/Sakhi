@@ -757,7 +757,7 @@ export default function CalendarView({ initialView }: { initialView?: ViewMode }
               chipColor="var(--bg-active)"
               activeColor="var(--text-1)"
               textColor="var(--text-2)"
-              activeTextColor="var(--bg-base)"
+              activeTextColor="var(--text-on-active, #090a0f)"
             />
           </div>
         </header>

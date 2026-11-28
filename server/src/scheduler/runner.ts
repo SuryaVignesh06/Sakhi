@@ -1,5 +1,5 @@
-import { execFile } from 'node:child_process';
 import { hub } from '../events/emitter.js';
+import { toast } from '../notify/toast.js';
 import { orchestrator, type RequestHandle } from '../orchestrator/orchestrator.js';
 import { db } from '../db/client.js';
 import { events } from '../workspace/store.js';
@@ -116,21 +116,6 @@ function headline(job: Job): string {
     : 'Scheduled task failed';
   const why = (job.result ?? '').replace(/\s+/g, ' ').trim().slice(0, 220);
   return `${lead}: ${job.title}${why ? ` — ${why}` : ''}`;
-}
-
-/** Best effort: a Windows toast, so a result is seen with Sakhi minimised. */
-function toast(title: string, body: string) {
-  if (process.platform !== 'win32' || process.env.SAKHI_NO_TOAST) return;
-  const esc = (s: string) => s.replace(/[<>&'"]/g, (c) => `&#${c.charCodeAt(0)};`).slice(0, 240);
-  const xml = `<toast><visual><binding template="ToastGeneric"><text>${esc(title)}</text><text>${esc(body)}</text></binding></visual></toast>`;
-  const script =
-    '[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] > $null;' +
-    '[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] > $null;' +
-    '$x = New-Object Windows.Data.Xml.Dom.XmlDocument;' +
-    `$x.LoadXml('${xml.replace(/'/g, "''")}');` +
-    /* PowerShell's own app id: toasts need a registered one and this always is. */
-    "[Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier('{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}\\WindowsPowerShell\\v1.0\\powershell.exe').Show([Windows.UI.Notifications.ToastNotification]::new($x))";
-  execFile('powershell.exe', ['-NoProfile', '-NonInteractive', '-Command', script], { windowsHide: true }, () => {});
 }
 
 /** Tells every open Sakhi window; unseen if none is open, so it is told on the next connect. */

@@ -177,7 +177,8 @@ export function outlineColors(preset: string, custom: string[] = []): [string, s
  * keeps coming from the stylesheet — including its light-theme variant.
  */
 export const ACCENT_COLORS: Record<string, string> = {
-  Default: '#FFFFFF',
+  Blue: '#60a5fa', Violet: '#a78bfa', Pink: '#f472b6', Mint: '#34d399',
+  Amber: '#fbbf24', Orange: '#fb923c', Silver: '#d1d5db',
 };
 
 const FONT_SCALE: Record<AppSettings['fontSize'], string> = {
@@ -191,13 +192,7 @@ function read(): AppSettings {
     const raw = localStorage.getItem(STORE_KEY);
     if (!raw) return { ...DEFAULT_SETTINGS };
     const parsed = JSON.parse(raw) as Partial<AppSettings>;
-    if (parsed.accentColor && parsed.accentColor !== 'Default') {
-      parsed.accentColor = 'Default';
-      try {
-        localStorage.setItem(STORE_KEY, JSON.stringify({ ...DEFAULT_SETTINGS, ...parsed, accentColor: 'Default' }));
-      } catch {}
-    }
-    return { ...DEFAULT_SETTINGS, ...parsed, accentColor: 'Default' };
+    return { ...DEFAULT_SETTINGS, ...parsed };
   } catch {
     return { ...DEFAULT_SETTINGS };
   }
@@ -302,18 +297,33 @@ const ACCENT_TOKENS = [
  * lit edge and send button the old colour. Changing the accent has to move
  * all of it or the app ends up wearing two colours at once.
  */
-export function paintAccent(root: HTMLElement, _hex?: string | null) {
-  /* Enforce pure monochrome: strip all inline accent overrides so that
-     the stylesheet tokens (--accent: var(--text-1), --grad-action: var(--fill-1))
-     govern without any colored tints. */
+export function paintAccent(root: HTMLElement, hex?: string | null) {
   ACCENT_TOKENS.forEach((t) => root.style.removeProperty(t));
+  if (!hex || !/^#[\da-f]{6}$/i.test(hex)) return;
+  const rgb = rgbOf(hex), hot = lighten(hex);
+  const tokens: Record<string, string> = { '--accent': hex, '--accent-soft': darken(hex), '--accent-hot': hot,
+    '--accent-user': hex, '--text-on-accent': readableInk(hex), '--accent-glow': `rgba(${rgb}, .3)`,
+    '--shine-lit': hex, '--shine-lit-far': hot, '--grad-action': `linear-gradient(135deg, ${hex}, ${hot})`,
+    '--grad-user-bubble': `linear-gradient(135deg, ${darken(hex)}, ${hex})` };
+  for (const n of ['08', '16', '40']) tokens[`--accent-tint-${n}`] = `rgba(${rgb}, 0.${n})`;
+  Object.entries(tokens).forEach(([key, value]) => root.style.setProperty(key, value));
+}
+
+/** One palette for the user's feedback animations, including separate windows. */
+export function feedbackColors(s: AppSettings, surface: 'island' | 'screen' = 'island'): [string, string, string] {
+  const accent = ACCENT_COLORS[s.accentColor];
+  if (accent) return [accent, lighten(accent), accent];
+  const app = surface === 'screen' && s.appOutline !== 'aurora';
+  const colors = outlineColors(app ? s.appOutline : s.islandOutline, app ? s.appOutlineColors : s.islandOutlineColors);
+  return (colors || OUTLINE_PRESETS.mono.colors).map(c => /^#[\da-f]{6}$/i.test(c) ? c : '#ffffff') as [string, string, string];
 }
 
 export function applySettings(s: AppSettings = current) {
   const root = document.documentElement;
   root.style.setProperty('--font-scale', FONT_SCALE[s.fontSize] ?? '1');
   root.style.setProperty('--density', s.compactMode ? '0.78' : '1');
-  paintAccent(root, null);
+  paintAccent(root, ACCENT_COLORS[s.accentColor]);
+  root.style.setProperty('--waveform-color', feedbackColors(s, 'screen')[0]);
   /* The app's outlines: the chat box's sweep and the focus rings read these. */
   const app = outlineColors(s.appOutline ?? 'aurora', s.appOutlineColors);
   /* The default leaves the stylesheet's own accents in place (they have a

@@ -37,6 +37,13 @@ test('known text glyphs and clipped outlines cannot become application pixel tar
   assert.equal(pixelChoices(b.pixels, b.width, b.height, 3, [line('3', 70, 70)]).length, 0, 'A label overlapping the outline does not provide a complete target');
 });
 
+test('OCR border overhang reads back input without treating its value as a label for a narrow button', () => {
+  const b = bitmap(); b.box(25, 65, 280, 35); b.box(25, 130, 128, 45);
+  const fields = pixelFields(b.pixels, b.width, b.height, 3, [line('Full name', 30, 30, 100),
+    line('Surya', 23, 72, 60), line('Preview', 38, 140, 98)]);
+  assert.equal(fields.length, 1); assert.equal(fields[0].value, 'Surya');
+});
+
 test('OCR zero-shaped radio glyphs are excluded while literal zero answers survive', () => {
   const b = bitmap(); b.circle(62, 80); b.circle(62, 130);
   const words = (value: string, y: number): OcrLine => ({ text: `0 ${value} minutes`, words: [

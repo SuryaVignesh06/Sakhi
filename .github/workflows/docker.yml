@@ -1,0 +1,39 @@
+name: Docker
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['Dockerfile', 'compose.yaml', '.dockerignore', 'scripts/docker-start.mjs', 'server/**', 'src/**', 'package*.json', '.github/workflows/docker.yml']
+  pull_request:
+    paths: ['Dockerfile', 'compose.yaml', '.dockerignore', 'scripts/docker-start.mjs']
+permissions:
+  contents: read
+jobs:
+  container:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate Compose
+        run: docker compose config --quiet
+      - name: Build and start
+        run: docker compose up --build -d
+      - name: Check health and authentication
+        shell: bash
+        run: |
+          for attempt in $(seq 1 90); do
+            if curl --fail --silent http://localhost:5173/api/health; then break; fi
+            sleep 2
+          done
+          curl --fail http://localhost:5173/
+          curl --fail http://localhost:5173/desktop-login
+          test "$(curl --silent --output /dev/null --write-out '%{http_code}' http://localhost:5173/api/conversations)" = 401
+          token=$(docker compose exec -T sakhi cat /data/.data/desktop-session)
+          curl --fail --silent --cookie-jar /tmp/sakhi-cookies --data-urlencode "token=$token" http://localhost:5173/desktop-login
+          curl --fail --cookie /tmp/sakhi-cookies http://localhost:5173/api/conversations
+      - name: Container logs
+        if: always()
+        run: docker compose logs --no-color
+      - name: Stop containers
+        if: always()
+        run: docker compose down

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { Lock, ShieldCheck, Unlock, Users } from 'lucide-react';
+import { DoorOpen, Lock, ShieldCheck, Unlock, Users } from 'lucide-react';
 import { connect, ApiError } from '../connect/api';
 import { askPin } from '../security/PinPrompt';
 import { STATE_COPY, type Rule, type TrustStatus } from '../security/trustApi';
@@ -35,6 +35,7 @@ export function SecurityCard() {
   const [rules, setRules] = useState<Rule[]>([]);
   const [jobs, setJobs] = useState<any[]>([]);
   const [events, setEvents] = useState<any[]>([]);
+  const [access, setAccess] = useState<{ id: string; reason: string; createdAt: number; expiresAt: number; status: string; grantUntil?: number }[]>([]);
   const [denied, setDenied] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -46,8 +47,11 @@ export function SecurityCard() {
     try {
       const s = await connect.security.status();
       setStatus(s); setDenied(null);
-      const [r, a, e] = await Promise.all([connect.security.rules(), connect.security.autonomy(), connect.security.events()]);
-      setRules(r.rules); setJobs(a.jobs); setEvents(e.events);
+      const [r, a, e, x] = await Promise.all([
+        connect.security.rules(), connect.security.autonomy(), connect.security.events(),
+        connect.security.accessRequests().catch(() => ({ requests: [] })),
+      ]);
+      setRules(r.rules); setJobs(a.jobs); setEvents(e.events); setAccess(x.requests);
     } catch (e) {
       if (e instanceof ApiError && e.status === 403) setDenied(e.message);
       else setError((e as Error).message);
@@ -98,6 +102,32 @@ export function SecurityCard() {
         </div>
         {!status.protection && <p className="mbs-note">No PIN is set on the desktop yet. Set one there (Settings → Privacy &amp; Security) to lock Sakhi or use Guest Voice Mode.</p>}
       </div>
+
+      {/* Someone at the locked computer, asking. Deny is one tap; approving
+          takes the PIN for exactly this request, and only opens Sakhi if the
+          owner allowed temporary access in Settings. */}
+      {access.filter((r) => r.status === 'pending').map((r) => (
+        <div className="mbs-card is-attention" key={r.id}>
+          <div className="mbs-head">
+            <span className="mbs-badge"><DoorOpen size={17} /></span>
+            <div className="mbs-head-text"><b>Asking to be let in</b><span>At the locked computer · {when(new Date(r.createdAt).toISOString())} · expires in {mins(r.expiresAt)}</span></div>
+          </div>
+          <p className="mbs-quote">“{r.reason || 'No reason given'}”</p>
+          <div className="mbs-actions">
+            <button type="button" className="mbs-btn is-primary" disabled={busy} onClick={() => act(async () => {
+              const proof = await pin(`access:${r.id}`, 'Let them in', 'Sakhi opens on the computer for a limited time, then locks again by itself.', r.reason || undefined, 'Approve');
+              if (proof) await connect.security.answerAccess(r.id, true, proof);
+            })}><Unlock size={14} /> Approve with PIN</button>
+            <button type="button" className="mbs-btn" disabled={busy} onClick={() => act(() => connect.security.answerAccess(r.id, false))}>Deny</button>
+          </div>
+        </div>
+      ))}
+      {access.filter((r) => r.status === 'approved' && r.grantUntil && r.grantUntil > Date.now()).slice(0, 1).map((r) => (
+        <div className="mbs-card" key={r.id}>
+          <b className="mbs-title">Temporary access is open</b>
+          <p className="mbs-note">Sakhi locks again in {mins(r.grantUntil!)}. Lock it now to end it early.</p>
+        </div>
+      ))}
 
       {status.pending.map((p) => (
         <div className="mbs-card is-attention" key={p.id}>

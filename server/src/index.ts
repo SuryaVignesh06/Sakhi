@@ -1,3 +1,4 @@
+import { recoverAway, stopAway } from './system/awayMode.js';
 import { redactSecrets } from './security/secrets.js';
 import 'dotenv/config';
 import { desktopAuthenticated, desktopLogin, publishDesktopSession, requireDesktop } from './security/localAuth.js';
@@ -6,6 +7,7 @@ import express from 'express';
 import cors from 'cors';
 import { WebSocketServer } from 'ws';
 import { api } from './routes/index.js';
+import { warmTts } from './audio/tts.js';
 import { hub } from './events/emitter.js';
 import { db } from './db/client.js';
 import { closeBrowser } from './tools/browser.js';
@@ -31,13 +33,14 @@ import { errorHandler, guardRouter, processGuards } from './security/safeRoutes.
 import { trustedOrigin } from './security/localAuth.js';
 import { startLanIfPaired } from './connect/channel/service.js';
 import { tokenFrom } from './devices/registry.js';
+import { isLocked } from './trust/session.js';
+import { remoteInputGate } from './remote/screenInput.js';
 /* The Learning Agent registers itself as an observer of finished turns. */
 import './learning/learner.js';
 
 const PORT = Number(process.env.PORT ?? 3007);
 
 const app = express();
-publishDesktopSession();
 /* A guest session belongs to the people who were in the room when the owner
    started it. Sakhi coming back up is not the owner saying so again. */
 try { closeStaleGuest(); } catch (e) { console.warn('[trust] could not close a stale guest session:', (e as Error).message); }
@@ -118,10 +121,17 @@ server.on('upgrade', async (req, socket, headSpace) => {
       if (!device) return refuse('401 Unauthorized');
       if (!hasScope(device, 'remote')) return refuse('403 Forbidden');
       if (!screenAgent.available()) return refuse('501 Not Implemented');
+      if (isLocked()) return refuse('423 Locked');
+      /* Input from the mirror is the gateway's to allow, as this device. */
+      const inputGate = remoteInputGate(token ? device.id : null);
       screenStream.upgrade(req, socket, headSpace, async () => {
+        /* Asked again before every frame and every input batch: locking Sakhi
+           ends a mirror that is already open, and nothing typed on the phone
+           after that reaches this computer. */
+        if (isLocked()) return false;
         if (!token) return desktopAuthenticated(req);
         return hasScope(await authenticate(token) ?? undefined, 'remote');
-      });
+      }, inputGate, token ? device.id : null);
     } catch {
       socket.destroy();
     }
@@ -184,6 +194,14 @@ server.on('error', (err: NodeJS.ErrnoException) => {
 });
 
 server.listen(PORT, BIND_HOST, () => {
+  /* Only the process that holds the port writes the desktop's session
+     credential. It used to be written on start-up, before binding — so a
+     second backend that could never take the port still replaced the file,
+     and the window then presented a credential the running backend had never
+     issued: every request refused, pairing included. */
+  publishDesktopSession();
+  void recoverAway().catch(() => {});
+  void warmTts().catch(() => {});
   console.log(`Sakhi backend :${PORT}`);
   /* Out of Windows' efficiency mode: a voice turn is waiting on this process. */
   keepFullSpeed(process.pid);
@@ -240,6 +258,9 @@ async function shutdown(signal: string) {
   console.log(`\n[${signal}] shutting downâ€¦`);
   stopHeartbeat();
   stopDeviceHeartbeat();
+  /* Quitting Sakhi ends away mode and puts the lid and protection back. A
+     crash leaves the record behind, and the next start carries on from it. */
+  if (signal !== 'FAULT') await stopAway('shutdown').catch(() => {});
   const cancelled = orchestrator.cancelAll();
   if (cancelled) console.log(`  cancelled ${cancelled} in-flight request(s)`);
   wss.close();

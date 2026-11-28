@@ -27,13 +27,13 @@ const NOTE_LINE =
 
 /** Instruction lines from the note that a model sometimes repeats verbatim. */
 const NOTE_RULE =
-  /^\s*[-*]\s*(?:use only the evidence|keep markdown tables compact|prefer primary sources|a source marked repeats|keep jurisdiction|do not call any tools|write for the user|this asks what is happening now|answer directly and concisely|write a structured research report)/i;
+  /^\s*[-*]\s*(?:use only the evidence|keep markdown tables compact|prefer primary sources|a source marked repeats|keep jurisdiction|do not call any tools|write for the user|this asks what is happening now|answer directly and concisely|write a structured research report|deliver your answer|critical: never start|use rich markdown hierarchy)/i;
 
 /* The answer-shape template from `answerShape` (engine.ts), copied back as
    content. gemma2:2b wrote "3 to 6 bullets, each one concrete fact…" as its
    only key point, and it went into a PDF that way. */
 const TEMPLATE_ECHO =
-  /^\s*(?:[-*]|\d+\.)?\s*(?:\*\*[^*]+:\*\*\s*)?(?:\d+\s*(?:to|–|-)\s*\d+ (?:bullets|sentences|steps)|one or two sentences that directly answer|two to four sentences that directly answer|one line, only if|only if something is conflicting|only if any;|numbered, (?:concrete steps|each ending)|the number itself, with its unit|one sentence on what to do|common mistakes or requirements|definitions, revisions or differences|one bullet per option|the gaps, stated plainly|which option fits which need|\(\d+–\d+ rows of)/i;
+  /^\s*(?:[-*]|\d+\.)?\s*(?:\*\*[^*]+:\*\*\s*)?(?:\d+\s*(?:to|–|-)\s*\d+ (?:bullets|sentences|steps)|one or two sentences that directly answer|two to four sentences that directly answer|one line, only if|only if something is conflicting|only if any;|numbered, (?:concrete steps|each ending)|the number itself, with its unit|one sentence on what to do|common mistakes or requirements|definitions, revisions or differences|one bullet per option|the gaps, stated plainly|which option fits which need|\(\d+–\d+ rows of|lead with a (?:comprehensive|rich|direct|high-level|crisp)|structure your response|write an authoritative|\(include a markdown table)/i;
 
 /** A source line from the note: "[S3] Title — domain · type · authority 4/5". */
 const NOTE_SOURCE = /^\s*\[S\d+\].*\bauthority \d\/5\b/i;
@@ -83,6 +83,9 @@ export function cleanAnswer(text: string, pkg: ResearchPackage): string {
   out = out.replace(/^#{2,4}[ \t]+[^\n]+(?:\n(?:\s*\n)*(?=#{2,4}[ \t]|\s*(?![\s\S]))|(?![\s\S]))/gm, '').trim();
 
   out = out
+    // Strip robotic prefixes like "Answer: ", "**Answer:** ", "Bottom line: ", "**Bottom line:** " at the beginning of the text or lines
+    .replace(/^\s*(?:\*\*)?(?:Answer|Bottom line):\s*(?:\*\*)?\s*/i, '')
+    .replace(/^([ \t]*)(?:\*\*)?(?:Answer|Bottom line):\s*(?:\*\*)?\s*/gmi, '$1')
     // "(passage E3, 2026-09-24)" labels copied from the note
     .replace(/\s*\(passage E\d+(?:,\s*[\d-]+)?\)/g, '')
     // [E3] → [S1], and [E3 ← S1] → [S1]
@@ -117,7 +120,7 @@ function goodEnough(text: string, pkg: ResearchPackage): boolean {
   /* A decision answer must weigh options: the shape it was asked for, or at
      least the real markets from the live data by name. */
   if (pkg.plan.intent === 'decision') {
-    const sections = ['bottom line', 'worth considering', 'be careful', 'risks'].filter((h) => text.toLowerCase().includes(h)).length;
+    const sections = ['bottom line', 'strategic summary', 'strategic overview', 'favourable opportunities', 'worth considering', 'be careful', 'risks', 'opportunities', 'data matrix'].filter((h) => text.toLowerCase().includes(h)).length;
     const named = (pkg.datasets?.[0]?.rows ?? []).filter((r) => text.includes(String(r[0]))).length;
     if (sections < 2 && named < 2) return false;
   }

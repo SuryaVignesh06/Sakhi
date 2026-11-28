@@ -1,0 +1,222 @@
+/* React Bits GlassSurface is the canonical decorative liquid glass renderer. */
+html:root:not(#rb-material):not(#rb-priority):not(#rb-final) .rb-glass-host {
+  isolation: isolate;
+  background: transparent !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+.rb-glass-relative { position: relative; }
+
+html:root:not(#rb-material):not(#rb-priority):not(#rb-final) .rb-glass-host::before,
+html:root:not(#rb-material):not(#rb-priority):not(#rb-final) .rb-glass-host::after {
+  display: none !important;
+}
+
+.rb-glass-host > [data-glass-mount] {
+  position: absolute !important;
+  inset: 0;
+  z-index: -1 !important;
+  pointer-events: none;
+  border-radius: inherit;
+}
+
+[data-glass-mount] > .glass-surface { border-radius: inherit !important; }
+
+/* Refraction and backdrop blur for liquid glass surfaces */
+html .app-shell .glass-surface--svg {
+  backdrop-filter: var(--filter-id) saturate(var(--glass-saturation, 1.4)) !important;
+  -webkit-backdrop-filter: var(--filter-id) saturate(var(--glass-saturation, 1.4)) !important;
+}
+
+html .app-shell .glass-surface--fallback {
+  backdrop-filter: blur(12px) saturate(1.2) !important;
+  -webkit-backdrop-filter: blur(12px) saturate(1.2) !important;
+}
+
+html .rb-glass-host > .lg-material { display: none; }
+.glass-surface__content:empty { display: none; }
+
+.app-glass-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+  background: radial-gradient(circle at 50% 0%, #16263d, #080f1d 70%);
+}
+
+.app-glass-backdrop img {
+  position: absolute;
+  max-width: none;
+  filter: blur(32px) saturate(1.2) brightness(0.7);
+}
+
+.windows-appearance { display: grid; gap: 14px; padding: 24px; }
+.windows-appearance h3, .windows-appearance p { margin: 0; }
+.windows-appearance p { color: var(--text-2); font-size: 13px; line-height: 1.6; }
+.windows-transparency { display: flex; gap: 10px; align-items: center; }
+
+/* Keep the foreground independent of the distorted backdrop */
+html[data-theme='glass'] [data-glass-mount] > .glass-surface {
+  background-color: rgba(10, 18, 30, 0.42);
+}
+
+/* ─── Desktop Widget Liquid Glass Material ─── */
+.desktop-glass-material {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  overflow: hidden;
+  pointer-events: none;
+  background: transparent;
+  opacity: 0;
+  transition: opacity 180ms ease;
+}
+.desktop-glass-material.is-active,
+.di-island:is(:hover,:focus-within) > .desktop-glass-material { opacity: 1; }
+
+.desktop-glass-photo {
+  position: absolute;
+  left: var(--desktop-x, 0px);
+  top: var(--desktop-y, 0px);
+  max-width: none;
+  object-fit: fill;
+  pointer-events: none;
+}
+
+.desktop-glass-material > .glass-surface {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit !important;
+}
+
+.desktop-glass-smooth {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  -webkit-backdrop-filter: blur(24px) saturate(180%) brightness(1.08);
+          backdrop-filter: blur(24px) saturate(180%) brightness(1.08);
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.12), transparent 35%, rgba(0, 0, 0, 0.22)),
+    rgba(12, 16, 26, 0.78);
+  contain: paint;
+  isolation: isolate;
+  pointer-events: none;
+}
+
+.desktop-glass-tint {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  background: linear-gradient(135deg, rgba(255, 255, 255, 0.16) 0%, rgba(255, 255, 255, 0.03) 45%, rgba(0, 0, 0, 0.35) 100%);
+  box-shadow:
+    inset 0 1.5px 0.5px rgba(255, 255, 255, 0.55),
+    inset 1px 0 0 rgba(255, 255, 255, 0.25),
+    inset 0 -1px 1px rgba(0, 0, 0, 0.45);
+}
+
+html:root[data-sakhi-widget] .di-island {
+  isolation: isolate;
+  background: rgba(12, 18, 28, 0.55) !important;
+  backdrop-filter: blur(28px) saturate(180%) brightness(1.08) !important;
+  -webkit-backdrop-filter: blur(28px) saturate(180%) brightness(1.08) !important;
+  border: 1px solid rgba(255, 255, 255, 0.18) !important;
+  box-shadow:
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.5),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.35),
+    0 12px 36px -8px rgba(0, 0, 0, 0.65),
+    0 4px 12px rgba(0, 0, 0, 0.35) !important;
+}
+
+html:root[data-sakhi-widget] .di-island:is(:hover, :focus-within) {
+  background: rgba(14, 22, 36, 0.62) !important;
+  border-color: rgba(255, 255, 255, 0.28) !important;
+  box-shadow:
+    inset 0 2px 1px rgba(255, 255, 255, 0.65),
+    inset 0 -1px 1px rgba(0, 0, 0, 0.4),
+    0 16px 44px -8px rgba(0, 0, 0, 0.72),
+    0 4px 16px rgba(0, 0, 0, 0.4) !important;
+}
+
+html[data-sakhi-widget] .wl-header { background: transparent !important; box-shadow: none !important; }
+html[data-sakhi-widget] :is(.wl-tile, .wl-wide, .wl-footer button) {
+  backdrop-filter: blur(16px);
+  -webkit-backdrop-filter: blur(16px);
+  background: rgba(255, 255, 255, 0.08) !important;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 18px;
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  [data-glass-mount] .glass-surface, [data-glass-mount] .glass-material-layer { backdrop-filter: none !important; background: var(--surface-2, #182638) !important; }
+  .desktop-glass-photo, .desktop-glass-material > .glass-surface { display: none; }
+}
+
+/* ─── Universal Adaptive Glass Material Layer (Butter-Smooth 60-120fps) ─── */
+.glass-material-layer {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  isolation: isolate;
+  contain: paint;
+  -webkit-backdrop-filter: blur(var(--glass-blur, 22px)) saturate(var(--glass-sat, 1.8)) brightness(var(--glass-bright, 1.04));
+          backdrop-filter: blur(var(--glass-blur, 22px)) saturate(var(--glass-sat, 1.8)) brightness(var(--glass-bright, 1.04));
+  background:
+    linear-gradient(180deg, var(--glass-shade-top, rgba(255, 255, 255, 0.14)), transparent 35%, var(--glass-shade-bot, rgba(0, 0, 0, 0.16))),
+    var(--glass-fill, rgba(255, 255, 255, 0.08));
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.28),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.18),
+    inset 0 0 20px rgba(255, 255, 255, 0.04),
+    var(--glass-shadow);
+  transition:
+    background var(--t-tone, 320ms) cubic-bezier(0.4, 0, 0.2, 1),
+    box-shadow var(--t-tone, 320ms) cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.glass-material-layer::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  background: var(--glass-scrim, rgba(0, 0, 0, 0.18));
+  opacity: 0.6;
+  z-index: -1;
+  pointer-events: none;
+  transition: background var(--t-tone, 320ms) cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+.glass-material-layer::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  padding: 1px;
+  background: linear-gradient(135deg,
+      var(--edge-hi, rgba(255, 255, 255, 0.55)) 0%,
+      var(--edge-lo, rgba(255, 255, 255, 0.08)) 28%,
+      var(--edge-lo, rgba(255, 255, 255, 0.08)) 72%,
+      var(--edge-hi, rgba(255, 255, 255, 0.55)) 100%);
+  -webkit-mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+          mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+          mask-composite: exclude;
+  pointer-events: none;
+}
+
+/* Nested glass: never double blur */
+.rb-glass-host .rb-glass-host [data-glass-mount] > .glass-material-layer {
+  -webkit-backdrop-filter: none !important;
+          backdrop-filter: none !important;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.07), rgba(0, 0, 0, 0.16)) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22) !important;
+}
+.rb-glass-host .rb-glass-host [data-glass-mount] > .glass-material-layer::before {
+  display: none !important;
+}

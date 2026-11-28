@@ -23,7 +23,7 @@ const SECURITY = path.join(TMP, 'security');
 const VAULT = 'owner-auth.vault';
 
 function wipe() {
-  for (const f of [VAULT, 'trust-state.json']) { try { fs.unlinkSync(trustFile(f)); } catch { /* not there */ } }
+  for (const f of [VAULT, 'owner-enrolled.vault', 'trust-state.json']) { try { fs.unlinkSync(trustFile(f)); } catch { /* not there */ } }
   setTrustProtector(fakeSeal);
   _resetPinMemory();
   _resetSessions();

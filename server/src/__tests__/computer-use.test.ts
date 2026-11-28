@@ -1,4 +1,5 @@
 import { test } from 'node:test';
+import { answerPermission, listPending } from '../tools/permissions.js';
 import assert from 'node:assert/strict';
 import { imageToScreen, imageBoundsToScreen, assertPoint, cssToPhysical } from '../computerUse/coordinates.js';
 import { normalizeAction, type ScreenObservation } from '../computerUse/protocol.js';
@@ -115,7 +116,15 @@ test('final review waits for confirmation, anchors the form and submits once aft
   const goal = formFollowup(context.conversationId, 'Yes')!; assert.match(goal, /user now confirms/);
   const confirmed = ctx([{ status: 'continue', actions: [{ action: 'click', id: 'submit', confidence: 0.95 }] }, { status: 'done', actions: [] }]);
   confirmed.conversationId = context.conversationId;
-  const submitted = await runScreenTask(goal, confirmed, f.driver);
+  const submitting = runScreenTask(goal, confirmed, f.driver);
+  /* Pressing Submit sends something, so the gateway asks on a card of its own
+     for exactly that click — and nothing is pressed until it is answered. */
+  let card: { id: string; tool: string } | undefined;
+  for (let i = 0; i < 300 && !card; i++) { card = listPending().find((p) => p.tool === 'desktop'); if (!card) await new Promise((r) => setTimeout(r, 10)); }
+  assert.ok(card, 'pressing Submit raised no approval');
+  assert.deepEqual(f.actions, ['name'], 'Submit was pressed before it was approved');
+  assert.equal(answerPermission(card!.id, true).ok, true);
+  const submitted = await submitting;
   assert.equal(submitted.complete, true); assert.deepEqual(f.actions, ['name', 'submit']); clearForm(context.conversationId);
 });
 test('required fields, invalid input and security challenges prevent completion', () => {

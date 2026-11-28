@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import type { Principal, PrincipalKind, TrustLevel } from '../gateway/types.js';
 import { activeGuest } from './guest.js';
 import { isLocked, lockGeneration } from './session.js';
+import { setActivityContextReader } from '../events/activityAudit.js';
 
 /**
  * The trusted context of one request.
@@ -55,6 +56,7 @@ export function runInRequest<T>(ctx: RequestContext, work: () => Promise<T>): Pr
   return scope.run(ctx, work);
 }
 export const currentRequest = (): RequestContext | null => scope.getStore() ?? null;
+setActivityContextReader(currentRequest);
 
 /* ─── RESTRICTED TURNS IN FLIGHT ───────────────────────────────────────
    The context reaches the gateway on the request handle, and through the
@@ -111,8 +113,16 @@ export async function principalForContext(ctx: RequestContext): Promise<Principa
   }
 
   /* A lock applies to everything a person started. Work the owner approved
-     in advance to run while they are away is the one thing it does not stop. */
-  if (lockGeneration() !== ctx.lockSeq || (isLocked() && !ctx.pinAuthenticated)) {
+     in advance to run while they are away is the one thing it does not stop.
+     Work the owner started at this computer keeps reading and computing in
+     the background; anything that would change or control something waits,
+     and after an unlock it needs a fresh yes (gateway.ts, "locked while
+     running"). Everyone else — a phone, a guest, a side panel — stops. */
+  const lockedNow = isLocked() && !ctx.pinAuthenticated;
+  if (lockGeneration() !== ctx.lockSeq || lockedNow) {
+    if (ctx.principal.kind === 'user' && ctx.origin !== 'context-panel') {
+      return { kind: 'user', id: 'local-user', label: ctx.principal.label, interactive: true, trust: ctx.trust ?? 'owner', lockState: lockedNow ? 'locked' : 'interrupted' };
+    }
     return refuse(ctx, 'LOCKED', 'Sakhi was locked, so nothing more was run for this request.');
   }
 

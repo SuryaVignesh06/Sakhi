@@ -18,8 +18,8 @@
   width: 100%;
   min-width: 0;
   font-family: var(--font-sf);
-  font-size: 14px;
-  line-height: 1.7;
+  font-size: 16.5px;
+  line-height: 1.75;
   color: var(--text-primary);
   /* The renderer already produces block elements. Inherited `pre-wrap` from
      a wrapper would re-introduce the source newlines on top of them and
@@ -47,11 +47,11 @@
   scroll-margin-top: 16px;
 }
 
-.as-md .as-h--1 { font-size: 22px; font-weight: 700; letter-spacing: -0.02em; }
-.as-md .as-h--2 { font-size: 18.5px; }
-.as-md .as-h--3 { font-size: 16.5px; }
+.as-md .as-h--1 { font-size: 24px; font-weight: 700; letter-spacing: -0.02em; }
+.as-md .as-h--2 { font-size: 20px; }
+.as-md .as-h--3 { font-size: 18px; }
 .as-md .as-h--4 {
-  font-size: 14.5px;
+  font-size: 15.5px;
   font-weight: 600;
   color: var(--text-secondary);
   text-transform: uppercase;
@@ -176,17 +176,18 @@
 .as-md .as-code {
   margin: 0 0 16px;
   width: 100%;
-  border-radius: 10px;
+  border-radius: 16px;
   border: 1px solid var(--hairline);
   background: var(--code-bg, #14141A);
   overflow: hidden;
+  box-shadow: 0 4px 20px rgba(0, 0, 0, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.08);
 }
 
 .as-md .as-code-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 7px 14px;
+  padding: 8px 16px;
   background: var(--code-head-bg, #1C1C24);
   border-bottom: 1px solid var(--hairline);
   font-size: 11.5px;
@@ -200,21 +201,22 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  padding: 3px 8px;
-  border-radius: 5px;
-  border: 1px solid transparent;
-  background: transparent;
+  padding: 4px 12px;
+  border-radius: 9999px;
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.05);
   font-size: 11px;
   text-transform: none;
   letter-spacing: 0;
   color: var(--code-muted, #8E8E98);
   cursor: pointer;
-  transition: color 140ms var(--ease), background 140ms var(--ease);
+  transition: all 140ms var(--ease);
 }
 
 .as-md .as-code-head button:hover {
   color: var(--code-fg, #F5F5F5);
-  background: rgba(255, 255, 255, 0.08);
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.16);
 }
 
 .as-md .as-code pre {
@@ -244,7 +246,7 @@
   --code-fg: #ECECF1;
   --code-muted: #9A9AA6;
   border-color: rgba(23, 23, 23, 0.14);
-  box-shadow: none;
+  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.08);
 }
 
 /* ─── TABLES ──────────────────────────────────────────────────────── */
@@ -253,8 +255,9 @@
   margin: 0 0 16px;
   width: 100%;
   overflow-x: auto;
-  border-radius: 10px;
+  border-radius: 16px;
   border: 1px solid var(--hairline);
+  box-shadow: 0 2px 12px rgba(0, 0, 0, 0.12);
 }
 
 .as-md .as-table {
@@ -375,8 +378,8 @@
 .md-response {
   width: 100%;
   min-width: 0;
-  font-size: 15px;
-  line-height: 1.7;
+  font-size: 16.5px;
+  line-height: 1.75;
   color: var(--text-primary);
 }
 
@@ -386,8 +389,8 @@
 }
 
 @media (max-width: 780px) {
-  .as-md { font-size: 14.5px; }
-  .as-md .as-h--1 { font-size: 20px; }
-  .as-md .as-h--2 { font-size: 17px; }
-  .as-md .as-h--3 { font-size: 15.5px; }
+  .as-md { font-size: 15.5px; }
+  .as-md .as-h--1 { font-size: 21px; }
+  .as-md .as-h--2 { font-size: 18.5px; }
+  .as-md .as-h--3 { font-size: 16.5px; }
 }

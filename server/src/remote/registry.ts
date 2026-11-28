@@ -1052,7 +1052,7 @@ const DEFINITIONS: ActionDefinition[] = [
     async run(p, ctx) {
       const target = str(p.target).trim();
       const { ComputerUseEngine } = await import('../computerUse/engine.js');
-      const result = await new ComputerUseEngine().execute(`Click the observed target: ${target}. Verify its effect or focus.`, toolCtx(ctx), { mode: 'desktop', maxSteps: 8 });
+      const result = await new ComputerUseEngine().execute(`Click the observed target: ${target}. Verify its effect or focus.`, toolCtx(ctx), { mode: 'desktop', maxSteps: 8, direct: { kind: 'click', target } });
       if (!result.success) throw new Error(result.error || 'The click could not be verified.');
       return { summary: result.reply || 'The click needs your input.', data: result as unknown as Record<string, unknown> };
     },
@@ -1076,7 +1076,8 @@ const DEFINITIONS: ActionDefinition[] = [
       if (!text) throw new Error('There was nothing to type.');
       const target = str(p.target).trim();
       const { ComputerUseEngine } = await import('../computerUse/engine.js');
-      const result = await new ComputerUseEngine().execute(`Type the literal value ${JSON.stringify(text)} into ${target || 'the observed currently focused editable field'}. Verify the value.${p.submit === true ? ' Then request confirmation before pressing Enter.' : ''}`, toolCtx(ctx), { mode: 'desktop', maxSteps: 8 });
+      const result = await new ComputerUseEngine().execute(`Type the literal value ${JSON.stringify(text)} into ${target || 'the observed currently focused editable field'}. Verify the value.${p.submit === true ? ' Then request confirmation before pressing Enter.' : ''}`, toolCtx(ctx), { mode: 'desktop', maxSteps: 8,
+        direct: { kind: 'type', target, text, finishAfter: p.submit !== true } });
       if (!result.success) throw new Error(result.error || 'The text could not be verified.');
       return { summary: result.reply || 'The input needs your clarification.', data: result as unknown as Record<string, unknown> };
     },

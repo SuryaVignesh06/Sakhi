@@ -244,7 +244,7 @@
   font-weight: 500;
   transition: background 140ms var(--ease);
 }
-.vo-perm-allow { background: var(--accent); color: #FFFFFF; }
+.vo-perm-allow { background: var(--accent); color: var(--text-on-accent, #050508); }
 .vo-perm-allow:hover { background: var(--accent-hover); }
 .vo-perm-deny { background: rgba(var(--ink), 0.08); color: inherit; border: 1px solid var(--border-subtle); }
 .vo-perm-deny:hover { background: rgba(var(--ink), 0.14); }

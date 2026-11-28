@@ -100,6 +100,12 @@ export interface Principal {
   scopes?: Record<string, boolean>;
   /** Whether a person is there to answer an approval card. */
   interactive: boolean;
+  /**
+   * The owner's request was running when Sakhi locked. `locked`: still locked —
+   * it may read and compute, nothing more. `interrupted`: unlocked again —
+   * anything consequential needs a fresh yes.
+   */
+  lockState?: 'locked' | 'interrupted';
   /** How a desktop principal was established. Absent for devices and jobs. */
   trust?: TrustLevel;
   /** Guest principals only: the scope the owner granted, re-read per decision. */
@@ -137,6 +143,7 @@ export type Origin =
   | 'remote-queue'   // the cross-device action queue
   | 'recovery'       // a retry after a failed verification
   | 'nested'         // a tool invoking a lower-level action
+  | 'remote-input'   // one tap or key from a paired phone's live screen mirror
   | 'demo';
 
 export interface ResourceTarget {
@@ -195,7 +202,9 @@ export type ReasonCode =
   | 'SESSION_EXPIRED'
   | 'RULE_NOT_ACTIVE'
   | 'RULE_SCOPE_VIOLATION'
-  | 'RULE_LIMIT_REACHED';
+  | 'RULE_LIMIT_REACHED'
+  | 'DATA_EXPOSURE'
+  | 'ALLOWED_BY_RULE';
 
 export interface PolicyDecision {
   decision: Decision;
@@ -260,6 +269,16 @@ export interface AuditRecord {
   rule?: string;
   /** The paired device a request came from or was confirmed on. */
   deviceId?: string;
+  /** 0–100, from gateway/exposure.ts. */
+  riskScore?: number;
+  /** What would be exposed: none, local, external (+secrets, +personal → destination). */
+  exposure?: string;
+  /** AUTO_APPROVED · AWAITING_USER · USER_APPROVED · DENIED · EXECUTED · VERIFIED · EXECUTION_FAILED · CANCELLED */
+  decisionSource?: string;
+  /** The application acted in, for screen actions. */
+  app?: string;
+  /** How a person's approval arrived: desktop, desktop+pin, phone+pin, voice. Never the PIN. */
+  approvedBy?: string;
   /** Hash chain: each record commits to the one before it. */
   prevHash: string;
   hash: string;

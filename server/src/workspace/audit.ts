@@ -38,10 +38,10 @@ export async function audit(input: AuditInput): Promise<void> {
   }
 }
 
-export async function readAudit(limit = 100) {
+export async function readAudit(limit = 100, onlyDeviceId?: string) {
   try {
     const rows = await db.raw.auditLog.findMany({
-      where: { workspaceId: WORKSPACE_ID },
+      where: { workspaceId: WORKSPACE_ID, ...(onlyDeviceId ? { deviceId: onlyDeviceId } : {}) },
       orderBy: { createdAt: 'desc' },
       take: Math.min(limit, 500),
     });

@@ -5,6 +5,8 @@ node_modules
 dist
 build
 server/dist
+.release-app/
+release/
 
 # Secrets and local state — NEVER commit these.
 # .seed is the master key material for keys.vault; committing either one
@@ -14,6 +16,9 @@ server/dist
 !.env.example
 server/.env
 server/.data/
+.data/
+**/desktop-session
+native/test_drawing.exe
 **/.seed
 **/*.vault
 
@@ -28,6 +33,7 @@ Thumbs.db
 .vscode/
 .idea/
 *.log
+.test-temp/
 image copy*.png
 
 # Sakhi launch film (video directory excluded)

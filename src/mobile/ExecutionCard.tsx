@@ -1,6 +1,7 @@
-import React from 'react';
+import React, { useState } from 'react';
 import { Check, X, AlertCircle } from 'lucide-react';
 import { connect, type RemoteAction } from '../connect/api';
+import { approveAsOwner } from './ownerApproval';
 
 /**
  * What the desktop is doing, right now.
@@ -23,12 +24,21 @@ export function ExecutionCard({ action, onDismiss }: { action: RemoteAction; onD
   const question = action.state === 'waiting_for_input' ? action.prompt : null;
 
   const image = typeof action.result?.image === 'string' ? (action.result.image as string) : null;
+  /* Why a yes was not taken: this phone may not approve, or the PIN was not entered. */
+  const [note, setNote] = useState<string | null>(null);
+  const [approving, setApproving] = useState(false);
+  const approve = async () => {
+    setApproving(true); setNote(null);
+    const r = await approveAsOwner(action);
+    if (!r.ok) setNote(r.message);
+    setApproving(false);
+  };
 
   return (
     <div className={`mb-exec ${done ? 'is-done' : ''} ${failed ? 'is-failed' : ''}`}>
       <div className="mb-exec-head">
         <span className="mb-exec-label">
-          {asking ? 'Needs your go-ahead' : question ? 'Quick question'
+          {asking ? 'Needs the owner\u2019s go-ahead' : question ? 'Quick question'
             : done ? (failed ? 'That did not work' : cancelled ? 'Cancelled' : 'Done')
             : 'Sakhi is working'}
         </span>
@@ -77,6 +87,9 @@ export function ExecutionCard({ action, onDismiss }: { action: RemoteAction; onD
       {failed && action.error ? (
         <p className="mb-exec-error"><AlertCircle size={13} strokeWidth={1.5} /> {action.error}</p>
       ) : null}
+      {asking && note ? (
+        <p className="mb-exec-error" role="alert"><AlertCircle size={13} strokeWidth={1.5} /> {note}</p>
+      ) : null}
 
       <div className="mb-exec-foot">
         <span className="mb-exec-src">
@@ -92,9 +105,10 @@ export function ExecutionCard({ action, onDismiss }: { action: RemoteAction; onD
             <button
               type="button"
               className="mb-exec-btn mb-exec-btn--primary"
-              onClick={() => connect.confirmAction(action.id, true)}
+              disabled={approving}
+              onClick={() => void approve()}
             >
-              <Check size={13} strokeWidth={2} /> Go ahead
+              <Check size={13} strokeWidth={2} /> Approve
             </button>
           </span>
         ) : !done ? (

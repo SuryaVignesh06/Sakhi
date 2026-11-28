@@ -714,7 +714,7 @@ class ToolRegistry {
           tool: name, duration: Date.now() - started, status: 'success',
           foreground: opensSomething(name, args),
         });
-        ticket.finish({ ok: true, note: said.note ?? 'Completed and verified.' });
+        ticket.finish({ ok: true, verified: true, note: said.note ?? 'Completed and verified.' });
         return JSON.stringify({
           ...(typeof payload === 'object' && payload ? payload : { result: payload }),
           verified: true,

@@ -1,4 +1,5 @@
 import type { ToolContext } from './registry.js';
+import { DestinationBlocked, guardedFetch } from '../security/netGuard.js';
 import { hub } from '../events/emitter.js';
 import crypto from 'node:crypto';
 import { briefFor, packageSummary, retrieve, runDeepResearch } from '../research/engine.js';
@@ -66,15 +67,15 @@ function titleOf(html: string): string {
 }
 
 async function fetchPage(url: string): Promise<{ title: string; text: string; url: string }> {
-  const r = await fetch(url, {
+  /* Checked where the connection is made, on every hop: see security/netGuard.ts. */
+  const r = await guardedFetch(url, {
     headers: { 'User-Agent': UA, Accept: 'text/html,application/xhtml+xml' },
-    redirect: 'follow',
     signal: AbortSignal.timeout(20_000),
   });
   if (!r.ok) throw new Error(`${url} returned ${r.status}`);
 
   const type = r.headers.get('content-type') ?? '';
-  const body = await r.text();
+  const body = r.text;
 
   // Plain text and JSON need no stripping and would be mangled by it.
   if (!/html/i.test(type)) {
@@ -334,7 +335,9 @@ export async function runResearch(args: ResearchArgs, ctx: ToolContext): Promise
       ctx.progress(40, `Reading ${url}…`);
       /* Plain fetch first; blocked (401/403), JavaScript-only and PDF pages
          go through the engine's reader fallback instead of failing. */
-      const page = await fetchPage(url).catch(async () => {
+      const page = await fetchPage(url).catch(async (e) => {
+        /* A refused destination is final: no second route to the same address. */
+        if (e instanceof DestinationBlocked) throw e;
         const doc = await retrieve(url, AbortSignal.any([ctx.signal, AbortSignal.timeout(15_000)]));
         return { url, title: doc.title || url, text: doc.text.slice(0, MAX_CHARS) };
       });

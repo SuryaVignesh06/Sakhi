@@ -1,0 +1,410 @@
+/* ═══════════════════════════════════════════════════════════════════════
+   SAKHI PIXEL FACE: Expressive Character Gestures
+   - Static outer shell (White in Dark Mode, Black in Light Mode)
+   - Dynamic inner shade with rich, expressive gestures per mood
+   - Eyes ONLY follow mouse cursor (not the body or shell)
+   - Thinking mood: eyes glance right-side up & left-side up + pixel question mark
+   - Light mode is vice versa: inside white, outside black, eyes black
+   ═══════════════════════════════════════════════════════════════════════ */
+
+/* Default / Dark Theme: Shell is White, Shade is Black, Eyes are White */
+.pixel-face {
+  --pixel-outside: #ffffff;
+  --pixel-inside: #0b0c10;
+  --pixel-eye: #ffffff;
+  --pixel-scan: rgba(255, 255, 255, 0.55);
+  --pixel-brow: rgba(255, 255, 255, 0.85);
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+  position: relative;
+}
+
+/* Light Theme: Vice versa — Shell is Black, Shade is White, Eyes are Black */
+:root[data-theme='light'] .pixel-face,
+[data-theme='light'] .pixel-face {
+  --pixel-outside: #121318;
+  --pixel-inside: #ffffff;
+  --pixel-eye: #121318;
+  --pixel-scan: rgba(18, 19, 24, 0.35);
+  --pixel-brow: rgba(18, 19, 24, 0.85);
+}
+
+/* Always dark on the floating desktop island pill, unless in light mode */
+.di-island .pixel-face,
+.isl-pill .pixel-face {
+  --pixel-outside: #ffffff !important;
+  --pixel-inside: #0b0c10 !important;
+  --pixel-eye: #ffffff !important;
+  --pixel-scan: rgba(255, 255, 255, 0.55) !important;
+  --pixel-brow: rgba(255, 255, 255, 0.85) !important;
+}
+
+.di-root.is-light .di-island .pixel-face,
+.di-root.is-light .isl-pill .pixel-face {
+  --pixel-outside: #171719 !important;
+  --pixel-inside: #fafafa !important;
+  --pixel-eye: #171719 !important;
+  --pixel-scan: rgba(23, 23, 25, 0.55) !important;
+  --pixel-brow: rgba(23, 23, 25, 0.85) !important;
+}
+
+.pixel-face svg {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  display: block;
+}
+
+/* ── 100% STATIC OUTER SHELL: Never moves, never scales, never translates ── */
+.pixel-shell {
+  fill: var(--pixel-outside);
+  transform: none !important;
+  animation: none !important;
+  pointer-events: none;
+}
+
+/* ── INNER SHADE & VISOR: Follows mood gestures (NOT the mouse cursor) ── */
+.pixel-shade {
+  fill: var(--pixel-inside);
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+/* ── MOUSE GAZE: Eyes ONLY follow the mouse cursor! ── */
+.pixel-face-gaze {
+  transform: translate(var(--gaze-x, 0px), var(--gaze-y, 0px));
+  will-change: transform;
+}
+
+.pixel-face:not(.is-tracking) .pixel-face-gaze {
+  transition: transform 240ms cubic-bezier(0.2, 0.8, 0.4, 1);
+}
+
+.pixel-eye {
+  fill: var(--pixel-eye);
+  transform-box: fill-box;
+  transform-origin: center;
+  transition: fill 180ms ease;
+}
+
+.pixel-scanline {
+  fill: var(--pixel-scan);
+  transform-box: fill-box;
+  transform-origin: center;
+  opacity: 0;
+  pointer-events: none;
+}
+
+.pixel-brow {
+  stroke: var(--pixel-brow);
+  stroke-width: 2.2;
+  stroke-linecap: round;
+  transform-box: fill-box;
+  transform-origin: center;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 180ms ease, transform 180ms ease;
+}
+
+/* ── PIXEL QUESTION MARK: Floats above visor when thinking ── */
+.pixel-qmark {
+  fill: var(--pixel-eye);
+  transform-box: fill-box;
+  transform-origin: center;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 200ms ease;
+}
+
+/* ── BASE BLINK (Idle) ── */
+.pixel-face.is-idle .pixel-shade {
+  animation: pixel-shade-idle 4.8s ease-in-out infinite;
+}
+.pixel-face.is-idle .pixel-eye {
+  animation: pixel-blink 5.6s ease-in-out infinite;
+}
+.pixel-face.is-idle .pixel-eye-right {
+  animation-delay: 120ms;
+}
+button:hover .pixel-face.is-idle .pixel-eye-left {
+  animation: pixel-wink 500ms ease-in-out;
+}
+
+/* ── THINKING GESTURE: Eyes look right up & left up, question mark pulses above ── */
+.pixel-face.is-thinking .pixel-shade {
+  animation: pixel-shade-think 4.6s ease-in-out infinite;
+}
+.pixel-face.is-thinking .pixel-qmark,
+.pixel-face.is-researching .pixel-qmark {
+  opacity: 1;
+}
+.pixel-face.is-thinking .pixel-qdot-1,
+.pixel-face.is-researching .pixel-qdot-1 {
+  animation: la-dot1-cycle 5s ease-in-out infinite;
+}
+.pixel-face.is-thinking .pixel-qdot-2,
+.pixel-face.is-researching .pixel-qdot-2 {
+  animation: la-dot2-cycle 5s ease-in-out infinite;
+}
+.pixel-face.is-thinking .pixel-q-body,
+.pixel-face.is-researching .pixel-q-body {
+  animation: la-qmark-cycle 5s cubic-bezier(0.34, 1.56, 0.64, 1) infinite;
+}
+.pixel-face.is-thinking .pixel-brows {
+  opacity: 1;
+}
+.pixel-face.is-thinking .pixel-brow-right {
+  opacity: 1;
+  animation: pixel-brow-think-r 3.6s ease-in-out infinite;
+}
+.pixel-face.is-thinking .pixel-brow-left {
+  opacity: 1;
+  animation: pixel-brow-think-l 3.6s ease-in-out infinite;
+}
+.pixel-face.is-thinking .pixel-eye {
+  animation: pixel-think-eyes-glance 3.6s ease-in-out infinite;
+}
+
+/* ── RESEARCHING GESTURE: Scanning sway, laser sweep beam, rapid saccades ── */
+.pixel-face.is-researching .pixel-shade {
+  animation: pixel-shade-research 3.2s ease-in-out infinite;
+}
+.pixel-face.is-researching .pixel-scanline {
+  opacity: 1;
+  animation: pixel-scan-beam 2.2s ease-in-out infinite;
+}
+.pixel-face.is-researching .pixel-eyes {
+  animation: pixel-scan-saccade 1.8s ease-in-out infinite;
+}
+.pixel-face.is-researching .pixel-eye {
+  animation: pixel-research-focus 3.2s ease-in-out infinite;
+}
+
+/* ── READING GESTURE: Forward lean, stepped reading across text rows ── */
+.pixel-face.is-reading .pixel-shade {
+  animation: pixel-shade-read 3s ease-in-out infinite;
+}
+.pixel-face.is-reading .pixel-eyes {
+  animation: pixel-read-rows 2.6s ease-in-out infinite;
+}
+.pixel-face.is-reading .pixel-eye {
+  animation: pixel-research-focus 2.6s ease-in-out infinite;
+}
+
+/* ── WORKING GESTURE: Energetic cadence bob, focused determined eyes ── */
+.pixel-face.is-working .pixel-shade {
+  animation: pixel-shade-work 1.8s ease-in-out infinite;
+}
+.pixel-face.is-working .pixel-eye-left {
+  animation: pixel-work-focus 1.8s ease-in-out infinite;
+}
+.pixel-face.is-working .pixel-eye-right {
+  animation: pixel-work-focus 1.8s ease-in-out 0.9s infinite;
+}
+
+/* ── WAITING GESTURE: Inquisitive patient head tilt, questioning brow ── */
+.pixel-face.is-waiting .pixel-shade {
+  animation: pixel-shade-wait 3.8s ease-in-out infinite;
+}
+.pixel-face.is-waiting .pixel-brow-right {
+  opacity: 1;
+  transform: translateY(-2px) rotate(6deg);
+}
+.pixel-face.is-waiting .pixel-eye {
+  animation: pixel-wait-eyes 3.8s ease-in-out infinite;
+}
+
+/* ── LISTENING GESTURE: Acoustic breathing expansion, alert wide eyes ── */
+.pixel-face.is-listening .pixel-shade {
+  animation: pixel-shade-listen 2.4s ease-in-out infinite;
+}
+.pixel-face.is-listening .pixel-eye {
+  animation: pixel-listen-eyes 2.4s ease-in-out infinite;
+}
+
+/* ── SPEAKING GESTURE: Vocal cadence bounce, expressive speech eyes ── */
+.pixel-face.is-speaking .pixel-shade {
+  animation: pixel-shade-speak 1.4s ease-in-out infinite;
+}
+.pixel-face.is-speaking .pixel-eye {
+  animation: pixel-talk-eyes 1.4s ease-in-out infinite;
+}
+
+/* ── HAPPY GESTURE: Joyful hop ── */
+.pixel-face.is-happy .pixel-shade {
+  animation: pixel-shade-happy 1.2s ease-in-out infinite;
+}
+.pixel-face.is-happy .pixel-eye {
+  animation: pixel-happy-eyes 1.2s ease-in-out infinite;
+}
+
+/* ═══════════════════════════════════════════════════════════════════════
+   KEYFRAMES: Smooth, Character-Rich Micro-Animations
+   ═══════════════════════════════════════════════════════════════════════ */
+
+/* ── Idle Breathing ── */
+@keyframes pixel-shade-idle {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-1.4px); }
+}
+
+@keyframes pixel-blink {
+  0%, 42%, 46%, 100% { transform: scaleY(1); }
+  44% { transform: scaleY(0.12); }
+}
+
+@keyframes pixel-wink {
+  0%, 100% { transform: scaleY(1); }
+  40%, 65% { transform: scaleY(0.15); }
+}
+
+/* ── Thinking Animations (Eyes glance right up, then left up + question mark) ── */
+@keyframes pixel-shade-think {
+  0%, 100% { transform: translateY(0) rotate(0deg); }
+  22%, 36% { transform: translateY(-3.5px) rotate(3deg) scale(0.97); }
+  58%, 72% { transform: translateY(-2px) rotate(-2deg) scale(0.96); }
+  86% { transform: translateY(-3px) rotate(1.5deg) scale(0.98); }
+}
+
+@keyframes pixel-qmark-bob {
+  0%, 100% { opacity: 0; transform: translateY(4px) scale(0.8); }
+  20%, 80% { opacity: 1; transform: translateY(-1px) scale(1.05); }
+}
+
+@keyframes pixel-think-eyes-glance {
+  0%, 100% { transform: translate(0, 0); }
+  18%, 38% { transform: translate(4px, -3.5px); } /* seeing right side up */
+  52%, 74% { transform: translate(-4px, -3.5px); } /* seeing left side up */
+  84%, 94% { transform: translate(3px, -2.5px); } /* glancing right again */
+}
+
+@keyframes pixel-brow-think-r {
+  0%, 100% { transform: translateY(0) rotate(0); }
+  25%, 75% { transform: translateY(-3.5px) rotate(10deg); }
+}
+
+@keyframes pixel-brow-think-l {
+  0%, 100% { transform: translateY(0) rotate(0); }
+  25%, 75% { transform: translateY(-0.8px) rotate(-6deg); }
+}
+
+/* ── Researching Animations ── */
+@keyframes pixel-shade-research {
+  0%, 100% { transform: translateX(0) translateY(0); }
+  25% { transform: translateX(-3.5px) translateY(-1.5px); }
+  50% { transform: translateX(3.5px) translateY(0.8px); }
+  75% { transform: translateX(-1.8px) translateY(-1px); }
+}
+
+@keyframes pixel-scan-beam {
+  0% { transform: translateY(0); opacity: 0; }
+  15% { opacity: 0.85; }
+  85% { opacity: 0.85; }
+  100% { transform: translateY(32px); opacity: 0; }
+}
+
+@keyframes pixel-scan-saccade {
+  0%, 100% { transform: translateX(-3px); }
+  25% { transform: translateX(3px); }
+  50% { transform: translateX(-2.5px); }
+  75% { transform: translateX(3.5px); }
+}
+
+@keyframes pixel-research-focus {
+  0%, 14%, 86%, 100% { transform: scaleY(1); }
+  24%, 74% { transform: scaleY(0.72); }
+  94% { transform: scaleY(0.15); }
+}
+
+/* ── Reading Animations ── */
+@keyframes pixel-shade-read {
+  0%, 100% { transform: translateY(0); }
+  35%, 75% { transform: translateY(1.8px) scale(0.98); }
+}
+
+@keyframes pixel-read-rows {
+  0%, 100% { transform: translate(-3.5px, -1px); }
+  25% { transform: translate(3.5px, -1px); }
+  30% { transform: translate(-3.5px, 2px); }
+  60% { transform: translate(3.5px, 2px); }
+  70% { transform: translate(-3.5px, 4px); }
+  90% { transform: translate(3px, 4px); }
+}
+
+/* ── Working Animations ── */
+@keyframes pixel-shade-work {
+  0%, 100% { transform: translateY(0) scaleY(1); }
+  25% { transform: translateY(-2.8px) scaleY(1.03); }
+  50% { transform: translateY(1.4px) scaleY(0.97); }
+  75% { transform: translateY(-1.8px) scaleY(1.02); }
+}
+
+@keyframes pixel-work-focus {
+  0%, 100% { transform: scaleY(0.85); }
+  50% { transform: scaleY(0.65) translateY(-0.8px); }
+}
+
+/* ── Waiting Animations ── */
+@keyframes pixel-shade-wait {
+  0%, 100% { transform: translateY(0) rotate(0deg); }
+  30%, 75% { transform: translateY(-2.8px) rotate(-4.5deg); }
+}
+
+@keyframes pixel-wait-eyes {
+  0%, 100% { transform: translateY(0) scaleY(1); }
+  30%, 75% { transform: translateY(-2px) scaleY(1.12); }
+}
+
+/* ── Listening Animations ── */
+@keyframes pixel-shade-listen {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.06) translateY(-1px); }
+}
+
+@keyframes pixel-listen-eyes {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.15); }
+}
+
+/* ── Speaking Animations ── */
+@keyframes pixel-shade-speak {
+  0%, 100% { transform: translateY(0) scaleY(0.98); }
+  35% { transform: translateY(-2.4px) scaleY(1.04); }
+  70% { transform: translateY(1px) scaleY(0.96); }
+}
+
+@keyframes pixel-talk-eyes {
+  0%, 100% { transform: scaleY(0.82); }
+  45% { transform: scaleY(1.16); }
+  75% { transform: scaleY(0.65); }
+}
+
+/* ── Happy Animations ── */
+@keyframes pixel-shade-happy {
+  0%, 100% { transform: translateY(0); }
+  40% { transform: translateY(-4.5px) scaleY(1.05); }
+  60% { transform: translateY(0.8px) scaleY(0.95); }
+}
+
+@keyframes pixel-happy-eyes {
+  0%, 100% { transform: scaleY(1); }
+  40%, 65% { transform: scaleY(0.4) translateY(-1px); }
+}
+
+/* ── Reduced Motion & Battery Saver ── */
+@media (prefers-reduced-motion: reduce) {
+  .pixel-face *,
+  button:hover .pixel-face.is-idle .pixel-eye-left {
+    animation: none !important;
+    transition: none !important;
+  }
+}
+
+:root[data-animations='off'] .pixel-face *,
+:root[data-animations='off'] button:hover .pixel-face.is-idle .pixel-eye-left {
+  animation: none !important;
+  transition: none !important;
+}

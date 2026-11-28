@@ -14,8 +14,8 @@ import { pixelThemeSwap } from './pixelThemeSwap';
  * it while the OS setting changes.
  */
 
-export type ThemePreference = 'light' | 'dark' | 'system';
-export type AppliedTheme = 'light' | 'dark';
+export type AppliedTheme = 'light' | 'dark' | 'glass';
+export type ThemePreference = AppliedTheme | 'system';
 
 const STORE = 'eva.theme.v1';
 
@@ -24,7 +24,7 @@ const systemTheme = (): AppliedTheme =>
 
 export function getPreference(): ThemePreference {
   const raw = localStorage.getItem(STORE);
-  return raw === 'dark' || raw === 'light' || raw === 'system' ? raw : 'dark';
+  return raw === 'dark' || raw === 'light' || raw === 'system' || raw === 'glass' ? raw : 'glass';
 }
 
 /**
@@ -40,8 +40,12 @@ export const resolveTheme = (p: ThemePreference): AppliedTheme =>
 /** The single writer of the attribute every themed rule keys off. */
 function paint(applied: AppliedTheme) {
   document.documentElement.dataset.theme = applied;
+  delete document.documentElement.dataset.nativeGlass;
+  Promise.resolve((window as any).sakhi?.setWindowTheme?.(applied)).then(result => {
+    if (document.documentElement.dataset.theme === applied && result?.nativeGlass) document.documentElement.dataset.nativeGlass = 'on';
+  }).catch(() => { /* Browser preview and older shells use the CSS material. */ });
   // Native controls — scrollbars, form widgets — follow this, not our CSS.
-  document.documentElement.style.colorScheme = applied;
+  document.documentElement.style.colorScheme = applied === 'glass' ? 'dark' : applied;
 }
 
 export function useTheme() {
@@ -58,8 +62,7 @@ export function useTheme() {
   useEffect(() => {
     const next = resolveTheme(preference);
     setApplied(next);
-    /* The first paint is instant; every switch after it is a pixel swap,
-       in either direction (see pixelThemeSwap). */
+    /* First paint is instant; later switches use an interruptible colour fade. */
     const current = document.documentElement.dataset.theme;
     if (firstPaint.current || current === next) paint(next);
     else pixelThemeSwap(next, () => paint(next));
@@ -86,11 +89,18 @@ export function useTheme() {
     return () => mq.removeEventListener('change', onChange);
   }, [preference]);
 
+  useEffect(() => {
+    const sync = (event: StorageEvent) => { if (event.key === STORE) setPreferenceState(getPreference()); };
+    window.addEventListener('storage', sync);
+    return () => window.removeEventListener('storage', sync);
+  }, []);
+
   const setPreference = useCallback((p: ThemePreference) => setPreferenceState(p), []);
 
   /** What the header button does: flip whatever is on screen right now. */
   const toggle = useCallback(() => {
-    setPreferenceState(resolveTheme(preference) === 'dark' ? 'light' : 'dark');
+    const theme = resolveTheme(preference);
+    setPreferenceState(theme === 'dark' ? 'light' : theme === 'light' ? 'glass' : 'dark');
   }, [preference]);
 
   return { preference, applied, setPreference, toggle };

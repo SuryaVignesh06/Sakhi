@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowUpRight, MessageSquare, Pause, Pencil, Play, Plus, Trash2, Wrench, X } from 'lucide-react';
-import { Orb } from './components/ui/orb';
+import { AgentOrb } from './components/ui/AgentOrb';
 import { ROSTER, type RosterAgent } from './agentRoster';
 import { PRESETS, colorOf, customAgentKey, pairFromHex, setAgentColor, useAgentColors, type OrbColors } from './agentColors';
 import {
@@ -10,6 +10,7 @@ import {
 import { SecurityMap, type MapAgent } from './security/SecurityMap';
 import { SecurityCenter } from './security/SecurityCenter';
 import { useTrust } from './security/trustApi';
+import { AgentActivity } from './security/ScreenMonitor';
 import './components/chat-extras/extras.css';
 import './AgentsView.css';
 
@@ -58,7 +59,7 @@ type Selected =
   | { kind: 'system'; agent: RosterAgent; rect: DOMRect }
   | { kind: 'custom'; agent: CustomAgent; rect: DOMRect };
 
-const CARD_W = 360;
+const CARD_W = 380;
 
 /**
  * Pick an agent's colour: ten presets and a free choice. The choice is used
@@ -160,7 +161,7 @@ function AgentCard({
     >
       <div className="ag-pop-head">
         <span className="ag-pop-orb" aria-hidden="true">
-          <Orb agentState="talking" colors={colors} className="ag-orb-canvas" />
+          <AgentOrb fill agentState="talking" colors={colors} />
         </span>
         <div className="ag-pop-titles">
           <h3>{title}</h3>
@@ -169,18 +170,12 @@ function AgentCard({
         <button type="button" className="ag-pop-x" onClick={onClose} aria-label="Close"><X size={15} /></button>
       </div>
 
+      <div className="ag-pop-label">What it does</div>
       <p className="ag-pop-desc">{system ? system.description : custom!.instructions}</p>
-
-      <div className="ag-pop-label">Colour</div>
-      <ColorPicker
-        value={colors}
-        onPick={(c) => setAgentColor(colorKey, c)}
-        onReset={overrides[colorKey] ? () => setAgentColor(colorKey, null) : undefined}
-      />
 
       {system && (
         <>
-          <div className="ag-pop-label">Good at</div>
+          <div className="ag-pop-label">Abilities</div>
           <div className="ag-pop-tags">
             {system.capabilities.map((c) => <span key={c} className="ag-pop-tag">{c}</span>)}
           </div>
@@ -200,6 +195,13 @@ function AgentCard({
           )}
         </>
       )}
+
+      <div className="ag-pop-label">Colour</div>
+      <ColorPicker
+        value={colors}
+        onPick={(c) => setAgentColor(colorKey, c)}
+        onReset={overrides[colorKey] ? () => setAgentColor(colorKey, null) : undefined}
+      />
 
       <div className="ag-pop-foot">
         {custom && (
@@ -242,7 +244,9 @@ export default function AgentsView({ onTry, onOpenLogs }: { onTry: (name: string
 
   const refresh = useCallback(async () => {
     try {
-      setAgents(await listCustomAgents());
+      const next = await listCustomAgents();
+      /* Unchanged on most polls: keep the same array so nothing re-lays out. */
+      setAgents((cur) => (JSON.stringify(cur) === JSON.stringify(next) ? cur : next));
       setError(null);
     } catch (e) {
       setError((e as Error).message);
@@ -252,6 +256,16 @@ export default function AgentsView({ onTry, onOpenLogs }: { onTry: (name: string
   }, []);
 
   useEffect(() => { void refresh(); }, [refresh]);
+  /* An agent made anywhere — this page, Settings, a phone, a chat — joins the
+     Security map without a reload: re-read when one is saved through the app,
+     when the window comes back, and every few seconds while it is shown. */
+  useEffect(() => {
+    const again = () => { if (!document.hidden) void refresh(); };
+    const t = setInterval(again, 10_000);
+    window.addEventListener('focus', again);
+    window.addEventListener('sakhi:agents-changed', again);
+    return () => { clearInterval(t); window.removeEventListener('focus', again); window.removeEventListener('sakhi:agents-changed', again); };
+  }, [refresh]);
   useEffect(() => { if (draft) nameRef.current?.focus(); }, [draft?.id, Boolean(draft)]);
 
   const save = async () => {
@@ -295,7 +309,7 @@ export default function AgentsView({ onTry, onOpenLogs }: { onTry: (name: string
       onPick: (rect: DOMRect) => setSelected((cur) => (cur?.kind === 'system' && cur.agent.name === sa.name ? null : { kind: 'system', agent: sa, rect })),
     })),
     ...agents.map((a) => ({
-      key: `custom:${a.id}`, title: a.name, colors: colorOf(customAgentKey(a.name), overrides, a.name), paused: a.status === 'paused',
+      key: `custom:${a.id}`, title: a.name, colors: colorOf(customAgentKey(a.name), overrides, a.name), paused: a.status === 'paused', custom: true,
       onPick: (rect: DOMRect) => setSelected((cur) => (cur?.kind === 'custom' && cur.agent.id === a.id ? null : { kind: 'custom', agent: a, rect })),
     })),
   ];
@@ -359,7 +373,7 @@ export default function AgentsView({ onTry, onOpenLogs }: { onTry: (name: string
         <section className="ag-editor sk-glass" aria-label={draft.id ? 'Edit agent' : 'New agent'}>
           <div className="ag-editor-row">
             <span className="ag-editor-orb" aria-hidden="true">
-              <Orb agentState="thinking" colors={draftColor ?? colorOf(customAgentKey(draft.name || 'agent'), overrides, draft.name || 'agent')} className="ag-orb-canvas" />
+              <AgentOrb fill agentState="thinking" colors={draftColor ?? colorOf(customAgentKey(draft.name || 'agent'), overrides, draft.name || 'agent')} />
             </span>
             <input
               ref={nameRef}
@@ -426,10 +440,14 @@ export default function AgentsView({ onTry, onOpenLogs }: { onTry: (name: string
                     onClick={(e) => pick(e, on ? null : { kind: 'system', agent: sa, rect: null as unknown as DOMRect })}
                   >
                     <span className="ag-tile-orb" aria-hidden="true">
-                      <Orb agentState={on ? 'talking' : null} colors={colorOf(sa.name, overrides)} className="ag-orb-canvas" />
+                      <AgentOrb fill still={!on} agentState={on ? 'talking' : null} colors={colorOf(sa.name, overrides)} />
                     </span>
                     <span className="ag-tile-name">{sa.title}</span>
                     <span className="ag-tile-role">{sa.role}</span>
+                    <span className="ag-tile-caps">
+                      {sa.capabilities.slice(0, 3).map((c) => <i key={c}>{c}</i>)}
+                    </span>
+                    <span className="ag-tile-more">{on ? 'Showing what it does' : 'See what it does'} <ArrowUpRight size={12} /></span>
                   </button>
                 </li>
               );
@@ -468,10 +486,12 @@ export default function AgentsView({ onTry, onOpenLogs }: { onTry: (name: string
                       onClick={(e) => pick(e, on ? null : { kind: 'custom', agent: a, rect: null as unknown as DOMRect })}
                     >
                       <span className="ag-tile-orb" aria-hidden="true">
-                        <Orb agentState={on ? 'talking' : null} colors={colorOf(customAgentKey(a.name), overrides, a.name)} className="ag-orb-canvas" />
+                        <AgentOrb fill still={!on} agentState={on ? 'talking' : null} colors={colorOf(customAgentKey(a.name), overrides, a.name)} />
                       </span>
                       <span className="ag-tile-name">{a.name}</span>
                       <span className="ag-tile-role">{a.status === 'paused' ? 'Paused' : a.instructions}</span>
+                      <span className="ag-tile-caps"><i>Your agent</i><i>Every tool</i></span>
+                      <span className="ag-tile-more">{on ? 'Showing what it does' : 'See what it does'} <ArrowUpRight size={12} /></span>
                     </button>
                   </li>
                 );
@@ -481,6 +501,7 @@ export default function AgentsView({ onTry, onOpenLogs }: { onTry: (name: string
         </div>
       )}
 
+      <AgentActivity onOpenLogs={onOpenLogs} />
       {securityOpen && (
         <SecurityCenter
           onClose={() => setSecurityOpen(false)}
@@ -504,3 +525,4 @@ export default function AgentsView({ onTry, onOpenLogs }: { onTry: (name: string
     </div>
   );
 }
+

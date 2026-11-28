@@ -45,7 +45,10 @@ export class NoInputHelper extends Error {
      B L|R d|u        press or release a button (dragging)
      K vks mods       press vk codes (comma list) with modifiers held ("-" = none)
      T base64         type UTF-8 text as Unicode keystrokes (\n = Enter)
-     F                what has keyboard focus: {"editable","password","name","type"} */
+     F                what has keyboard focus: {"editable","password","name","type"}
+     I p | I f | I x y  what is under the pointer, has focus, or is at a pixel:
+                      {"ok","name","type","window","process","modal","context"}.
+                      Read-only — it describes a control, it never presses one. */
 const SOURCE = String.raw`using System;
 using System.Text;
 using System.Threading;
@@ -177,6 +180,8 @@ ${FULL_SPEED_CS}
   [StructLayout(LayoutKind.Sequential)] struct GUITHREADINFO { public int cbSize; public int flags; public IntPtr hwndActive, hwndFocus, hwndCapture, hwndMenuOwner, hwndMoveSize, hwndCaret; public RECT rcCaret; }
   [DllImport("user32.dll", SetLastError = true)] static extern uint SendInput(uint n, INPUT[] inputs, int size);
   [DllImport("user32.dll")] static extern bool GetGUIThreadInfo(uint tid, ref GUITHREADINFO info);
+  [StructLayout(LayoutKind.Sequential)] struct CURSORPOINT { public int X; public int Y; }
+  [DllImport("user32.dll")] static extern bool GetCursorPos(out CURSORPOINT p);
 
   const uint MOVE = 0x0001, ABS = 0x8000, LDOWN = 0x0002, LUP = 0x0004, RDOWN = 0x0008, RUP = 0x0010, WHEEL = 0x0800, HWHEEL = 0x1000;
   const uint KUP = 0x0002, UNI = 0x0004, EXT = 0x0001;
@@ -277,6 +282,103 @@ ${FULL_SPEED_CS}
     return found + ",\"caret\":" + (caret ? "true" : "false") + "}";
   }
 
+  static bool Pressable(ControlType t) {
+    return t == ControlType.Button || t == ControlType.SplitButton || t == ControlType.Hyperlink || t == ControlType.MenuItem
+      || t == ControlType.CheckBox || t == ControlType.RadioButton || t == ControlType.TabItem || t == ControlType.ListItem || t == ControlType.TreeItem;
+  }
+  /* Names of the text-bearing things under a node, a bounded walk: enough to
+     read a dialog, never a whole application. */
+  static void Words(AutomationElement node, StringBuilder into, ref int visited, int depth) {
+    if (node == null || visited > 90 || depth > 6 || into.Length > 700) return;
+    visited++;
+    try {
+      var t = node.Current.ControlType;
+      if (t == ControlType.Text || t == ControlType.Document || t == ControlType.Hyperlink || t == ControlType.Button
+          || t == ControlType.CheckBox || t == ControlType.Window || t == ControlType.TitleBar || t == ControlType.Group || t == ControlType.Pane) {
+        string n = node.Current.Name ?? "";
+        if (n.Length > 300) n = n.Substring(0, 300);
+        if (n.Length > 0 && into.ToString().IndexOf(n, StringComparison.Ordinal) < 0) { into.Append(n); into.Append(" | "); }
+      }
+      var child = TreeWalker.ControlViewWalker.GetFirstChild(node);
+      while (child != null && visited <= 90 && into.Length <= 700) {
+        Words(child, into, ref visited, depth + 1);
+        child = TreeWalker.ControlViewWalker.GetNextSibling(child);
+      }
+    } catch { }
+  }
+  /* What a click here, or a key press now, would land on: the control's own
+     name and kind, the window and program it belongs to, and the words around
+     it. The server judges the press from this; nothing here sends input. */
+  static string Inspect(string[] a) {
+    string found = null;
+    var t = new Thread(() => {
+      try {
+        AutomationElement el;
+        if (a.Length > 1 && a[1] == "f") el = AutomationElement.FocusedElement;
+        else {
+          int x, y;
+          if (a.Length > 2) { x = int.Parse(a[1]); y = int.Parse(a[2]); }
+          else { CURSORPOINT p; GetCursorPos(out p); x = p.X; y = p.Y; }
+          el = AutomationElement.FromPoint(new System.Windows.Point(x, y));
+        }
+        if (el == null) return;
+        var walker = TreeWalker.ControlViewWalker;
+        /* A click on the words inside a button lands on the words: name the button. */
+        var cur = el;
+        for (int i = 0; i < 4 && cur != null; i++) {
+          if (Pressable(cur.Current.ControlType)) { el = cur; break; }
+          cur = walker.GetParent(cur);
+        }
+        string name = el.Current.Name ?? "";
+        if (name.Length > 120) name = name.Substring(0, 120);
+        string type = el.Current.ControlType.ProgrammaticName.Replace("ControlType.", "");
+        string process = "";
+        try { process = System.Diagnostics.Process.GetProcessById(el.Current.ProcessId).ProcessName; } catch { }
+        string window = ""; bool modal = false;
+        AutomationElement nearest = null; var up = el;
+        for (int i = 0; i < 40 && up != null; i++) {
+          if (up.Current.ControlType == ControlType.Window) {
+            if (nearest == null) nearest = up;
+            string title = up.Current.Name ?? "";
+            if (title.Length > 0) window = title;
+          }
+          var parent = walker.GetParent(up);
+          if (parent == null || parent == AutomationElement.RootElement) break;
+          up = parent;
+        }
+        if (nearest != null) {
+          string title = nearest.Current.Name ?? "";
+          if (title.Length > 0) window = title;
+          object wp;
+          if (nearest.TryGetCurrentPattern(WindowPattern.Pattern, out wp)) modal = ((WindowPattern)wp).Current.IsModal;
+        }
+        if (window.Length > 120) window = window.Substring(0, 120);
+        string head = "{\"ok\":true,\"name\":\"" + Esc(name) + "\",\"type\":\"" + Esc(type) + "\",\"window\":\"" + Esc(window)
+          + "\",\"process\":\"" + Esc(process) + "\",\"modal\":" + (modal ? "true" : "false");
+        found = head + ",\"context\":\"\"}";
+        /* The words around it: widen from its parent until there is something to read. */
+        var words = new StringBuilder();
+        var scope = el;
+        for (int level = 0; level < 5 && words.Length < 120; level++) {
+          var parent = walker.GetParent(scope);
+          if (parent == null || parent == AutomationElement.RootElement) break;
+          scope = parent;
+          words.Length = 0;
+          int visited = 0;
+          Words(scope, words, ref visited, 0);
+        }
+        string context = words.ToString();
+        if (context.Length > 700) context = context.Substring(0, 700);
+        found = head + ",\"context\":\"" + Esc(context) + "\"}";
+      } catch { }
+    });
+    t.IsBackground = true;
+    t.SetApartmentState(ApartmentState.MTA);
+    t.Start();
+    t.Join(1200);
+    return found ?? "{\"ok\":false}";
+  }
+
   static int[] Ints(string s) {
     if (string.IsNullOrEmpty(s) || s == "-") return new int[0];
     var parts = s.Split(',');
@@ -287,6 +389,8 @@ ${FULL_SPEED_CS}
 
   static int Main() {
     FullSpeed();
+    /* Control names are not always ASCII; say them as what they are. */
+    try { Console.OutputEncoding = new UTF8Encoding(false); } catch { }
     var stdin = Console.In;
     var stdout = Console.Out;
     string line;
@@ -304,6 +408,7 @@ ${FULL_SPEED_CS}
           case "K": Combo(Ints(p[1]), p.Length > 2 ? Ints(p[2]) : new int[0]); break;
           case "T": Type(Encoding.UTF8.GetString(Convert.FromBase64String(p.Length > 1 ? p[1] : ""))); break;
           case "F": reply = Focus(); break;
+          case "I": reply = Inspect(p); break;
           case "P": reply = "pong"; break;
           case "D": reply = "ducked " + Duck.Down(p.Length > 1 ? float.Parse(p[1], System.Globalization.CultureInfo.InvariantCulture) : 0.2f); break;
           case "R": reply = "restored " + Duck.Up(); break;

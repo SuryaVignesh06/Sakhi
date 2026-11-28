@@ -1,0 +1,182 @@
+/* src/widget/device-connect.css — Section 6.8 & REF-B AirPods Connected Card (420x200, r36) */
+
+.device-card-stage {
+  position: relative;
+  width: 100%;
+  height: 100%;
+  border-radius: inherit;
+  background: transparent;
+  color: #ffffff;
+  font-family: var(--font-display);
+  padding: 14px 20px 16px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  overflow: hidden;
+  user-select: none;
+}
+
+.dc-ambient-glow {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  background: radial-gradient(75% 75% at 50% 62%, var(--dc-glow, rgba(52, 199, 89, 0.12)), transparent 74%);
+  z-index: 0;
+}
+
+.dc-close-btn {
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  z-index: 4;
+  width: 34px;
+  height: 34px;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  color: rgba(255, 255, 255, 0.84);
+  background: var(--lg-btn-bg);
+  backdrop-filter: var(--lg-pill-blur);
+  -webkit-backdrop-filter: var(--lg-pill-blur);
+  box-shadow: var(--lg-inner-shadow);
+  cursor: pointer;
+}
+
+.dc-close-btn:hover {
+  background: var(--lg-btn-hover-bg);
+  color: #ffffff;
+}
+
+/* Centered Header: Name + Green Connected (no caps, no mono) */
+.dc-header {
+  position: relative;
+  z-index: 2;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  max-width: 300px;
+}
+
+.dc-device-name {
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.2;
+  color: #ffffff;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 290px;
+}
+
+.dc-status-line {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #34C759;
+  line-height: 1.15;
+}
+
+/* REF-B Body: Two symmetrical 150-deg arc gauges around buds + centre hero % */
+.dc-buds-stage {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  flex: 1;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 104px minmax(0, 1fr);
+  align-items: center;
+  gap: 4px;
+}
+
+.dc-bud-unit {
+  position: relative;
+  height: 124px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+}
+
+.dc-arc-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+
+.dc-bud-art {
+  position: relative;
+  z-index: 2;
+  width: 56px;
+  height: 74px;
+  filter: drop-shadow(0 6px 14px rgba(0, 0, 0, 0.65));
+}
+
+.dc-bud-art.is-right {
+  transform: scaleX(-1);
+}
+
+.dc-side-pill {
+  position: relative;
+  z-index: 3;
+  margin-top: 2px;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.12);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #ffffff;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Center Hero Percentage + Battery Glyph + "Case" / "battery" */
+.dc-center-hero {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  gap: 2px;
+}
+
+.dc-hero-pct {
+  font-size: 34px;
+  font-weight: 600;
+  line-height: 1;
+  letter-spacing: -0.02em;
+  color: #ffffff;
+  font-variant-numeric: tabular-nums;
+}
+
+.dc-hero-sub {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 12px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.68);
+}
+
+/* Single Headphone / Speaker branch */
+.dc-single-stage {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 24px;
+}
+
+.dc-single-gauge {
+  position: relative;
+  width: 122px;
+  height: 122px;
+  display: grid;
+  place-items: center;
+}

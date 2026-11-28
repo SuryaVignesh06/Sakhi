@@ -1,16 +1,9 @@
-import { execFile } from 'node:child_process';
-import { promisify } from 'node:util';
-import { mkdtemp, writeFile, rm } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
-import { join, dirname, basename } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { existsSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import sharp from 'sharp';
 import { pixelChoices, pixelFields, unlabeledOutlines, type OcrLine } from './pixelControls.js';
 import { imageBoundsToScreen } from './coordinates.js';
+import { ocr as ocrWorker } from '../remote/ocr.js';
 import type { FormSnapshot, FormControl } from '../tools/screenTask.js';
-const exec = promisify(execFile);
 
 /** Local application-owned OCR and standard-choice geometry. No model,
  * network call or synthetic input. Unsupported widgets retain vision fallback. */
@@ -19,20 +12,15 @@ export async function applicationPerception(snapshot: FormSnapshot, signal: Abor
   if (process.platform !== 'win32' || !image?.data || !image.bounds || !image.width || !image.height) return undefined;
   const bytes = Buffer.from(image.data, 'base64');
   if (!(bytes[0] === 0x89 && bytes[1] === 0x50 || bytes[0] === 0xff && bytes[1] === 0xd8)) return undefined;
-  const script = [new URL('../tools/formOcr.ps1', import.meta.url), new URL('../../src/tools/formOcr.ps1', import.meta.url)].map(url => fileURLToPath(url)).find(existsSync);
-  if (!script) return undefined;
-  let folder: string | undefined;
   try {
     signal.throwIfAborted();
     const decoded = await sharp(bytes).removeAlpha().raw().toBuffer({ resolveWithObject: true });
     if (decoded.info.width !== image.width || decoded.info.height !== image.height) return undefined;
-    folder = await mkdtemp(join(tmpdir(), 'sakhi-form-ocr-'));
-    const path = join(folder, 'frame.png'); await writeFile(path, await sharp(bytes).png().toBuffer());
-    const ocr = async () => {
-      const { stdout } = await exec('powershell.exe', ['-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'Bypass', '-File', script, path],
-        { signal, windowsHide: true, timeout: 12_000, maxBuffer: 2 * 1024 * 1024 });
-      const result = JSON.parse(stdout.trim());
-      return result.ok && Array.isArray(result.lines) ? result.lines as OcrLine[] : undefined;
+    /* The kept-running reader (remote/ocr.ts): the same Windows OCR, without
+       starting PowerShell for every picture. */
+    const ocr = async (buffer: Buffer = bytes) => {
+      signal.throwIfAborted();
+      return (await ocrWorker.read(buffer, buffer[0] === 0x89 ? 'png' : 'jpg')) ?? undefined;
     };
     let lines = await ocr(); if (!lines) return undefined;
     const detect = () => [...pixelChoices(decoded.data, image.width!, image.height!, decoded.info.channels, lines!),
@@ -54,8 +42,7 @@ export async function applicationPerception(snapshot: FormSnapshot, signal: Abor
         composites.push({ input: Buffer.from('<svg width="120" height="70"><rect width="120" height="70" fill="white"/><text x="5" y="40" font-size="28" font-family="Arial" fill="black">Choice</text></svg>'), left: 0, top: i * 90 + 8 });
       }
       if (regions.length) {
-        await writeFile(path, await sharp({ create: { width: 360, height: regions.length * 90, channels: 3, background: 'white' } }).composite(composites).png().toBuffer());
-        const labels = await ocr();
+        const labels = await ocr(await sharp({ create: { width: 360, height: regions.length * 90, channels: 3, background: 'white' } }).composite(composites).png().toBuffer());
         if (labels) for (const label of labels) {
           const words = label.words.filter(w => w.x >= 130).map(w => {
             const row = Math.floor(w.y / 90), r = regions[row];
@@ -76,5 +63,4 @@ export async function applicationPerception(snapshot: FormSnapshot, signal: Abor
     if (new Set(controls.map(c => c.id)).size !== controls.length) return { controls: [], text: lines.map(line => line.text).join('\n') };
     return { controls, text: lines.map(line => line.text).join('\n'), lines };
   } catch { signal.throwIfAborted(); return undefined; }
-  finally { if (folder && dirname(folder) === tmpdir() && basename(folder).startsWith('sakhi-form-ocr-')) await rm(folder, { recursive: true, force: true }); }
 }

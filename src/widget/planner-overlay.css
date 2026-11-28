@@ -1,0 +1,1424 @@
+/* src/widget/planner-overlay.css — Full-Screen Matte Glass Calendar & To-Do Page (Outside Widget Space) */
+
+.planner-screen-overlay {
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
+  z-index: 80;
+  display: flex;
+  flex-direction: column;
+  padding: 24px 36px 28px;
+  color: #ffffff;
+  font-family: var(--font-display);
+  background: #030407;
+  overflow: hidden;
+  user-select: none;
+  pointer-events: auto;
+  isolation: isolate;
+}
+
+.planner-screen-overlay[hidden] {
+  display: none !important;
+}
+
+/* ── Bottom-Rising Eased OKLab Gradient (Top Edge Stays Pure Dark) ── */
+.planner-bottom-gradient {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 0;
+  background:
+    radial-gradient(96% 54% at 50% 106%,
+      color-mix(in oklab, var(--planner-accent, #10b981) 46%, transparent) 0%,
+      color-mix(in oklab, var(--planner-accent, #10b981) 24%, transparent) 38%,
+      color-mix(in oklab, var(--planner-accent, #10b981) 8%, transparent) 66%,
+      transparent 88%),
+    radial-gradient(58% 48% at 16% 104%,
+      color-mix(in oklab, var(--planner-accent-2, #0ea5e9) 34%, transparent) 0%,
+      color-mix(in oklab, var(--planner-accent-2, #0ea5e9) 12%, transparent) 48%,
+      transparent 80%),
+    radial-gradient(62% 50% at 84% 104%,
+      color-mix(in oklab, var(--planner-accent, #10b981) 36%, transparent) 0%,
+      color-mix(in oklab, var(--planner-accent, #10b981) 14%, transparent) 46%,
+      transparent 80%),
+    linear-gradient(0deg in oklab,
+      color-mix(in oklab, var(--planner-accent, #10b981) 24%, #030407) 0%,
+      color-mix(in oklab, var(--planner-accent, #10b981) 12%, #030407) 18%,
+      color-mix(in oklab, var(--planner-accent, #10b981) 4%, #030407) 36%,
+      #030407 58%,
+      #020305 100%);
+}
+
+/* Static micro-noise layer to eliminate Mach banding on dark gradients */
+.planner-noise-overlay {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 1;
+  opacity: 0.42;
+  background-image: var(--glass-noise);
+  background-repeat: repeat;
+}
+
+/* ── Matte Finish Glass Cards (Velvety Satin Frost, Soft Rim, Zero Glossy Glare) ── */
+.matte-glass-card {
+  position: relative;
+  isolation: isolate;
+  border-radius: 24px;
+  background:
+    linear-gradient(180deg, rgba(255, 255, 255, 0.045) 0%, rgba(255, 255, 255, 0.012) 45%, rgba(0, 0, 0, 0.14) 100%),
+    linear-gradient(175deg, rgba(26, 28, 36, 0.78) 0%, rgba(15, 17, 23, 0.86) 58%, rgba(11, 13, 18, 0.92) 100%);
+  -webkit-backdrop-filter: blur(44px) saturate(126%) brightness(0.95);
+          backdrop-filter: blur(44px) saturate(126%) brightness(0.95);
+  box-shadow:
+    0 0 0 1px rgba(0, 0, 0, 0.36),
+    inset 0 1px 0 rgba(255, 255, 255, 0.14),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.42),
+    0 24px 60px rgba(0, 0, 0, 0.56);
+  overflow: hidden;
+}
+
+/* Etched 1px matte hairline rim */
+.matte-glass-card::before {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  padding: 1px;
+  pointer-events: none;
+  background: linear-gradient(
+    165deg,
+    rgba(255, 255, 255, 0.22) 0%,
+    rgba(255, 255, 255, 0.06) 35%,
+    rgba(255, 255, 255, 0.03) 68%,
+    rgba(255, 255, 255, 0.11) 100%
+  );
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor;
+          mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+          mask-composite: exclude;
+}
+
+/* Fine etched satin micro-grain for physical matte-glass feel */
+.matte-glass-card::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: -2;
+  border-radius: inherit;
+  pointer-events: none;
+  opacity: 0.36;
+  background-image: var(--glass-noise);
+  background-repeat: repeat;
+}
+
+/* Bottom-up inner glow inside hero cards (strictly from bottom) */
+.planner-card-bottom-wash {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 56%;
+  pointer-events: none;
+  z-index: 0;
+  background:
+    radial-gradient(85% 90% at 50% 108%,
+      color-mix(in oklab, var(--planner-accent, #10b981) 22%, transparent) 0%,
+      color-mix(in oklab, var(--planner-accent, #10b981) 8%, transparent) 46%,
+      transparent 82%),
+    linear-gradient(0deg in oklab,
+      color-mix(in oklab, var(--planner-accent, #10b981) 14%, transparent) 0%,
+      transparent 75%);
+}
+
+.matte-glass-inset {
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.075);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  -webkit-backdrop-filter: none !important;
+          backdrop-filter: none !important;
+}
+
+/* ── Main Centered Workspace Container ── */
+.planner-shell {
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  max-width: 1320px;
+  height: 100%;
+  min-height: 0;
+  margin: 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+/* ── Top Header Bar ── */
+.planner-topbar {
+  height: 52px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.planner-topbar-left {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.planner-pill-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  height: 38px;
+  padding: 0 15px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 6px 18px rgba(0, 0, 0, 0.35);
+  color: rgba(255, 255, 255, 0.92);
+  font-family: var(--font-display);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 140ms ease, transform 140ms cubic-bezier(0.22, 1, 0.36, 1), border-color 140ms ease;
+}
+
+.planner-pill-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 255, 255, 0.22);
+  transform: translateY(-1px);
+}
+
+.planner-pill-btn:active {
+  transform: scale(0.97);
+}
+
+.planner-pill-btn.is-primary {
+  background: #ffffff;
+  color: #07080b;
+  border-color: transparent;
+  box-shadow: inset 0 1px 0 #ffffff, 0 8px 24px rgba(0, 0, 0, 0.45);
+}
+
+.planner-pill-btn.is-primary:hover {
+  background: #eef2f6;
+}
+
+.planner-circle-btn {
+  width: 38px;
+  height: 38px;
+  padding: 0;
+  border-radius: 50%;
+}
+
+.planner-heading-block {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+}
+
+.planner-main-title {
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.025em;
+  color: #ffffff;
+  white-space: nowrap;
+}
+
+.planner-main-sub {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.48);
+  white-space: nowrap;
+}
+
+.planner-search-wrap {
+  position: relative;
+  flex: 0 1 360px;
+  min-width: 180px;
+  height: 38px;
+  border-radius: 999px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 14px;
+  background: rgba(255, 255, 255, 0.055);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  transition: border-color 150ms ease, background 150ms ease;
+}
+
+.planner-search-wrap:focus-within {
+  background: rgba(255, 255, 255, 0.085);
+  border-color: rgba(255, 255, 255, 0.24);
+}
+
+.planner-search-ico {
+  color: rgba(255, 255, 255, 0.46);
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.planner-search-input {
+  flex: 1;
+  min-width: 0;
+  color: #ffffff;
+  font-size: 13px;
+  font-family: var(--font-display);
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.planner-search-input::placeholder {
+  color: rgba(255, 255, 255, 0.42);
+}
+
+.planner-kbd-hint {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: rgba(255, 255, 255, 0.42);
+  padding: 2px 6px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.planner-search-clear {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  color: rgba(255, 255, 255, 0.6);
+  background: rgba(255, 255, 255, 0.08);
+  cursor: pointer;
+}
+
+.planner-topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-shrink: 0;
+}
+
+.planner-ring-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  height: 38px;
+  padding: 0 13px 0 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.86);
+}
+
+.planner-ring-svg {
+  width: 22px;
+  height: 22px;
+  transform: rotate(-90deg);
+}
+
+.planner-ring-bg {
+  fill: none;
+  stroke: rgba(255, 255, 255, 0.14);
+  stroke-width: 2.5;
+}
+
+.planner-ring-fg {
+  fill: none;
+  stroke: var(--planner-accent, #10b981);
+  stroke-width: 2.5;
+  stroke-linecap: round;
+  transition: stroke-dashoffset 280ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* ── Main Split Grid ── */
+.planner-workspace-grid {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: 356px minmax(0, 1fr);
+  gap: 20px;
+}
+
+/* ── Left Column (Calendar + Smart Views) ── */
+.planner-left-col {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  min-height: 0;
+  overflow-y: auto;
+  scrollbar-width: none;
+}
+
+.planner-left-col::-webkit-scrollbar {
+  display: none;
+}
+
+.planner-cal-card {
+  padding: 18px 18px 16px;
+  flex-shrink: 0;
+}
+
+.planner-cal-nav {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 14px;
+}
+
+.planner-cal-month-title {
+  font-size: 15.5px;
+  font-weight: 700;
+  letter-spacing: -0.015em;
+  color: #ffffff;
+}
+
+.planner-nav-circle {
+  width: 34px;
+  height: 34px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  color: rgba(255, 255, 255, 0.8);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  transition: background 130ms ease, color 130ms ease;
+}
+
+.planner-nav-circle:hover {
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+}
+
+.planner-weekdays {
+  position: relative;
+  z-index: 2;
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  text-align: center;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.42);
+  margin-bottom: 8px;
+}
+
+.planner-days-grid {
+  position: relative;
+  z-index: 2;
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+  justify-items: center;
+}
+
+.planner-day-cell {
+  position: relative;
+  width: 40px;
+  height: 40px;
+  padding-bottom: 4px;
+  border-radius: 12px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  font-size: 13.5px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.84);
+  cursor: pointer;
+  transition: background 130ms ease, transform 120ms ease, color 130ms ease;
+}
+
+.planner-day-cell:hover {
+  background: rgba(255, 255, 255, 0.09);
+}
+
+.planner-day-cell.is-dim {
+  color: rgba(255, 255, 255, 0.24);
+}
+
+.planner-day-cell.is-today {
+  background: rgba(16, 185, 129, 0.18);
+  border: 1px solid rgba(52, 211, 153, 0.36);
+  color: #6ee7b7;
+  font-weight: 700;
+}
+
+.planner-day-cell.is-selected {
+  background: #ffffff;
+  color: #07080b;
+  font-weight: 700;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.4);
+}
+
+.planner-day-cell.is-today.is-selected {
+  background: linear-gradient(155deg, #34d399, #10b981);
+  color: #03150c;
+  border-color: transparent;
+}
+
+.planner-day-dots {
+  position: absolute;
+  bottom: 4px;
+  display: flex;
+  align-items: center;
+  gap: 2.5px;
+}
+
+.planner-day-dots i {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+}
+
+.planner-day-cell.is-selected .planner-day-dots i {
+  background: rgba(0, 0, 0, 0.65) !important;
+}
+
+/* ── Smart Views & Tags Card ── */
+.planner-sidebar-card {
+  padding: 16px 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  flex: 1;
+  min-height: 0;
+}
+
+.planner-sec-label {
+  position: relative;
+  z-index: 2;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.44);
+  margin-bottom: 8px;
+}
+
+.planner-views-list {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.planner-view-btn {
+  width: 100%;
+  height: 38px;
+  padding: 0 12px;
+  border-radius: 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  color: rgba(255, 255, 255, 0.72);
+  font-size: 13px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 130ms ease, color 130ms ease;
+}
+
+.planner-view-btn:hover {
+  background: rgba(255, 255, 255, 0.06);
+  color: #ffffff;
+}
+
+.planner-view-btn.active {
+  background: rgba(255, 255, 255, 0.11);
+  color: #ffffff;
+  font-weight: 600;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}
+
+.planner-view-left {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+}
+
+.planner-view-count {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+  color: rgba(255, 255, 255, 0.76);
+}
+
+.planner-tags-grid {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+}
+
+.planner-tag-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.76);
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  cursor: pointer;
+  transition: background 130ms ease, border-color 130ms ease, color 130ms ease;
+}
+
+.planner-tag-chip:hover {
+  background: rgba(255, 255, 255, 0.09);
+  color: #ffffff;
+}
+
+.planner-tag-chip.active {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.28);
+  color: #ffffff;
+  font-weight: 600;
+}
+
+.planner-tag-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+}
+
+.planner-sidebar-footer {
+  position: relative;
+  z-index: 2;
+  margin-top: auto;
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.planner-clear-btn {
+  height: 32px;
+  padding: 0 11px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.65);
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  cursor: pointer;
+}
+
+.planner-clear-btn:hover {
+  background: rgba(239, 68, 68, 0.16);
+  border-color: rgba(239, 68, 68, 0.34);
+  color: #fca5a5;
+}
+
+/* ── Right Column: Hero To-Do Workspace Card ── */
+.planner-todo-card {
+  padding: 20px 22px 16px;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  gap: 14px;
+}
+
+.planner-todo-hdr {
+  position: relative;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+
+.planner-todo-title-wrap {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+}
+
+.planner-todo-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 12px;
+  display: grid;
+  place-items: center;
+  background: color-mix(in oklab, var(--planner-accent, #10b981) 18%, rgba(255, 255, 255, 0.06));
+  border: 1px solid color-mix(in oklab, var(--planner-accent, #10b981) 36%, rgba(255, 255, 255, 0.12));
+  color: #6ee7b7;
+  flex-shrink: 0;
+}
+
+.planner-todo-heading {
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: #ffffff;
+}
+
+.planner-todo-date-badge {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.56);
+}
+
+.planner-todo-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.planner-seg-group {
+  display: inline-flex;
+  align-items: center;
+  padding: 3px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.planner-seg-btn {
+  height: 28px;
+  padding: 0 11px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.62);
+  cursor: pointer;
+  transition: background 130ms ease, color 130ms ease;
+}
+
+.planner-seg-btn:hover {
+  color: #ffffff;
+}
+
+.planner-seg-btn.active {
+  background: rgba(255, 255, 255, 0.14);
+  color: #ffffff;
+  font-weight: 600;
+}
+
+/* ── Inline Quick-Add Composer ── */
+.planner-quick-add {
+  position: relative;
+  z-index: 2;
+  border-radius: 16px;
+  padding: 10px 12px;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  transition: border-color 140ms ease, background 140ms ease;
+}
+
+.planner-quick-add:focus-within {
+  background: rgba(255, 255, 255, 0.065);
+  border-color: rgba(255, 255, 255, 0.24);
+}
+
+.planner-qa-plus {
+  width: 28px;
+  height: 28px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  background: rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.78);
+  flex-shrink: 0;
+}
+
+.planner-qa-input {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  font-size: 14px;
+  font-weight: 500;
+  color: #ffffff;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.planner-qa-input::placeholder {
+  color: rgba(255, 255, 255, 0.38);
+}
+
+.planner-qa-meta {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-shrink: 0;
+}
+
+.planner-qa-time {
+  height: 30px;
+  padding: 0 9px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  color: rgba(255, 255, 255, 0.85);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color-scheme: dark;
+}
+
+.planner-qa-prio-btn {
+  height: 30px;
+  padding: 0 10px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  color: rgba(255, 255, 255, 0.82);
+  font-size: 11.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  cursor: pointer;
+}
+
+.planner-qa-prio-btn[data-prio="high"] {
+  border-color: rgba(251, 191, 36, 0.35);
+  color: #fcd34d;
+  background: rgba(251, 191, 36, 0.10);
+}
+
+.planner-qa-prio-btn[data-prio="urgent"] {
+  border-color: rgba(251, 113, 133, 0.42);
+  color: #fda4af;
+  background: rgba(251, 113, 133, 0.12);
+}
+
+.planner-qa-dots {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 0 4px;
+}
+
+.planner-qa-dot {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 1.5px solid transparent;
+  cursor: pointer;
+  transition: transform 120ms ease, border-color 120ms ease;
+}
+
+.planner-qa-dot.active {
+  border-color: #ffffff;
+  transform: scale(1.18);
+}
+
+.planner-qa-submit {
+  height: 32px;
+  padding: 0 14px;
+  border-radius: 999px;
+  background: #ffffff;
+  color: #07080b;
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: transform 120ms ease, background 120ms ease;
+}
+
+.planner-qa-submit:hover {
+  background: #e9eef4;
+  transform: translateY(-0.5px);
+}
+
+/* ── Task List Scroll Area ── */
+.planner-task-list {
+  position: relative;
+  z-index: 2;
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-right: 4px;
+  scrollbar-width: thin;
+  scrollbar-color: rgba(255, 255, 255, 0.16) transparent;
+}
+
+.planner-task-list::-webkit-scrollbar {
+  width: 5px;
+}
+
+.planner-task-list::-webkit-scrollbar-thumb {
+  background: rgba(255, 255, 255, 0.16);
+  border-radius: 999px;
+}
+
+/* ── Individual Matte Task Row ── */
+.planner-task-item {
+  border-radius: 16px;
+  transition: background 150ms ease, border-color 150ms ease, transform 150ms ease;
+}
+
+.planner-task-item:hover {
+  background: rgba(255, 255, 255, 0.065);
+  border-color: rgba(255, 255, 255, 0.14);
+}
+
+.planner-task-item.is-done {
+  background: rgba(8, 10, 14, 0.56);
+  border-color: rgba(255, 255, 255, 0.055);
+}
+
+.planner-task-main {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 54px;
+  padding: 10px 14px;
+  cursor: pointer;
+}
+
+.planner-task-accent {
+  width: 3.5px;
+  height: 24px;
+  border-radius: 999px;
+  background: var(--ev-c, #34d399);
+  opacity: 0.9;
+  flex-shrink: 0;
+}
+
+.planner-task-item.is-done .planner-task-accent {
+  opacity: 0.32;
+}
+
+.planner-check-btn {
+  width: 22px;
+  height: 22px;
+  min-width: 22px;
+  border-radius: 50%;
+  border: 1.75px solid rgba(255, 255, 255, 0.42);
+  background: rgba(255, 255, 255, 0.04);
+  display: grid;
+  place-items: center;
+  color: #03150c;
+  cursor: pointer;
+  transition: transform 150ms cubic-bezier(0.22, 1, 0.36, 1), background 150ms ease, border-color 150ms ease, box-shadow 150ms ease;
+}
+
+.planner-check-btn:hover {
+  border-color: var(--ev-c, #34d399);
+  transform: scale(1.08);
+}
+
+.planner-task-item.is-done .planner-check-btn {
+  background: var(--ev-c, #34d399);
+  border-color: var(--ev-c, #34d399);
+  box-shadow: 0 0 12px color-mix(in oklab, var(--ev-c, #34d399) 45%, transparent);
+}
+
+.planner-task-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.planner-task-title-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.planner-task-title {
+  font-size: 14.5px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.95);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.planner-task-item.is-done .planner-task-title {
+  text-decoration: line-through;
+  color: rgba(255, 255, 255, 0.42);
+}
+
+.planner-task-badges {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.planner-mini-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 999px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.68);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+}
+
+.planner-mini-badge.is-prio-high {
+  color: #fcd34d;
+  background: rgba(251, 191, 36, 0.12);
+  border-color: rgba(251, 191, 36, 0.25);
+}
+
+.planner-mini-badge.is-prio-urgent {
+  color: #fda4af;
+  background: rgba(251, 113, 133, 0.14);
+  border-color: rgba(251, 113, 133, 0.30);
+}
+
+.planner-task-note-preview {
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.48);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.planner-task-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.planner-task-time {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.56);
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.045);
+}
+
+.planner-icon-btn {
+  width: 30px;
+  height: 30px;
+  border-radius: 50%;
+  display: grid;
+  place-items: center;
+  color: rgba(255, 255, 255, 0.50);
+  cursor: pointer;
+  transition: background 130ms ease, color 130ms ease, transform 120ms ease;
+}
+
+.planner-icon-btn:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: #ffffff;
+}
+
+.planner-icon-btn.is-starred {
+  color: #fbbf24;
+  opacity: 1;
+}
+
+.planner-row-actions {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  opacity: 0.55;
+  transition: opacity 130ms ease;
+}
+
+.planner-task-item:hover .planner-row-actions,
+.planner-task-item.is-expanded .planner-row-actions {
+  opacity: 1;
+}
+
+/* ── Expanded Inline Task Drawer (Subtasks, Notes, Focus, Schedule) ── */
+.planner-task-details {
+  padding: 0 16px 14px 50px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+  padding-top: 12px;
+}
+
+.planner-subtasks-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.planner-subtask-row {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  padding: 5px 8px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.03);
+}
+
+.planner-subtask-check {
+  width: 17px;
+  height: 17px;
+  border-radius: 5px;
+  border: 1.5px solid rgba(255, 255, 255, 0.36);
+  display: grid;
+  place-items: center;
+  color: #03150c;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.planner-subtask-row.is-done .planner-subtask-check {
+  background: var(--ev-c, #34d399);
+  border-color: var(--ev-c, #34d399);
+}
+
+.planner-subtask-text {
+  flex: 1;
+  min-width: 0;
+  font-size: 13px;
+  color: rgba(255, 255, 255, 0.88);
+}
+
+.planner-subtask-row.is-done .planner-subtask-text {
+  text-decoration: line-through;
+  color: rgba(255, 255, 255, 0.40);
+}
+
+.planner-subtask-add-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.planner-subtask-input {
+  flex: 1;
+  min-width: 0;
+  height: 32px;
+  padding: 0 10px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  color: #ffffff;
+  font-size: 12.5px;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.planner-subtask-input::placeholder {
+  color: rgba(255, 255, 255, 0.36);
+}
+
+.planner-notes-input {
+  width: 100%;
+  min-height: 54px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  color: rgba(255, 255, 255, 0.88);
+  font-size: 12.5px;
+  line-height: 1.45;
+  resize: vertical;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.planner-notes-input::placeholder {
+  color: rgba(255, 255, 255, 0.34);
+}
+
+.planner-detail-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.planner-detail-btns {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.planner-action-chip {
+  height: 30px;
+  padding: 0 11px;
+  border-radius: 999px;
+  font-size: 11.5px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  color: rgba(255, 255, 255, 0.88);
+  cursor: pointer;
+}
+
+.planner-action-chip:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+.planner-action-chip.is-focus {
+  background: color-mix(in oklab, var(--planner-accent, #10b981) 18%, rgba(255, 255, 255, 0.05));
+  border-color: color-mix(in oklab, var(--planner-accent, #10b981) 36%, transparent);
+  color: #6ee7b7;
+}
+
+.planner-section-divider {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px 0 2px;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.38);
+}
+
+.planner-section-divider::after {
+  content: '';
+  flex: 1;
+  height: 1px;
+  background: rgba(255, 255, 255, 0.08);
+}
+
+/* ── Empty State ── */
+.planner-empty {
+  flex: 1;
+  min-height: 220px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  text-align: center;
+  color: rgba(255, 255, 255, 0.56);
+}
+
+.planner-empty-ico {
+  width: 48px;
+  height: 48px;
+  border-radius: 16px;
+  display: grid;
+  place-items: center;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.10);
+  color: rgba(255, 255, 255, 0.72);
+}
+
+.planner-empty h4 {
+  font-size: 15px;
+  font-weight: 600;
+  color: #ffffff;
+}
+
+.planner-empty p {
+  font-size: 12.5px;
+  color: rgba(255, 255, 255, 0.48);
+}
+
+/* ── Progress Footer ── */
+.planner-todo-footer {
+  position: relative;
+  z-index: 2;
+  flex-shrink: 0;
+  padding-top: 10px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.planner-prog-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  color: rgba(255, 255, 255, 0.56);
+}
+
+.planner-prog-track {
+  width: 100%;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.10);
+  overflow: hidden;
+}
+
+.planner-prog-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg in oklab,
+    color-mix(in oklab, var(--planner-accent, #10b981) 80%, #ffffff),
+    #ffffff);
+  box-shadow: 0 0 14px color-mix(in oklab, var(--planner-accent, #10b981) 50%, transparent);
+  transition: width 280ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* ── Matte Glass Edit / New Task Modal ── */
+.planner-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  background: rgba(3, 4, 7, 0.72);
+  -webkit-backdrop-filter: blur(14px);
+          backdrop-filter: blur(14px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.planner-modal-card {
+  width: 100%;
+  max-width: 710px;
+  padding: 22px;
+  display: grid;
+  grid-template-columns: 224px minmax(0, 1fr);
+  gap: 20px;
+}
+
+.planner-modal-cal {
+  padding: 12px;
+  border-radius: 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.planner-modal-form {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.planner-modal-hdr {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.planner-modal-hdr h3 {
+  font-size: 16px;
+  font-weight: 700;
+  color: #ffffff;
+}
+
+.planner-field {
+  width: 100%;
+  min-width: 0;
+  height: 38px;
+  padding: 0 12px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.055);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  color: #ffffff;
+  font-size: 13px;
+  color-scheme: dark;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+.planner-field-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1.16fr) minmax(0, 1.08fr) minmax(0, 1.08fr);
+  gap: 8px;
+}
+
+.planner-field-row .planner-field {
+  padding: 0 7px;
+  font-size: 11.5px;
+}
+
+.planner-modal-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  margin-top: auto;
+  padding-top: 6px;
+}
+
+.planner-btn-del {
+  margin-right: auto;
+  height: 36px;
+  padding: 0 14px;
+  border-radius: 999px;
+  background: rgba(239, 68, 68, 0.16);
+  border: 1px solid rgba(239, 68, 68, 0.28);
+  color: #fca5a5;
+  font-size: 12.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+/* Hide island shell cleanly when fullscreen planner is active */
+.shell-wrapper.is-hidden-for-overlay {
+  opacity: 0 !important;
+  pointer-events: none !important;
+  visibility: hidden !important;
+}
+
+@media (max-width: 960px) {
+  .planner-screen-overlay {
+    padding: 16px;
+  }
+  .planner-workspace-grid {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+  }
+  .planner-left-col {
+    max-height: 290px;
+  }
+  .planner-modal-card {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

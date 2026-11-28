@@ -1,0 +1,12 @@
+/* The window's top edge: a native drag strip with renderer-owned controls.
+   The experience stylesheet sets the strip's position beside the sidebar. */
+html.has-titlebar .app-titlebar {
+  position: fixed; top: 0; left: 0; right: 0; height: 40px; z-index: 0;
+  -webkit-app-region: drag; app-region: drag; pointer-events: none;
+}
+html.has-titlebar .app-main-panel { padding-top: 40px; }
+/* The sidebar's brand row already sits in the strip; it drags too, its buttons do not. */
+html.has-titlebar .sknav-brand-wrap { -webkit-app-region: drag; app-region: drag; }
+html.has-titlebar :is(button, a, input, textarea, select, label, [role="button"], [role="menuitem"], [contenteditable="true"]) {
+  -webkit-app-region: no-drag; app-region: no-drag;
+}

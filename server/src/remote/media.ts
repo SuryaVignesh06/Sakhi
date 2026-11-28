@@ -27,6 +27,9 @@ export interface NowPlaying {
   title?: string; artist?: string; album?: string; app?: string; artwork?: string; sessionId?: string;
   status?: string; position?: number; duration?: number;
   canNext?: boolean; canPrev?: boolean;
+  /** When `position` was true (ms since epoch), so a client can move the bar smoothly between updates. */
+  positionAt?: number;
+  canSeek?: boolean;
 }
 
 /* Read-only. Touches no input API and no screen, so it carries none of the
@@ -59,6 +62,9 @@ try {
     position = [double]$tl.Position.TotalSeconds; duration = [double]$tl.EndTime.TotalSeconds
     canNext = [bool]$pb.Controls.IsNextEnabled; canPrev = [bool]$pb.Controls.IsPreviousEnabled
   }
+  # Optional extras: a player that cannot report them still reports playback.
+  try { $o.positionAt = [double]$tl.LastUpdatedTime.ToUnixTimeMilliseconds() } catch { }
+  try { $o.canSeek = [bool]$pb.Controls.IsPlaybackPositionEnabled } catch { }
   # Browser media sessions often report only Chrome/Edge. Match the exact
   # current track against an exposed window title before assigning a service.
   if ($o.app -match 'chrome|msedge|firefox|brave|opera' -and $p.Title) {
@@ -230,7 +236,7 @@ const SESSION_METHOD: Record<string, string> = {
   next: 'TrySkipNextAsync', previous: 'TrySkipPreviousAsync', stop: 'TryStopAsync',
 };
 
-const controlScript = (op: string, sessionId?: string) => String.raw`
+const controlScript = (op: string, sessionId?: string, seconds = 0) => String.raw`
 $ErrorActionPreference = 'Stop'
 try {
   Add-Type -AssemblyName System.Runtime.WindowsRuntime | Out-Null
@@ -249,15 +255,16 @@ try {
     if ($score -gt $bestScore) { $best = $s; $bestScore = $score }
   }
   if (!$best) { '{"done":false}'; return }
-  $done = Await ($best.${SESSION_METHOD[op]}()) ([bool])
+  $done = Await ($best.${op === 'seek' ? `TryChangePlaybackPositionAsync([long]${Math.max(0, Math.round(seconds * 10_000_000))})` : `${SESSION_METHOD[op]}()`}) ([bool])
   @{ done = [bool]$done } | ConvertTo-Json -Compress
 } catch { '{"done":false}' }
 `;
 
-export async function control(op: string, sessionId?: string): Promise<boolean> {
+export async function control(op: string, sessionId?: string, seconds?: number): Promise<boolean> {
   if (!available()) return false;
-  if (SESSION_METHOD[op]) {
-    const { stdout } = await run('powershell', ['-NoProfile', '-NonInteractive', '-Command', controlScript(op, sessionId)], { timeout: 12_000, windowsHide: true });
+  if (SESSION_METHOD[op] || op === 'seek') {
+    if (op === 'seek' && !(Number.isFinite(seconds) && (seconds as number) >= 0)) return false;
+    const { stdout } = await run('powershell', ['-NoProfile', '-NonInteractive', '-Command', controlScript(op, sessionId, seconds)], { timeout: 12_000, windowsHide: true });
     return JSON.parse(stdout.trim().split(/\r?\n/).filter(Boolean).pop() ?? '{}').done === true;
   }
   const vk = MEDIA_VK[op];

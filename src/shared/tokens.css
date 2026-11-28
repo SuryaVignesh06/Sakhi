@@ -1,0 +1,163 @@
+/* tokens.css — Single Source of Truth for Sakhi Island Design System (v7) */
+
+@font-face {
+  font-family: 'Inter Tight Variable';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 100 900;
+  src: url('../assets/fonts/inter-tight-latin-wght-normal.woff2') format('woff2-variations');
+}
+
+:root {
+  color-scheme: dark;
+
+  /* Liquid Glass & Dark Theme Design Tokens (Apple iOS 26 / Samsung One UI Glass) */
+  --shell: rgba(14, 16, 22, 0.38);
+  --surface-1: rgba(24, 27, 35, 0.44);
+  --surface-2: rgba(34, 38, 48, 0.50);
+  --surface-3: rgba(46, 51, 62, 0.56);
+  --fill-neutral: rgba(255, 255, 255, 0.09);
+  --fill-neutral-hover: rgba(255, 255, 255, 0.16);
+  --fill-neutral-active: rgba(255, 255, 255, 0.06);
+  --track: rgba(255, 255, 255, 0.16);
+
+  /* Typography Colors */
+  --text-1: #FFFFFF;
+  --text-2: rgba(255, 255, 255, 0.68);
+  --text-3: rgba(255, 255, 255, 0.46);
+
+  /* Lit inner highlight only (never solid box-shadow rings or 1px borders) */
+  --hairline-inner: inset 0 1px 1.25px rgba(255, 255, 255, 0.40), inset 0 -1px 1px rgba(255, 255, 255, 0.10);
+
+  /* Optical Apple Liquid Glass Tokens */
+  --glass-fill: linear-gradient(148deg, rgba(255, 255, 255, 0.14) 0%, rgba(168, 178, 198, 0.05) 48%, rgba(255, 255, 255, 0.10) 100%), rgba(20, 23, 30, 0.34);
+  --glass-inner: inset 0 1.25px 1.5px rgba(255, 255, 255, 0.48), inset 0 -1.5px 2px rgba(255, 255, 255, 0.12), inset 0 0 18px rgba(255, 255, 255, 0.04);
+  --glass-shadow: 0 14px 36px rgba(0, 0, 0, 0.46);
+
+  /* Semantic Status */
+  --good: #34C759;
+  --warn: #F5D547;
+  --bad:  #FF453A;
+
+  /* Look-DNA Formulas */
+  --H: 136px;
+  --r: clamp(18px, calc(var(--H, 136px) * 0.22), 36px);
+
+  /* Monochrome Luminance Accent */
+  --accent: #FFFFFF;
+  --accent-tint: rgba(255, 255, 255, 0.16);
+  --accent-glow: rgba(255, 255, 255, 0.28);
+
+  /* Single Display Family Everywhere — NO MONO ANYWHERE (v7 R10) */
+  --font-display: "SF Pro Rounded", "Inter Tight Variable", "Inter Tight", -apple-system, BlinkMacSystemFont, "Segoe UI Rounded", system-ui, sans-serif;
+  --font-body: var(--font-display);
+  --font-mono: var(--font-display);
+  --font: var(--font-display);
+
+  /* Radius Scale */
+  --r-pill:    999px;
+  --r-card-sm: 20px;
+  --r-card:    26px;
+  --r-card-lg: 32px;
+  --r-shell:   32px;
+
+  /* Spring Motion Tokens (populated by spring.js at startup) */
+  --sp-smooth:   cubic-bezier(0.22, 1, 0.36, 1);
+  --sp-smooth-d: 500ms;
+  --sp-snappy:   cubic-bezier(0.18, 0.9, 0.3, 1);
+  --sp-snappy-d: 380ms;
+  --sp-bouncy:   cubic-bezier(0.18, 1.2, 0.32, 1);
+  --sp-bouncy-d: 500ms;
+  --sp-soft:     var(--sp-smooth);
+  --sp-soft-d:   var(--sp-smooth-d);
+  --sp-press:    var(--sp-snappy);
+  --sp-press-d:  var(--sp-snappy-d);
+
+  /* Aliases */
+  --ink:      #000000;
+  --fg:       #ffffff;
+  --fg-2:     var(--text-2);
+  --fg-3:     var(--text-3);
+  --surface:  var(--surface-1);
+  --surface-raised: var(--surface-2);
+  --surface-glass:  var(--fill-neutral);
+  --unfilled-track: var(--track);
+  --ok:       var(--good);
+  --danger:   var(--bad);
+  --shadow:   rgba(0, 0, 0, 0.9);
+}
+
+/* Theme Presets */
+[data-aura-theme="blossom"], [data-theme-accent="blossom"] {
+  --accent: #FF7AB6;
+  --accent-tint: rgba(255, 122, 182, 0.22);
+  --accent-glow: rgba(255, 122, 182, 0.35);
+  --g-low: #6B21A8;
+  --g-mid: #C026D3;
+  --g-glow: #FF7AB6;
+}
+
+[data-aura-theme="neon"], [data-theme-accent="neon"], [data-aura-theme="mint"], [data-theme-accent="mint"] {
+  --accent: #6CF0A0;
+  --accent-tint: rgba(108, 240, 160, 0.22);
+  --accent-glow: rgba(108, 240, 160, 0.35);
+  --g-low: #064E3B;
+  --g-mid: #059669;
+  --g-glow: #6CF0A0;
+}
+
+[data-aura-theme="sunset"], [data-theme-accent="sunset"] {
+  --accent: #FF9A3C;
+  --accent-tint: rgba(255, 154, 60, 0.22);
+  --accent-glow: rgba(255, 154, 60, 0.35);
+  --g-low: #7C2D12;
+  --g-mid: #EA580C;
+  --g-glow: #FF9A3C;
+}
+
+[data-aura-theme="sky"], [data-theme-accent="sky"], [data-aura-theme="cyan"], [data-theme-accent="cyan"] {
+  --accent: #38BDF8;
+  --accent-tint: rgba(56, 189, 248, 0.22);
+  --accent-glow: rgba(56, 189, 248, 0.35);
+  --g-low: #1E3A8A;
+  --g-mid: #2563EB;
+  --g-glow: #38BDF8;
+}
+
+[data-aura-theme="iris"], [data-theme-accent="iris"], [data-aura-theme="purple"], [data-theme-accent="purple"] {
+  --accent: #A78BFA;
+  --accent-tint: rgba(167, 139, 250, 0.22);
+  --accent-glow: rgba(167, 139, 250, 0.35);
+  --g-low: #4C1D95;
+  --g-mid: #7C3AED;
+  --g-glow: #A78BFA;
+}
+
+[data-aura-theme="coral"], [data-theme-accent="coral"], [data-aura-theme="crimson"], [data-theme-accent="crimson"] {
+  --accent: #FB7185;
+  --accent-tint: rgba(251, 113, 133, 0.22);
+  --accent-glow: rgba(251, 113, 133, 0.35);
+  --g-low: #881337;
+  --g-mid: #E11D48;
+  --g-glow: #FB7185;
+}
+
+/* View Transitions API shared-element timing (Section 4.2) */
+::view-transition-group(*) {
+  animation-duration: 480ms;
+  animation-timing-function: var(--sp-snappy);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  ::view-transition-group(*) {
+    animation-duration: 150ms !important;
+    animation-timing-function: ease-out !important;
+  }
+}
+
+/* Continuous Superellipse Curvature */
+@supports (corner-shape: superellipse(2.2)) {
+  .shell, .surface-card, .glass-tube, .sakhi-chat-panel, .coverflow-widget, .settings-pane, .clipboard-page {
+    corner-shape: superellipse(2.2);
+  }
+}

@@ -100,20 +100,52 @@ export async function hostDevice(): Promise<string> {
  * addresses the phone cannot route to.
  */
 export function lanAddresses(): string[] {
-  const out: string[] = [];
-  for (const ifaces of Object.values(os.networkInterfaces())) {
+  const n = networkFacts();
+  return [...n.lan, ...n.tunnel];
+}
+
+/* Adapters that exist only inside this machine: a phone can never reach them. */
+const VIRTUAL = /vethernet|virtualbox|vmware|hyper-v|docker|wsl|loopback|bluetooth|npcap|host-only/i;
+const TUNNEL = /vpn|tun\b|tap\b|wintun|wireguard|tailscale|zerotier|hamachi|hotspot ?shield|nord|proton|openvpn|warp|ppp/i;
+
+export interface NetworkFacts {
+  /** Addresses on a real wifi or wired network — the ones a phone on that network can reach. */
+  lan: string[];
+  /** Addresses that belong to a VPN tunnel. Reachable only from a phone on the same VPN. */
+  tunnel: string[];
+  /** The VPN adapter's name while one is connected, for saying so on screen. */
+  vpn: string | null;
+}
+
+/**
+ * Which of this machine's addresses a phone could actually use.
+ *
+ * "Any address that is not loopback" was the old answer, and it is how a
+ * pairing QR came to carry a VPN adapter's address: the wifi had dropped, the
+ * tunnel adapter still had one, and the phone was sent to an address that
+ * exists only inside this computer. A tunnel is told apart by its adapter —
+ * no hardware address, or a VPN's name — and by the carrier-grade range VPNs
+ * hand out (100.64.0.0/10). Order is fixed, so the QR does not change when
+ * the system lists its adapters differently.
+ */
+export function networkFacts(interfaces: ReturnType<typeof os.networkInterfaces> = os.networkInterfaces()): NetworkFacts {
+  const lan: string[] = [], tunnel: string[] = [];
+  let vpn: string | null = null;
+  for (const [name, ifaces] of Object.entries(interfaces)) {
     for (const i of ifaces ?? []) {
       if (i.family !== 'IPv4' || i.internal) continue;
       if (i.address.startsWith('169.254.')) continue;
-      out.push(i.address);
+      if (VIRTUAL.test(name)) continue;
+      const cgnat = /^100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\./.test(i.address);
+      if (TUNNEL.test(name) || cgnat || !i.mac || i.mac === '00:00:00:00:00:00') { tunnel.push(i.address); vpn ??= name; }
+      else lan.push(i.address);
     }
   }
-  /* Private ranges first. A machine on a VPN often has a routable-looking
-     address the phone on the house wifi cannot reach, and offering that one
-     first is how pairing silently fails. */
-  const priv = (a: string) =>
+  /* The usual home and hotspot range first, then the other private ranges. */
+  const rank = (a: string) =>
     a.startsWith('192.168.') ? 0 : a.startsWith('10.') ? 1 : /^172\.(1[6-9]|2\d|3[01])\./.test(a) ? 2 : 3;
-  return out.sort((a, b) => priv(a) - priv(b));
+  const order = (a: string, b: string) => rank(a) - rank(b) || a.localeCompare(b, 'en', { numeric: true });
+  return { lan: lan.sort(order), tunnel: tunnel.sort(order), vpn };
 }
 
 /** The base URL a phone should open, or null when this machine is not on a LAN. */

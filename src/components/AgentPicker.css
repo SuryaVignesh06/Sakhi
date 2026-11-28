@@ -1,0 +1,42 @@
+/* VoicePicker-style agent picker (AgentPicker.tsx). */
+.ap {
+  --ap-fg: var(--text-1, var(--text-primary, #f5f5f7));
+  --ap-mid: var(--text-2, #b9b9c3);
+  --ap-low: var(--text-3, #85858f);
+  --ap-line: var(--line, rgba(255, 255, 255, 0.1));
+  --ap-card: var(--bg-elevated, #111114);
+  --ap-hi: var(--wg-fill-strong, rgba(255, 255, 255, 0.08));
+  --ap-spring: cubic-bezier(0.23, 1, 0.32, 1);
+  display: flex; flex-direction: column; gap: 6px; max-width: 360px; padding: 2px 0;
+}
+.ap-trigger {
+  display: inline-flex; align-items: center; gap: 9px; align-self: flex-start; height: 38px; padding: 0 12px 0 6px;
+  border-radius: 999px; border: 1px solid var(--ap-line); background: var(--ap-card); color: var(--ap-fg);
+  font: inherit; font-size: 13.5px; font-weight: 600; cursor: pointer;
+  transition: border-color 160ms ease, background 160ms ease;
+}
+.ap-trigger:hover { border-color: color-mix(in srgb, var(--ap-fg) 30%, transparent); }
+.ap-chev { color: var(--ap-low); }
+.ap-trail { display: inline-flex; gap: 4px; font-size: 12px; font-weight: 500; color: var(--ap-low); }
+.ap-trail span::after { content: '→'; margin-left: 4px; }
+
+/* The card opens and folds by height. */
+.ap-card { display: grid; grid-template-rows: 0fr; opacity: 0; transition: grid-template-rows 520ms var(--ap-spring), opacity 260ms ease; }
+.ap.is-open .ap-card { grid-template-rows: 1fr; opacity: 1; }
+.ap-card-in { min-height: 0; overflow: hidden; }
+.ap-list {
+  position: relative; margin: 2px 0 4px; padding: 6px; border-radius: 18px; border: 1px solid var(--ap-line);
+  background: var(--ap-card); box-shadow: 0 12px 30px rgba(0, 0, 0, 0.28);
+}
+.ap-highlight {
+  position: absolute; left: 6px; right: 6px; top: 6px; height: var(--ap-row); border-radius: 12px; background: var(--ap-hi);
+  transition: transform 460ms var(--ap-spring);
+}
+.ap-row { position: relative; display: flex; align-items: center; gap: 12px; height: var(--ap-row); padding: 0 10px; }
+.ap-row-text { min-width: 0; flex: 1; display: flex; flex-direction: column; gap: 2px; }
+.ap-row-name { font-size: 13.5px; font-weight: 600; color: var(--ap-fg); }
+.ap-row-meta { display: flex; gap: 4px; overflow: hidden; }
+.ap-row-meta i { font-style: normal; font-size: 10.5px; line-height: 1; padding: 3px 7px; border-radius: 999px; color: var(--ap-low); background: color-mix(in srgb, var(--ap-fg) 6%, transparent); white-space: nowrap; }
+.ap-check { flex: none; color: var(--ap-fg); opacity: 0; transform: scale(0.5); transition: opacity 200ms ease, transform 320ms var(--ap-spring); }
+.ap-check.is-on { opacity: 1; transform: none; }
+@media (prefers-reduced-motion: reduce) { .ap-card, .ap-highlight, .ap-check { transition: none !important; } }

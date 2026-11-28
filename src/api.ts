@@ -1007,12 +1007,14 @@ async function agentCall<T>(path: string, init?: RequestInit): Promise<T> {
 
 export const listCustomAgents = () =>
   agentCall<{ agents: CustomAgent[] }>('').then((j) => j.agents ?? []);
+/** Said after any change to the roster, so the Agents page and its Security map redraw at once. */
+const agentsChanged = <T,>(v: T): T => { window.dispatchEvent(new Event('sakhi:agents-changed')); return v; };
 export const createCustomAgent = (name: string, description: string) =>
-  agentCall<{ agent: CustomAgent }>('', { method: 'POST', body: JSON.stringify({ name, description }) }).then((j) => j.agent);
+  agentCall<{ agent: CustomAgent }>('', { method: 'POST', body: JSON.stringify({ name, description }) }).then((j) => agentsChanged(j.agent));
 export const updateCustomAgent = (id: string, patch: { name?: string; description?: string; status?: 'active' | 'paused' }) =>
-  agentCall<{ agent: CustomAgent }>(`/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(patch) }).then((j) => j.agent);
+  agentCall<{ agent: CustomAgent }>(`/${encodeURIComponent(id)}`, { method: 'PATCH', body: JSON.stringify(patch) }).then((j) => agentsChanged(j.agent));
 export const deleteCustomAgent = (id: string) =>
-  agentCall<{ success: boolean }>(`/${encodeURIComponent(id)}`, { method: 'DELETE' });
+  agentCall<{ success: boolean }>(`/${encodeURIComponent(id)}`, { method: 'DELETE' }).then(agentsChanged);
 
 /** A project's own thread: its latest conversation and messages, from the local database. */
 export async function fetchProjectConversation(
@@ -1064,6 +1066,15 @@ export interface SecurityEntry {
   state: string;
   durationMs?: number;
   errorCategory?: string;
+  /** 0–100 and its band (LOW < 30 ≤ MEDIUM < 60 ≤ HIGH < 90 ≤ CRITICAL). */
+  riskScore?: number;
+  riskLevel?: 'LOW' | 'MEDIUM' | 'HIGH' | 'CRITICAL';
+  /** Where data would go: none, local, or external: host — with secret/personal marks. */
+  exposure?: string;
+  app?: string;
+  decidedBy?: 'AUTO_APPROVED' | 'USER_APPROVED' | 'ALLOWED_BY_RULE' | 'POLICY_DENIED' | 'USER_DENIED' | 'EXPIRED' | 'AWAITING_USER' | 'CANCELLED';
+  result?: 'EXECUTED' | 'VERIFIED' | 'EXECUTION_FAILED' | 'CANCELLED';
+  approvedBy?: string;
   timeline: { at: string; state: string; message: string; approval: string; decision: string | null; reasonCode: string | null }[];
 }
 
@@ -1126,15 +1137,25 @@ async function sec<T>(path: string, init?: RequestInit): Promise<T> {
   return body as T;
 }
 
+export type PlainLogTone = 'done' | 'blocked' | 'waiting' | 'failed' | 'info';
+export interface PlainLogItem {
+  id: string; at: string; tone: PlainLogTone;
+  icon: 'app' | 'screen' | 'file' | 'web' | 'lock' | 'phone' | 'shield' | 'music' | 'keyboard' | 'gear' | 'chat' | 'alert';
+  title: string; detail?: string; who: string; count: number; requestId: string;
+}
+export interface PlainLogSummary { done: number; blocked: number; waiting: number; failed: number; since: string }
+
 export const security = {
   status: () => sec<SecurityStatus>('/status'),
   audit: (query: Record<string, string | number | undefined> = {}) => {
     const qs = Object.entries(query).filter(([, v]) => v !== undefined && v !== '')
       .map(([k, v]) => `${encodeURIComponent(k)}=${encodeURIComponent(String(v))}`).join('&');
-    return sec<{ entries: SecurityEntry[]; total: number; facets: { agents: string[]; tools: string[]; total: number }; counts: SecurityCounts }>(
+    return sec<{ entries: SecurityEntry[]; total: number; facets: { agents: string[]; tools: string[]; apps?: string[]; total: number }; counts: SecurityCounts }>(
       `/audit${qs ? `?${qs}` : ''}`);
   },
   verify: () => sec<{ ok: boolean; checked: number; brokenAt?: { file: string; seq: number } }>('/audit/verify'),
+  /** The log in plain words (server gateway/plainLog.ts). */
+  activity: (since?: string) => sec<{ items: PlainLogItem[]; summary: PlainLogSummary }>(`/activity${since ? `?since=${encodeURIComponent(since)}` : ''}`),
   policy: () => sec<SecurityPolicyView>('/policy'),
   updatePolicy: (patch: Record<string, unknown>) =>
     sec<{ policy: SecurityPolicy; changes: string[] }>('/policy', { method: 'POST', body: JSON.stringify(patch) }),
@@ -1145,3 +1166,22 @@ export const security = {
     sec<{ id: string; steps: DemoStep[]; awaitingApproval?: boolean; state: DemoState }>('/demo/run', { method: 'POST', body: JSON.stringify({ scenario }) }),
   demoReset: () => sec<{ root: string; files: string[]; state: DemoState }>('/demo/reset', { method: 'POST' }),
 };
+
+/**
+ * On-Device Local Screen OCR (0 AI Models Required).
+ * Reads full text off the screen instantly using Windows on-device OCR.
+ */
+export async function readScreenOcrText(): Promise<{ ok: boolean; text: string; error?: string }> {
+  try {
+    if (typeof window !== 'undefined' && (window as any).sakhi?.readScreenOcr) {
+      const res = await (window as any).sakhi.readScreenOcr();
+      if (res?.ok) return res;
+    }
+    const res = await fetch(`${API_BASE}/api/screen/ocr-text`);
+    const data = await res.json();
+    return { ok: Boolean(data.ok), text: data.text || '', error: data.error };
+  } catch (err: any) {
+    return { ok: false, text: '', error: err?.message || String(err) };
+  }
+}
+

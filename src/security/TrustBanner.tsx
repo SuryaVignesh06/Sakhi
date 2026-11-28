@@ -29,8 +29,9 @@ export function TrustBanner({ status, refresh }: { status: TrustStatus | null; r
       {locked ? (
         <>
           <Lock size={13} /> <b>Sakhi is locked</b>
+          <span>Enter your PIN to chat</span>
           <button type="button" onClick={async () => {
-            const proof = await askPin({ purpose: 'unlock', title: 'Unlock Sakhi', detail: 'Sakhi will take requests again.', confirmLabel: 'Unlock' });
+            const proof = await askPin({ purpose: 'unlock', title: 'Unlock Sakhi', detail: 'Sakhi locks after five idle minutes. Enter your PIN to chat again.', confirmLabel: 'Unlock' });
             if (proof) await trustApi.unlock(proof).catch(() => {});
             refresh();
           }}>Unlock</button>

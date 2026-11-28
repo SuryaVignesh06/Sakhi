@@ -58,6 +58,7 @@ function trimForSpeech(text: string): string {
 }
 
 export const DEFAULT_VOICE = process.env.KOKORO_VOICE ?? 'af_heart';
+export const DEFAULT_SPEED = Number(process.env.KOKORO_SPEED ?? 1.15);
 
 let loading: Promise<KokoroTTS> | null = null;
 const wakeAudio = new Map<string, SpeechChunk>();
@@ -65,9 +66,9 @@ let warmingReplies: Promise<void> | undefined;
 
 function warmWakeReplies(tts: KokoroTTS): Promise<void> {
   return warmingReplies ??= (async () => {
-    for (const text of ['Yes?', ...wakeReplies]) {
-      const audio = await tts.generate(text, { voice: DEFAULT_VOICE as any, speed: 1 });
-      wakeAudio.set(text, { index: 0, text, pcm: audio.audio, sampleRate: audio.sampling_rate });
+    for (const text of ['Yes?', 'Yes? How can I help?', ...wakeReplies]) {
+      const audio = await tts.generate(text, { voice: DEFAULT_VOICE as any, speed: DEFAULT_SPEED });
+      wakeAudio.set(`${text}::${DEFAULT_SPEED.toFixed(2)}`, { index: 0, text, pcm: audio.audio, sampleRate: audio.sampling_rate });
     }
   })().catch(() => { warmingReplies = undefined; });
 }
@@ -118,11 +119,21 @@ export interface SpeakOptions {
   speed?: number;
 }
 
+export function resolveVoice(tts: KokoroTTS, requested?: string): string {
+  const voiceMap = (tts as any).voices as Record<string, unknown> | undefined;
+  const candidate = typeof requested === 'string' ? requested.trim() : '';
+  if (candidate && (!voiceMap || Object.prototype.hasOwnProperty.call(voiceMap, candidate))) {
+    return candidate;
+  }
+  return DEFAULT_VOICE;
+}
+
 /** Synthesises `text` and returns a WAV buffer. */
 export async function speak(text: string, opts: SpeakOptions = {}): Promise<Buffer> {
   const tts = await engine();
+  const voice = resolveVoice(tts, opts.voice);
   const audio = await tts.generate(trimForSpeech(text), {
-    voice: (opts.voice ?? DEFAULT_VOICE) as any,
+    voice: voice as any,
     speed: opts.speed ?? 1,
   });
   return Buffer.from(audio.toWav());
@@ -178,6 +189,11 @@ export async function* speakStream(
   const tts = await engine();
   if (signal?.aborted) return;
 
+  const voice = resolveVoice(tts, opts.voice);
+  const speed = typeof opts.speed === 'number' && Number.isFinite(opts.speed) ? Math.max(0.7, Math.min(1.6, opts.speed)) : DEFAULT_SPEED;
+  const cachedByVoice = voice === DEFAULT_VOICE ? wakeAudio.get(`${clean}::${DEFAULT_SPEED.toFixed(2)}`) : undefined;
+  if (cachedByVoice && Math.abs(speed - DEFAULT_SPEED) <= 0.08) { if (!signal?.aborted) yield cachedByVoice; return; }
+
   /* Push-then-close rather than passing the string directly: the splitter is
      the same one `stream()` would build internally, and holding it here keeps
      the door open for feeding it incrementally later. */
@@ -187,8 +203,8 @@ export async function* speakStream(
 
   let index = 0;
   for await (const piece of tts.stream(splitter, {
-    voice: (opts.voice ?? DEFAULT_VOICE) as any,
-    speed: opts.speed ?? 1,
+    voice: voice as any,
+    speed,
   })) {
     if (signal?.aborted) return;
     yield {

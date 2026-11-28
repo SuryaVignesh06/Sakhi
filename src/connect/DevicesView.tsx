@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useState } from 'react';
-import { Monitor, Smartphone, Plus, ChevronRight, ShieldAlert } from 'lucide-react';
-import { connect, type Device } from './api';
+import { Monitor, Smartphone, Plus, ChevronRight, ShieldAlert, BellRing, Lock, QrCode, Wifi } from 'lucide-react';
+import { connect, type Device, type RemoteAction } from './api';
 import { askPin } from '../security/PinPrompt';
 import { trustApi } from '../security/trustApi';
 import SakhiConnect from './SakhiConnect';
@@ -25,13 +25,22 @@ export function DevicesView() {
   const [expanded, setExpanded] = useState<string | null>(null);
   const [confirmRevoke, setConfirmRevoke] = useState<Device | null>(null);
   const [error, setError] = useState<string | null>(null);
+  /* What a phone asked for that needs the owner's yes. A phone cannot approve
+     its own request, so this page is where it is answered. */
+  const [waiting, setWaiting] = useState<RemoteAction[]>([]);
+  const [deciding, setDeciding] = useState<string | null>(null);
 
   const load = useCallback(async () => {
     try {
-      const [d, a] = await Promise.all([connect.devices(), connect.audit(40).catch(() => ({ entries: [] }))]);
+      const [d, a, q] = await Promise.all([
+        connect.devices(),
+        connect.audit(40).catch(() => ({ entries: [] })),
+        connect.actions(30).catch(() => ({ actions: [] as RemoteAction[] })),
+      ]);
       setDevices(d.devices);
       setScopes(d.scopes);
       setAudit(a.entries);
+      setWaiting((q?.actions ?? []).filter((x) => x.state === 'waiting_for_permission'));
       setError(null);
     } catch (e) {
       setError((e as Error).message);
@@ -43,7 +52,7 @@ export function DevicesView() {
     /* Ten seconds is slow enough to be free and fast enough that "Active now"
        is not a lie by the time the user has read it. The live stream carries
        presence too; this is the belt to that braces. */
-    const t = setInterval(load, 10_000);
+    const t = setInterval(load, 4_000);
     return () => clearInterval(t);
   }, [load]);
 
@@ -72,6 +81,13 @@ export function DevicesView() {
     }
   };
 
+  const decide = async (action: RemoteAction, granted: boolean) => {
+    setDeciding(action.id);
+    try { await connect.confirmAction(action.id, granted); }
+    catch (e) { setError((e as Error).message); }
+    finally { setDeciding(null); void load(); }
+  };
+
   const revoke = async (device: Device) => {
     setConfirmRevoke(null);
     try {
@@ -82,22 +98,73 @@ export function DevicesView() {
     }
   };
 
+  const phones = devices.filter((d) => !d.isHost);
+  const online = phones.filter((d) => d.online).length;
+
   return (
     <div className="dv-wrap">
       <header className="dv-head">
         <div>
-          <h1 className="dv-title">Connected devices</h1>
+          <h1 className="dv-title">Phone connection</h1>
           <p className="dv-sub">
-            One Sakhi across every device you pair. Projects, tasks and notes stay in step
-            automatically — there is nothing to sync by hand.
+            Pair your phone to see and control this computer from anywhere on your Wi-Fi. It talks to
+            this laptop directly, over an encrypted channel — nothing goes through a cloud.
           </p>
         </div>
         <button type="button" className="dv-primary" onClick={() => setPairing(true)}>
-          <Plus size={15} strokeWidth={1.5} /> Connect phone
+          <Plus size={16} strokeWidth={2} /> Connect phone
         </button>
       </header>
 
       {error ? <p className="dv-error">{error}</p> : null}
+
+      <section className="dv-hero" aria-label="Connection status">
+        <div className="dv-hero-state">
+          <span className={`dv-hero-icon ${online ? 'is-on' : ''}`} aria-hidden="true">
+            {online ? <Wifi size={22} strokeWidth={1.8} /> : <Smartphone size={22} strokeWidth={1.8} />}
+          </span>
+          <div>
+            <b>{!phones.length ? 'No phone paired yet' : online ? `${online} of ${phones.length} ${phones.length === 1 ? 'phone' : 'phones'} connected` : `${phones.length} ${phones.length === 1 ? 'phone' : 'phones'} paired · none connected right now`}</b>
+            <span>{!phones.length ? 'Pairing takes about a minute.' : online ? 'Live — changes here reach the phone immediately.' : 'Open Sakhi on the phone and it reconnects by itself.'}</span>
+          </div>
+          {!phones.length ? (
+            <button type="button" className="dv-primary dv-hero-cta" onClick={() => setPairing(true)}>
+              <QrCode size={16} strokeWidth={1.8} /> Show pairing code
+            </button>
+          ) : null}
+        </div>
+
+        {!phones.length ? (
+          <ol className="dv-steps">
+            <li><i>1</i><div><b>Open Sakhi on your phone</b><span>Tap “Pair with desktop”.</span></div></li>
+            <li><i>2</i><div><b>Scan the code</b><span>Press Connect phone, then scan the QR or type the six digits.</span></div></li>
+            <li><i>3</i><div><b>Confirm on both</b><span>Check the phone’s name here and choose what it may do.</span></div></li>
+          </ol>
+        ) : null}
+
+        <ul className="dv-safety">
+          <li><BellRing size={15} strokeWidth={1.7} /><span><b>Wrong PIN alerts.</b> If someone enters a wrong Sakhi PIN on this laptop, every paired phone is told — at once, or as soon as it reconnects.</span></li>
+          <li><Lock size={15} strokeWidth={1.7} /><span><b>Locked means locked.</b> After five idle minutes Sakhi locks; paired phones cannot act on this computer until it is unlocked.</span></li>
+        </ul>
+      </section>
+
+      {waiting.length ? (
+        <section className="dv-waiting" aria-label="Waiting for your approval">
+          <h2 className="dv-section">Waiting for your approval</h2>
+          {waiting.map((a) => (
+            <div key={a.id} className="dv-wait">
+              <div>
+                <b>{a.title}</b>
+                <span>Asked by {devices.find((d) => d.id === a.originDeviceId)?.name ?? 'a paired phone'} · {new Date(a.createdAt).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' })}</span>
+              </div>
+              <button type="button" className="dv-ghost" disabled={deciding === a.id} onClick={() => void decide(a, false)}>Deny</button>
+              <button type="button" className="dv-primary" disabled={deciding === a.id} onClick={() => void decide(a, true)}>Approve</button>
+            </div>
+          ))}
+        </section>
+      ) : null}
+
+      {phones.length ? <h2 className="dv-section">Your devices</h2> : null}
 
       <ul className="dv-list">
         {devices.map((d) => {
@@ -105,7 +172,7 @@ export function DevicesView() {
           return (
             <li key={d.id} className="dv-item">
               <div className="dv-row">
-                <span className={`dv-status ${d.online ? 'is-on' : ''}`} aria-hidden="true" />
+                <span className={`dv-status ${d.online ? 'is-on' : ''}`} title={d.online ? 'Connected' : 'Not connected'} aria-hidden="true" />
                 <span className="dv-icon">
                   {d.kind === 'desktop'
                     ? <Monitor size={17} strokeWidth={1.5} />
@@ -121,6 +188,16 @@ export function DevicesView() {
                   <div className="dv-meta">
                     {d.platform} · {d.online ? 'Active now' : lastSeen(d.lastSeenAt)}
                   </div>
+                  {!d.isHost ? (
+                    <div className="dv-chips">
+                      {scopes.filter((s) => d.permissions[s.id] === true).slice(0, 5).map((s) => (
+                        <span key={s.id} className={RISKY.has(s.id) ? 'is-risky' : ''}>{s.label}</span>
+                      ))}
+                      {scopes.filter((s) => d.permissions[s.id] === true).length > 5
+                        ? <span>+{scopes.filter((s) => d.permissions[s.id] === true).length - 5} more</span> : null}
+                      {!scopes.some((s) => d.permissions[s.id] === true) ? <span>No permissions</span> : null}
+                    </div>
+                  ) : null}
                 </div>
 
                 <div className="dv-row-actions">

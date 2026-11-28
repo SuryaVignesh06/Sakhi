@@ -9,6 +9,7 @@ export function validateComputerAction(action: ComputerAction, observation: Scre
   const control = observation.semanticElements.find(c => c.id === action.target?.id);
   const scroll = observation.snapshot.scrollTargets?.find(c => c.id === action.target?.id);
   const windowTarget = observation.windows?.find(w => w.id === action.target?.id);
+  if (control?.type === 'ocr-text' && action.type !== 'CLICK') throw new Error('Invalid action: OCR text supports a grounded click only.');
   if (!confirmed && (action.requiresConfirmation || action.type === 'SUBMIT' || SENSITIVE.test(action.target?.label || control?.label || '')))
     throw new ConfirmationRequired('Please confirm this specific final or sensitive action before I continue.');
   if (control && (control.disabled || control.readOnly && action.type === 'TYPE' || control.password || control.type === 'password')) throw new UserRequired('This control is unavailable or requires you to enter sensitive information.');

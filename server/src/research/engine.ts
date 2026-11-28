@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { guardedFetch } from '../security/netGuard.js';
 import { mkdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { JSDOM, VirtualConsole } from 'jsdom';
@@ -435,26 +436,24 @@ async function viaReader(url: string, signal: AbortSignal): Promise<Doc | null> 
 }
 
 async function direct(url: string, signal: AbortSignal): Promise<Doc> {
-  const r = await fetch(url, {
+  /* Never this machine or its network, on any hop (security/netGuard.ts). */
+  const r = await guardedFetch(url, {
     headers: {
       'User-Agent': UA,
       Accept: 'text/html,application/xhtml+xml,application/json,text/plain;q=0.9,*/*;q=0.5',
       'Accept-Language': 'en-US,en;q=0.9',
     },
-    redirect: 'follow',
     signal,
   });
   const type = r.headers.get('content-type') ?? '';
   if (r.ok && /html|xml/i.test(type)) {
-    const page = readHtml(await r.text(), r.url || url);
+    const page = readHtml(r.text, r.url || url);
     /* A JavaScript-only shell parses to almost nothing. */
     if (page.text.length >= 500) return { ...page, method: 'direct', status: r.status };
   } else if (r.ok && /json|text\/plain|csv/i.test(type)) {
-    return { title: url, text: normaliseText(await r.text()).slice(0, 60_000), method: 'direct', status: r.status };
-  } else {
-    // PDFs and blocked pages are the reader's job.
-    await r.body?.cancel().catch(() => {});
+    return { title: url, text: normaliseText(r.text).slice(0, 60_000), method: 'direct', status: r.status };
   }
+  // PDFs and blocked pages are the reader's job.
   throw Object.assign(new Error(`HTTP ${r.status}`), { status: r.status });
 }
 
@@ -1261,14 +1260,16 @@ export function briefFor(pkg: ResearchPackage): string {
     gaps,
     '',
     'HOW TO ANSWER:',
+    '- Deliver your answer with the hallmark structure, depth, and clarity of Claude: thoughtful, authoritative, logically organized, and visually scannable.',
+    '- CRITICAL: NEVER start with robotic prefixes such as "Answer:", "**Answer:**", "Bottom line:", or "**Bottom line:**". Open directly with an engaging, substantive overview paragraph.',
     '- Use ONLY the evidence above for factual claims; cite each one by its SOURCE id in square brackets, e.g. [S2] — never by passage id, and never invent an id or a URL.',
+    '- Use rich Markdown hierarchy: clear section headings (### Heading), structured bullet points with bold conceptual lead-ins (- **Feature/Concept:** Detail...), and clean Markdown tables for metrics, comparisons, and benchmarks.',
     '- Keep markdown tables compact: a separator row is exactly |---|---|, never a long line of dashes.',
     '- Prefer primary sources (government, regulator, court, standard, official docs, peer-reviewed) over news, blogs and forums when they disagree.',
     '- A source marked REPEATS is not independent confirmation. A preprint is not peer-reviewed — say so if you rely on it.',
     '- Keep jurisdiction, dates and versions explicit. If something is not in the evidence, say it is not established rather than guessing.',
     '- Do not call any tools — the research is already done.',
     '- Write for the user. Never mention this research note, its headings, "coverage", "gaps", "passages" or "the brief", and never put anything other than a source id like [S3] in square brackets.',
-    '- Provide a deeply structured report: use clear markdown section headings (### Overview, ### Key Findings, ### Data Matrix), bold bullet highlights, and structured markdown tables for numerical or comparative data.',
     shape,
   ].join('\n');
 }
@@ -1276,10 +1277,9 @@ export function briefFor(pkg: ResearchPackage): string {
 /**
  * The shape of the answer, by what kind of question it is.
  *
- * One template for everything gave a definition when the question was a
- * decision. Each kind of question has the structure a good analyst would use
- * for it, and every model gets the same one — so the format does not depend
- * on which model happens to be selected.
+ * Each kind of question has the structure a top-tier analyst (Claude gold standard)
+ * would use for it: rich overview, structured sections with bold leads, comparative tables,
+ * and actionable synthesis — without robotic prefixes like "Answer:" or artificial length suppression.
  */
 function shapeFor(pkg: ResearchPackage): string {
   const tail = '\nUse markdown. Every heading on its own line. Do not add a sources list or a disclaimer; both are appended automatically.';
@@ -1287,49 +1287,63 @@ function shapeFor(pkg: ResearchPackage): string {
 
   if (intent === 'decision') {
     const data = pkg.datasets.length > 0;
-    return 'This is a decision the user has to make. Answer in exactly this shape:\n' +
-      '**Bottom line:** 2–3 sentences that answer the question directly — what currently looks favourable and what to be careful with — framed as what the evidence shows, never as a promise.\n' +
-      (data ? '### Where the data points\n- The strongest and weakest moves, with the real numbers from the live data and its citation.\n' : '') +
-      '### Worth considering\n- 2–4 bullets: which options look better right now and why, with numbers or dates and citations like [S2].\n' +
-      '### Be careful with\n- 2–4 bullets: what to avoid or wait on, and why, with citations.\n' +
-      '### Risks to watch\n- 2–3 upcoming events or risks from the sources, with citations.\n' +
-      '### How to act on it\n- 2–3 general, practical steps (time horizon, spreading risk, staged entry). No personal advice, no guaranteed returns.' + tail;
+    return 'Structure your response as an executive strategic analysis in Claude style:\n' +
+      'Lead with a comprehensive strategic overview paragraph directly evaluating the core decision, momentum, and trade-offs.\n\n' +
+      (data ? '### Data Matrix & Momentum\n- Concrete performance figures from live data with citations like [S1].\n\n' : '') +
+      '### Favourable Opportunities\n- 2–4 detailed bullets with bold leads: which options are performing best and why, with metrics, dates, and citations like [S2].\n\n' +
+      '### Critical Risks & What to Avoid\n- 2–4 detailed bullets with bold leads: downside factors, overvalued sectors, or areas needing caution, with citations.\n\n' +
+      '### Forward-Looking Triggers\n- 2–3 key upcoming events, policy shifts, or macro catalysts to monitor closely.\n\n' +
+      '### Strategic Execution & Next Steps\n- 2–4 actionable steps (phased allocation, risk hedging, horizon alignment).' + tail;
   }
   if (intent === 'comparison') {
-    return 'Answer in exactly this shape:\n' +
-      '**Bottom line:** which option fits which need, in 1–2 sentences, with citations.\n' +
-      '### Side by side\n| Aspect | Option A | Option B |\n|---|---|---|\n(5–8 rows of concrete differences, citations in the cells)\n' +
-      '### When to choose each\n- one bullet per option\n' +
-      '### Caveats\n- only if something is conflicting or not established' + tail;
+    return 'Structure your response as an in-depth comparative analysis in Claude style:\n' +
+      'Lead with a high-level overview paragraph summarizing the core philosophical and functional distinctions between the options.\n\n' +
+      '### Comparative Breakdown\n| Feature / Dimension | Option A | Option B | Analysis / Advantage |\n|---|---|---|---|\n(5–8 concrete rows comparing key capabilities, performance, and tradeoffs with citations)\n\n' +
+      '### Key Differences & Trade-offs\n- 3–5 bullets with bold leads breaking down major differentiators (architecture, pricing, speed, usability) with citations.\n\n' +
+      '### Which Should You Choose?\n- **Choose Option A if:** concrete scenarios and priorities.\n- **Choose Option B if:** concrete scenarios and priorities.\n\n' +
+      '### Caveats & Nuances\n- Any conflicting reports, edge-case limitations, or emerging updates.' + tail;
   }
   if (intent === 'numeric') {
-    return 'Answer in exactly this shape:\n' +
-      '**Answer:** the number itself, with its unit, period and citation.\n' +
-      '### The figures\n| Measure | Value | Period | Source |\n|---|---|---|---|\n' +
-      '### What to keep in mind\n- definitions, revisions or differences between sources' + tail;
+    return 'Structure your response with clear quantitative analysis in Claude style:\n' +
+      'Lead with a direct, comprehensive explanation of the figure, its exact context, timeframe, and significance, with citations.\n\n' +
+      '### Key Figures & Metrics\n| Metric / Indicator | Value | Period / Date | Source |\n|---|---|---|---|\n\n' +
+      '### Analysis & Drivers\n- 2–4 bullets with bold leads explaining what drove these figures, historical context, or trend momentum.\n\n' +
+      '### Methodology & Caveats\n- Differences in measurement, revisions, inflation adjustments, or conflicting estimates between sources.' + tail;
   }
   if (intent === 'howto' || intent === 'troubleshooting') {
-    return 'Answer in exactly this shape:\n' +
-      '**Answer:** one sentence on what to do.\n' +
-      '### Steps\n1. numbered, concrete steps, each with its citation where it came from a source\n' +
-      '### Watch out for\n- common mistakes or requirements' + tail;
+    return 'Structure your response as an expert technical guide in Claude style:\n' +
+      'Lead with an executive summary explaining the recommended approach, root cause (if troubleshooting), and prerequisites.\n\n' +
+      '### Step-by-Step Implementation\n1. Numbered, clear procedural steps with bold title leads (e.g. "1. **Configure Environment:** ...") including commands or code blocks where applicable, with citations.\n\n' +
+      '### Critical Gotchas & Best Practices\n- 2–4 bullets with bold leads highlighting common errors, security implications, or configuration traps.\n\n' +
+      '### Verification\n- Concrete steps to test and verify that the setup is functioning correctly.' + tail;
   }
   if (pkg.plan.trending) {
-    return 'This asks what is happening now. Answer with the concrete stories: one short intro line, then "### " headings by theme, ' +
-      'each story one bullet saying what happened, when, and its citation like [S4].' + tail;
+    return 'Structure your response as a dynamic, curated intelligence briefing in Claude style:\n' +
+      'Lead with a crisp opening synthesis highlighting the major overarching shift or headline event.\n\n' +
+      'Organize the stories into thematic sections using "### " headings.\n' +
+      'Under each heading, write informative bullet points with bold lead-ins detailing what occurred, dates, key players, and citations like [S1].\n\n' +
+      '### What to Watch Next\n- 2–3 emerging follow-ups or expected announcements.' + tail;
   }
   if (pkg.mode === 'deep') {
-    return 'Write a structured research report:\n' +
-      '**Answer:** two to four sentences that directly answer the question.\n' +
-      '### Key findings\n1. numbered, each ending with its citations like [S1][S3]\n' +
-      '### Evidence\n| Claim | Source | Date | Status |\n|---|---|---|---|\n(Status: Supported / Partially supported / Conflicting / Not established)\n' +
-      '### Conflicts & caveats\n- only if any; possible reasons (period, definition, revision)\n' +
-      '### Not established\n- the gaps, stated plainly' + tail;
+    return 'Write an authoritative, deeply structured research report in Claude style:\n' +
+      'Lead with a comprehensive introductory overview (2–3 well-developed paragraphs) synthesizing the core thesis, current landscape, and strategic significance.\n\n' +
+      '### Core Findings & Capabilities\n- 4–6 thorough bullet points with bold conceptual leads (- **Concept:** In-depth explanation...) ending with citations like [S1][S2].\n\n' +
+      '### Technical Architecture & Benchmarks\n| Aspect / Metric | Details / Score | Context / Comparison | Status |\n|---|---|---|---|\n\n' +
+      '### Industry Impact & Implications\n- 2–4 bullets with bold leads analyzing broader effects on ecosystem, competitors, or users.\n\n' +
+      '### Gaps, Conflicts & Nuances\n- Any unresolved questions, conflicting source claims, or caveats.' + tail;
   }
-  return 'Answer in exactly this shape:\n' +
-    '**Answer:** one or two sentences that directly answer the question, with citations like [S1].\n' +
-    '### Key points\n- 3 to 6 bullets, each one concrete fact with its date when it matters, ending with its citation like [S2].\n' +
-    '### Caveat\n- one line, only if something is conflicting or not established.' + tail;
+  return 'Write an authoritative, beautifully structured answer in Claude style:\n' +
+    'Lead with a rich introductory overview paragraph (3–5 sentences) that comprehensively defines the topic, background, and significance without any robotic prefix label.\n\n' +
+    '### Key Highlights & Capabilities\n' +
+    '- 3–6 informative bullet points with bold conceptual leads (e.g. "- **Architecture:** ...", "- **Capabilities:** ..."), each containing concrete details, dates, and citations like [S1].\n\n' +
+    '### Technical Specifications & Benchmarks\n' +
+    '| Feature / Benchmark | Details / Performance | Significance |\n' +
+    '|---|---|---|\n' +
+    '(Include a markdown table if there are comparative metrics, scores, or specs; otherwise present as structured bold bullets)\n\n' +
+    '### Context & Significance\n' +
+    '- 2–4 bullets with bold leads discussing background, release details, ecosystem impact, or practical implications.\n\n' +
+    '### Limitations & Caveats\n' +
+    '- 1–2 points on any unverified claims, limitations, or pending details (only if applicable).' + tail;
 }
 
 /** The sources block appended to the answer, so every [S#] resolves. */

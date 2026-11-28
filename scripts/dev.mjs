@@ -13,13 +13,28 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import net from 'node:net';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const serverDir = path.join(root, 'server');
 const PORT = Number(process.env.PORT ?? 3007);
 const win = process.platform === 'win32';
 
-/** All node processes as [{ pid, ppid, cmd }]. */
+/** Check if port is in use in <2ms using a native node socket */
+function isPortInUse(port) {
+  return new Promise((resolve) => {
+    const s = net.createServer();
+    s.once('error', (err) => {
+      resolve(err.code === 'EADDRINUSE');
+    });
+    s.once('listening', () => {
+      s.close(() => resolve(false));
+    });
+    s.listen(port, '127.0.0.1');
+  });
+}
+
+/** All node processes as [{ pid, ppid, cmd }]. Only queried when port is held. */
 function nodeProcesses() {
   const out = [];
   try {
@@ -43,14 +58,6 @@ function nodeProcesses() {
 
 /**
  * Which node processes are a Sakhi backend from an earlier run.
- *
- * The backend runs as `node --watch --import tsx src/index.ts` — a RELATIVE
- * path, so its command line never contains the server directory. Matching only
- * the absolute path (the old bug) missed every real backend and left the port
- * held. So the signal is the entry file plus a runner flag, which is specific
- * to this server; the `--watch` supervisor's own worker child carries no such
- * flag, so children of a matched process are pulled in too, and a tree-kill
- * takes the whole group down.
  */
 function staleServers() {
   const needle = serverDir.toLowerCase();
@@ -64,8 +71,6 @@ function staleServers() {
 
   const matched = new Map();
   for (const p of procs) if (isSignature(p.cmd)) matched.set(p.pid, p);
-  /* Pull in descendants (the --watch worker, npm/concurrency wrappers) so a
-     tree-kill has nothing dangling that could keep holding the port. */
   for (let changed = true; changed; ) {
     changed = false;
     for (const p of procs) {
@@ -95,36 +100,53 @@ function kill(pid) {
   } catch { return false; }
 }
 
-const stale = staleServers();
-if (stale.length) {
-  console.log(`[dev] stopping ${stale.length} stale Sakhi server process(es): ${stale.map((p) => p.pid).join(', ')}`);
-  for (const p of stale) kill(p.pid);
-}
+async function prepare() {
+  const held = await isPortInUse(PORT);
+  if (held) {
+    const stale = staleServers();
+    if (stale.length) {
+      console.log(`[dev] stopping ${stale.length} stale Sakhi server process(es): ${stale.map((p) => p.pid).join(', ')}`);
+      for (const p of stale) kill(p.pid);
+    }
 
-/* Whatever still holds the port after that sweep gets one more look. If it is a
-   node process it is an orphaned worker of ours (a --watch child whose parent
-   we just killed, or one from a crash), so reclaim the port. Only a non-node
-   holder — a genuinely foreign program — is left alone and reported. */
-let holder = portHolder();
-if (holder && !stale.some((p) => p.pid === holder)) {
-  const owner = nodeProcesses().find((p) => p.pid === holder);
-  if (owner) {
-    console.log(`[dev] reclaiming port ${PORT} from leftover Sakhi worker PID ${holder}`);
-    kill(holder);
-    holder = portHolder();
+    let holder = portHolder();
+    if (holder && !stale.some((p) => p.pid === holder)) {
+      const owner = nodeProcesses().find((p) => p.pid === holder);
+      if (owner) {
+        console.log(`[dev] reclaiming port ${PORT} from leftover Sakhi worker PID ${holder}`);
+        kill(holder);
+        holder = portHolder();
+      }
+    }
+    if (holder && !stale.some((p) => p.pid === holder)) {
+      console.warn(`[dev] port ${PORT} is held by PID ${holder}, which is not a Sakhi server — leaving it alone. The backend will keep retrying the port.`);
+    }
   }
-}
-if (holder && !stale.some((p) => p.pid === holder)) {
-  console.warn(`[dev] port ${PORT} is held by PID ${holder}, which is not a Sakhi server — leaving it alone. The backend will keep retrying the port.`);
+
+  const concurrently = path.join(root, 'node_modules', 'concurrently', 'dist', 'bin', 'index.js');
+  const viteBin = path.join(root, 'node_modules', 'vite', 'bin', 'vite.js');
+  const viteCmd = `"${process.execPath}" "${viteBin}"`;
+  const apiCmd = win
+    ? `cd /d "${serverDir}" && "${process.execPath}" --watch --import tsx src/index.ts`
+    : `cd "${serverDir}" && "${process.execPath}" --watch --import tsx src/index.ts`;
+
+  const env = {
+    ...process.env,
+    PATH: [
+      path.join(root, 'node_modules', '.bin'),
+      path.join(serverDir, 'node_modules', '.bin'),
+      process.env.PATH || ''
+    ].join(path.delimiter)
+  };
+
+  const child = spawn(
+    process.execPath,
+    [concurrently, '-n', 'web,api', '-c', 'cyan,magenta', '--kill-others-on-fail', viteCmd, apiCmd],
+    { stdio: 'inherit', cwd: root, env },
+  );
+
+  child.on('exit', (code) => process.exit(code ?? 0));
+  for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => child.kill(sig));
 }
 
-/* concurrently is run straight through node — no shell in between — so the
-   quoted api command reaches it as one argument on every platform. */
-const concurrently = path.join(root, 'node_modules', 'concurrently', 'dist', 'bin', 'index.js');
-const child = spawn(
-  process.execPath,
-  [concurrently, '-n', 'web,api', '-c', 'cyan,magenta', '--kill-others-on-fail', 'vite', 'npm --prefix server run dev'],
-  { stdio: 'inherit', cwd: root },
-);
-child.on('exit', (code) => process.exit(code ?? 0));
-for (const sig of ['SIGINT', 'SIGTERM']) process.on(sig, () => child.kill(sig));
+void prepare();

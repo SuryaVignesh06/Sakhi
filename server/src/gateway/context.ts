@@ -2,7 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import type { AgentGrant } from './types.js';
+import type { AgentGrant, Principal } from './types.js';
 
 /**
  * Which specialist is running, as the server knows it.
@@ -40,6 +40,13 @@ export interface TurnScope {
   emit?: (type: any, payload: any) => void;
   /** The request's trusted context (trust/context.ts), so a nested read is judged for the same party. */
   security?: import('../trust/context.js').RequestContext;
+  /**
+   * Who server code established the work is for, where there is no request
+   * context: a queued action from a paired phone. Steps the action takes are
+   * judged for that phone — re-read at each one — and never for "this
+   * computer" because they happen to run on it.
+   */
+  principal?: Principal;
 }
 const turnScope = new AsyncLocalStorage<TurnScope>();
 export const runInTurn = <T>(turn: TurnScope, work: () => Promise<T>): Promise<T> => turnScope.run(turn, work);

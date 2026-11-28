@@ -1,6 +1,7 @@
 import type { WebSocket } from 'ws';
 import type { ServerResponse } from 'http';
 import { makeEvent, MAIN_CHANNEL, type AppEvent, type EventType, type PayloadOf } from './protocol.js';
+import { recordActivity } from './activityAudit.js';
 
 /**
  * The event hub. Every visual the frontend shows originates here.
@@ -117,6 +118,8 @@ class EventHub {
     channel: string = MAIN_CHANNEL
   ): AppEvent {
     const event = makeEvent(type, payload, channel);
+    try { recordActivity(event); }
+    catch { console.error('[audit] Application activity could not be recorded.'); }
     this.seq += 1;
     this.buffer.push({ seq: this.seq, event });
     if (this.buffer.length > REPLAY_LIMIT) this.buffer.shift();

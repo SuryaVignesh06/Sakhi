@@ -1,24 +1,23 @@
 import { useEffect, useRef, useState } from 'react';
 import './ScreenGlow.css';
+import { feedbackColors, useSettings } from './settingsStore';
 
 /** Diffuse colour waves along the four screen edges in a transparent,
  * click-through window. Soft radial gradients overlap into a continuous
  * field of light; there is no stroke or hard inner boundary. */
 type Mode = 'reading' | 'acting' | 'pointing' | 'idle';
 interface Spot { x: number; y: number; w: number; h: number; label: string }
-const PALETTE = [[64, 220, 255], [91, 140, 255], [176, 124, 255], [255, 122, 200]];
-
-function waveColor(position: number): string {
-  const p = ((position % 1 + 1) % 1) * PALETTE.length;
+function waveColor(position: number, palette: number[][]): string {
+  const p = ((position % 1 + 1) % 1) * palette.length;
   const index = Math.floor(p);
-  const from = PALETTE[index], to = PALETTE[(index + 1) % PALETTE.length];
+  const from = palette[index], to = palette[(index + 1) % palette.length];
   const fraction = p - index;
   const mix = fraction * fraction * (3 - 2 * fraction);
   return from.map((channel, i) => Math.round(channel + (to[i] - channel) * mix)).join(',');
 }
 
 function paintWaves(ctx: CanvasRenderingContext2D, width: number, height: number,
-  time: number, amp: number, act: number) {
+  time: number, amp: number, act: number, palette: number[][]) {
   const perimeter = 2 * (width + height);
   const waves = Math.max(4, Math.round(perimeter / 480));
   const paint = (x: number, y: number, s: number, vertical: boolean) => {
@@ -27,7 +26,7 @@ function paintWaves(ctx: CanvasRenderingContext2D, width: number, height: number
     // a wavy line. Colour drifts independently through the same light field.
     const reach = (58 + 23 * Math.sin(phase * waves - time * 1.25)
       + 12 * Math.sin(phase * (waves + 2) + time * 0.7)) * (1 + act * 0.15);
-    const color = waveColor(s / perimeter * 2 + time * 0.055);
+    const color = waveColor(s / perimeter * 2 + time * 0.055, palette);
     ctx.save();
     ctx.translate(x, y);
     ctx.scale(vertical ? reach : 145, vertical ? 145 : reach);
@@ -63,6 +62,16 @@ const LABEL: Record<string, string> = {
 };
 
 export default function ScreenGlow() {
+  const [prefs] = useSettings();
+  const colors = feedbackColors(prefs, 'screen');
+  const paletteKey = colors.join(',');
+  const [reduceMotion, setReduceMotion] = useState(() => matchMedia('(prefers-reduced-motion: reduce)').matches);
+  useEffect(() => {
+    const media = matchMedia('(prefers-reduced-motion: reduce)');
+    const update = () => setReduceMotion(media.matches);
+    media.addEventListener('change', update);
+    return () => media.removeEventListener('change', update);
+  }, []);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const target = useRef({ amp: 0, act: 0 });
   const [label, setLabel] = useState<string | null>(null);
@@ -99,12 +108,26 @@ export default function ScreenGlow() {
     const canvas = canvasRef.current;
     const ctx = canvas?.getContext('2d', { alpha: true });
     if (!canvas || !ctx) return;
+    if (mode === 'idle') { ctx.clearRect(0, 0, canvas.width, canvas.height); return; }
+    const PINK_BLUE_WAVE_PALETTE = [
+      [244, 63, 94],  // Rose Pink
+      [236, 72, 153], // Hot Pink
+      [168, 85, 247], // Violet Purple
+      [59, 130, 246], // Vibrant Blue
+      [6, 182, 212],  // Cyan
+    ];
+    const palette = (mode === 'reading')
+      ? PINK_BLUE_WAVE_PALETTE
+      : paletteKey.split(',').map(hex => [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16)));
+    const animate = prefs.animations && !reduceMotion;
     let amp = 0, act = 0, raf = 0, animationTime = 0, painted = false;
     let lastFrame = performance.now();
     const frame = (now: number) => {
+      if (animate && now - lastFrame < 1000 / 30) { raf = requestAnimationFrame(frame); return; }
       const dt = Math.min(0.05, Math.max(0, (now - lastFrame) / 1000));
       lastFrame = now;
       amp += (target.current.amp - amp) * (1 - Math.exp(-dt / (target.current.amp > amp ? 0.12 : 0.23)));
+      if (!animate) amp = target.current.amp;
       act += (target.current.act - act) * (1 - Math.exp(-dt / 0.25));
       animationTime += dt * (1 + act * 0.6);
       if (amp > 0.004 || painted) {
@@ -120,18 +143,18 @@ export default function ScreenGlow() {
         ctx.clearRect(0, 0, width, height);
         if (amp > 0.004) {
           ctx.setTransform(width / innerWidth, 0, 0, height / innerHeight, 0, 0);
-          paintWaves(ctx, innerWidth, innerHeight, animationTime, amp, act);
+          paintWaves(ctx, innerWidth, innerHeight, animate ? animationTime : 0, amp, act, palette);
         }
       }
       painted = amp > 0.004;
-      raf = requestAnimationFrame(frame);
+      if (animate) raf = requestAnimationFrame(frame);
     };
     raf = requestAnimationFrame(frame);
     return () => cancelAnimationFrame(raf);
-  }, []);
+  }, [mode, paletteKey, prefs.animations, reduceMotion]);
 
   return (
-    <div className="sg-root" data-mode={mode}>
+    <div className="sg-root" data-mode={mode} style={{ '--sg-color-1': colors[0], '--sg-color-2': colors[1], '--sg-color-3': colors[2] } as React.CSSProperties}>
       <canvas ref={canvasRef} className={`sg-gradient ${mode !== 'idle' ? 'is-on' : ''}`} aria-hidden="true" />
       {spot && (
         <div key={`${spot.x}:${spot.y}`} className="sg-spot" style={{

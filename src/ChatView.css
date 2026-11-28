@@ -264,8 +264,8 @@
   flex: 1 !important;
   min-width: 0 !important;
   box-shadow: none !important;
-  font-size: 14.5px !important;
-  line-height: 1.65 !important;
+  font-size: 16.5px !important;
+  line-height: 1.75 !important;
   word-break: break-word !important;
   display: flex !important;
   flex-direction: column !important;
@@ -273,10 +273,57 @@
 }
 
 .response-body-text {
-  font-size: 14.5px !important;
-  line-height: 1.65 !important;
+  font-size: 16.5px !important;
+  line-height: 1.75 !important;
   color: #F3F4F6 !important;
   word-break: break-word !important;
+}
+
+/* ─── READING ALOUD IN-TEXT ANIMATION ────────────────────────────── */
+.cv-speaking-body {
+  font-size: 16.5px !important;
+  line-height: 1.75 !important;
+}
+
+.cv-speaking-p {
+  margin: 0 0 14px !important;
+}
+
+.cv-reading-word {
+  display: inline;
+  transition: color 150ms ease, opacity 150ms ease, background 150ms ease, box-shadow 150ms ease;
+  border-radius: 4px;
+  padding: 1px 2px;
+}
+
+.cv-reading-word.is-spoken {
+  opacity: 1;
+  color: var(--text-primary, #ffffff);
+}
+
+.cv-reading-word.is-unspoken {
+  opacity: 0.35;
+  color: var(--text-secondary, #94a3b8);
+}
+
+.cv-reading-word.is-current {
+  opacity: 1;
+  color: var(--text-primary, #ffffff);
+  background: rgba(255, 255, 255, 0.16);
+  box-shadow: 0 0 12px rgba(255, 255, 255, 0.35), 0 0 2px rgba(255, 255, 255, 0.75);
+  font-weight: 600;
+  animation: cv-word-speak-pulse 380ms ease-in-out infinite alternate;
+}
+
+:root[data-theme='light'] .cv-reading-word.is-current {
+  color: #0f172a;
+  background: rgba(15, 23, 42, 0.12);
+  box-shadow: 0 0 8px rgba(15, 23, 42, 0.25);
+}
+
+@keyframes cv-word-speak-pulse {
+  from { box-shadow: 0 0 6px rgba(255, 255, 255, 0.2); }
+  to { box-shadow: 0 0 14px rgba(255, 255, 255, 0.45); }
 }
 
 /* The markdown renderer's own spacing, tightened for the thread. */
@@ -657,7 +704,7 @@
 .cv-btn--primary {
   background: var(--accent);
   border: 1px solid transparent;
-  color: #FFFFFF;
+  color: var(--text-on-accent, #050508);
 }
 
 .cv-btn--primary:hover { background: var(--accent-hover); }
@@ -1432,7 +1479,7 @@
   border: 1px solid rgba(255, 255, 255, 0.14);
   color: var(--text-secondary);
   cursor: pointer;
-  transition: all 0.16s cubic-bezier(0.16, 1, 0.3, 1);
+  transition: transform 160ms ease, background-color 160ms ease, border-color 160ms ease, color 160ms ease;
   padding: 0;
 }
 
@@ -1467,34 +1514,55 @@
    the theme actually switches. */
 
 :root[data-theme='light'] .user-message-bubble {
-  background: #111318 !important;
+  background: #111216 !important;
   color: #ffffff !important;
+  -webkit-text-fill-color: #ffffff !important;
   border: 1px solid rgba(0, 0, 0, 0.4) !important;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.15) !important;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.16) !important;
 }
 
 :root[data-theme='light'] .user-message-bubble *,
 :root[data-theme='light'] .user-message-bubble .response-user,
+:root[data-theme='light'] .user-message-bubble .md-response--user,
 :root[data-theme='light'] .user-message-bubble p,
 :root[data-theme='light'] .user-message-bubble span {
   color: #ffffff !important;
+  -webkit-text-fill-color: #ffffff !important;
 }
 
 :root[data-theme='light'] .assistant-message-card {
-  background: rgba(255, 255, 255, 0.86) !important;
-  color: var(--text-primary) !important;
-  border: 1px solid var(--hairline) !important;
+  background: transparent !important;
+  color: #0f172a !important;
+  border: none !important;
   box-shadow: none !important;
 }
 
-:root[data-theme='light'] .response-body-text,
-:root[data-theme='light'] .message-demo-lists strong,
-:root[data-theme='light'] .message-demo-lists b,
-:root[data-theme='light'] .response-text strong,
-:root[data-theme='light'] .response-text b,
-:root[data-theme='light'] .message-demo-lists a,
+:root[data-theme='light'] .as-md,
+:root[data-theme='light'] .as-md p,
+:root[data-theme='light'] .as-md li,
+:root[data-theme='light'] .as-md .as-h {
+  color: #0f172a !important;
+}
+
+:root[data-theme='light'] .as-md strong,
+:root[data-theme='light'] .as-md b,
+:root[data-theme='light'] .response-body-text strong,
+:root[data-theme='light'] .response-text strong {
+  color: #020617 !important;
+}
+
+:root[data-theme='light'] .as-md a,
 :root[data-theme='light'] .response-text a {
-  color: var(--text-primary) !important;
+  color: #2563eb !important;
+}
+
+:root[data-theme='light'] .cv-msg-actions button {
+  color: #64748b !important;
+}
+
+:root[data-theme='light'] .cv-msg-actions button:hover {
+  color: #0f172a !important;
+  background: rgba(15, 23, 42, 0.06) !important;
 }
 
 :root[data-theme='light'] .ps-trace-scroll { background: #FFFFFF; }
@@ -1816,3 +1884,12 @@
   font-variant-numeric: tabular-nums;
 }
 .cv-msg-timings span + span::before { content: '·'; margin-right: 10px; opacity: 0.5; }
+
+
+/* Strict circular outline & shape enforcement for composer action buttons */
+.btn-mic, .btn-send, .btn-voice-call, .pm-trigger, .btn-mic-discard {
+  border-radius: 50% !important;
+  aspect-ratio: 1 / 1 !important;
+  flex: none !important;
+  box-sizing: border-box !important;
+}

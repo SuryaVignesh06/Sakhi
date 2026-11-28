@@ -1,6 +1,8 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
+import path from 'node:path';
 import { WebSocket, WebSocketServer } from 'ws';
 import { readProtected, writeProtected, logTrust } from '../../trust/vault.js';
 import {
@@ -120,8 +122,27 @@ const cors = (res: http.ServerResponse) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
   res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  /* A page asking a machine on the local network: newer WebViews want this said. */
+  res.setHeader('Access-Control-Allow-Private-Network', 'true');
+  res.setHeader('Access-Control-Max-Age', '600');
   res.setHeader('Cache-Control', 'no-store');
 };
+/** The Android app this computer was built with, offered to a phone that does not have it (or has an old one). */
+const APK_FILE = path.resolve(process.cwd(), '..', 'apk', 'sakhi-debug.apk');
+
+const PAIR_PAGE = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sakhi</title>
+<style>body{margin:0;min-height:100vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;padding:24px;box-sizing:border-box;background:#050508;color:#f5f5f7;font-family:system-ui,sans-serif;text-align:center}
+h1{font-size:24px;margin:0}p{margin:0;max-width:330px;line-height:1.5;color:#b4b4c0;font-size:15px}
+a{display:block;width:100%;max-width:330px;box-sizing:border-box;padding:15px 20px;border-radius:999px;font-weight:700;font-size:16px;text-decoration:none}
+a.p{background:#fff;color:#050508}a.s{background:#1b1b22;color:#f5f5f7;border:1px solid #33333d}</style></head>
+<body><h1 id="h">Connect to Sakhi</h1><p id="m">Tap the button to finish in the Sakhi app.</p>
+<a id="a" class="p" href="#">Open in Sakhi</a><a id="d" class="s" href="/app.apk">Install or update the Sakhi app</a>
+<p id="n">First time, or the button does nothing? Install the app from this computer, then scan the QR again.</p>
+<script>var q=location.hash.slice(1),a=document.getElementById('a'),m=document.getElementById('m'),h=document.getElementById('h');
+if(/[?&]noapp=1/.test(location.search)){h.textContent='Install the Sakhi app';m.textContent='This phone has no Sakhi app, or an old one. Install it from this computer, then scan the QR again.';a.style.display='none';document.getElementById('d').className='p';document.getElementById('n').style.display='none';}
+else if(!q){m.textContent='This link has no pairing code. Scan the QR on the computer again.';a.style.display='none';}
+else{var back=location.origin+'/pair?noapp=1';a.href='intent://pair?'+q+'#Intent;scheme=sakhi;S.browser_fallback_url='+encodeURIComponent(back)+';end';}</script></body></html>`;
+
 const json = (res: http.ServerResponse, status: number, body: unknown) => {
   cors(res);
   res.writeHead(status, { 'Content-Type': 'application/json' });
@@ -210,6 +231,23 @@ export async function startLan(opts: LanOptions): Promise<LanListener> {
     const url = (req.url ?? '').split('?')[0];
     try {
       if (req.method === 'OPTIONS') { cors(res); res.writeHead(204); res.end(); return; }
+
+      if (req.method === 'GET' && url === '/pair') {
+        /* Opened by a phone's camera from the pairing QR. A static page: the
+           pairing link is in the address's fragment, which never reaches this
+           server, and the page only passes it to the Sakhi app. */
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store', 'X-Content-Type-Options': 'nosniff' });
+        res.end(PAIR_PAGE);
+        return;
+      }
+      if (req.method === 'GET' && url === '/app.apk') {
+        /* The app itself: nothing secret, and the same file for everyone. */
+        let size = 0;
+        try { size = fs.statSync(APK_FILE).size; } catch { res.writeHead(404, { 'Content-Type': 'text/plain' }); res.end('The app file is not on this computer yet.'); return; }
+        res.writeHead(200, { 'Content-Type': 'application/vnd.android.package-archive', 'Content-Length': String(size), 'Content-Disposition': 'attachment; filename="Sakhi.apk"', 'Cache-Control': 'no-store' });
+        fs.createReadStream(APK_FILE).on('error', () => res.destroy()).pipe(res);
+        return;
+      }
 
       if (req.method === 'GET' && url === '/sc/key') {
         /* Public by nature: it is the half of the key that is meant to be known. */

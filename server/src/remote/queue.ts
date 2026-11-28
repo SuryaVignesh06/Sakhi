@@ -5,9 +5,12 @@ import { getAction, validateParams, InvalidParams, NeedsInput, type ActionContex
 import { deviceBus, type RemoteActionView } from './bus.js';
 import { recordDesktop } from './screenContext.js';
 import { bindingOf, guard, precheck, type GuardInput } from '../gateway/gateway.js';
+import { runInTurn } from '../gateway/context.js';
+import { hub } from '../events/emitter.js';
 import { devicePrincipal, LOCAL_USER } from '../gateway/principal.js';
 import { getPolicy } from '../gateway/policy.js';
 import { issueApproval } from '../tools/permissions.js';
+import { toast } from '../notify/toast.js';
 import type { Principal } from '../gateway/types.js';
 
 /**
@@ -40,7 +43,11 @@ export interface EnqueueInput {
   originDeviceId?: string | null;
   originDeviceName?: string | null;
   conversationId?: string | null;
-  /** Set when the origin device already asked the user and they said yes. */
+  /**
+   * The person at the computer pressed the confirmation there, in the same
+   * request. Honoured for the desktop only: a phone that could send this with
+   * its own request would be approving what it asked for.
+   */
   confirmed?: boolean;
   /**
    * An action that must finish first. "Open YouTube and play the first
@@ -111,6 +118,74 @@ async function gatewayInput(
 
 const inFlight = new Map<string, AbortController>();
 
+/* ─── WHOSE ACTION IT IS ──────────────────────────────────────────────
+   An action belongs to the device that asked for it. That device, and the
+   computer it acts on, may see it, stop it and answer its questions. Another
+   paired phone may not — it does not learn that the action exists — unless
+   it was given the "manage security" permission on the desktop, which is the
+   one permission that is about overseeing what others do.
+
+   The caller is always the device a route resolved from its token. Nothing
+   here reads a device id, a role or an "approved" flag out of a request. */
+
+/** The device a route authenticated. */
+export interface Viewer { id: string; kind: string }
+
+async function oversees(deviceId: string): Promise<boolean> {
+  const p = await devicePrincipal(deviceId);
+  return p.kind === 'device' && p.scopes?.security === true;
+}
+
+async function mayAccess(row: { originDeviceId?: string | null }, by?: Viewer): Promise<boolean> {
+  if (!by) return true;                                   // server code, not a caller
+  if (by.kind === 'desktop') return true;
+  if (row.originDeviceId && row.originDeviceId === by.id) return true;
+  return oversees(by.id);
+}
+
+/**
+ * Tells the devices an action concerns that it changed: the computer, the
+ * device that asked, and any phone allowed to oversee. It used to go to every
+ * connected device, which handed each phone the others' requests and results.
+ */
+async function announceAction(view: RemoteActionView): Promise<void> {
+  try {
+    const targets = new Set<string>([await hostDevice()]);
+    if (view.originDeviceId) targets.add(view.originDeviceId);
+    for (const id of deviceBus.onlineDeviceIds()) {
+      if (!targets.has(id) && await oversees(id)) targets.add(id);
+    }
+    for (const id of targets) deviceBus.send(id, { type: 'action', action: view });
+  } catch { /* a notice that cannot be sent does not change the action */ }
+}
+
+/**
+ * A phone's request is waiting for the owner: tell the phones that may answer
+ * it — the ones allowed to manage security — wherever they are. The phone
+ * that asked already has the card in front of it, and a phone that may not
+ * oversee is not told another device's request exists.
+ */
+async function tellOverseers(actionId: string, asking: string, originDeviceId: string | null): Promise<void> {
+  try {
+    const rows = await db.raw.device.findMany({ where: { workspaceId: WORKSPACE_ID, revokedAt: null, kind: { not: 'desktop' } }, select: { id: true } });
+    for (const { id } of rows) {
+      if (id === originDeviceId || !(await oversees(id))) continue;
+      deviceBus.notify(id, { type: 'device.control', deviceId: id, command: 'alert', payload: {
+        kind: 'approval', id: actionId, actionId, canApprove: true, at: new Date().toISOString(),
+        title: 'Sakhi is waiting for your approval', message: asking,
+      } }, getPolicy().approvalTtlSeconds * 1000);
+    }
+  } catch { /* the action waits either way */ }
+}
+
+/** The question was answered, withdrawn or ran out: the notice on each phone goes with it. */
+function approvalSettled(id: string) {
+  const mine = (e: { type: string; payload?: unknown }) =>
+    e.type === 'device.control' && (e.payload as { kind?: string; id?: string } | undefined)?.kind === 'approval' && (e.payload as { id?: string }).id === id;
+  deviceBus.forget(mine);
+  deviceBus.broadcast({ type: 'device.control', deviceId: '', command: 'alert', payload: { kind: 'approval-resolved', id } });
+}
+
 function toView(row: any): RemoteActionView {
   const def = getAction(row.action);
   return {
@@ -172,7 +247,7 @@ async function transition(
     const row = await db.raw.remoteAction.findUnique({ where: { id } });
     if (!row) return null;
     const view = toView(row);
-    deviceBus.broadcast({ type: 'action', action: view });
+    void announceAction(view);
     return view;
   } catch {
     return null;
@@ -180,7 +255,7 @@ async function transition(
 }
 
 export class ActionRejected extends Error {
-  constructor(message: string, readonly reason: 'unknown' | 'permission' | 'params') {
+  constructor(message: string, readonly reason: 'unknown' | 'permission' | 'params' | 'owner') {
     super(message);
     this.name = 'ActionRejected';
   }
@@ -254,7 +329,7 @@ export async function enqueue(input: EnqueueInput): Promise<RemoteActionView> {
      replayed 'action created, state queued' over the finished state it had
      just fetched, and three cancelled actions came back as three cards saying
      Sakhi was still working. */
-  deviceBus.broadcast({ type: 'action', action: view });
+  void announceAction(view);
 
   await audit({
     deviceId: input.originDeviceId,
@@ -264,12 +339,12 @@ export async function enqueue(input: EnqueueInput): Promise<RemoteActionView> {
     detail: JSON.stringify(params),
   });
 
-  /* `confirmed` is honoured only from a paired device calling the API
-     directly: it says the person holding that phone was asked there, and it
-     arrives inside the same authenticated request as the action itself, so
-     there is nothing else it could be replayed against. An action planned by
-     a model never carries it (intents/execute.ts does not pass one). */
-  const confirmedOnDevice = Boolean(input.confirmed && input.originDeviceId);
+  /* `confirmed` is honoured only when the request came from the computer
+     itself — the person sitting at it pressed the button there. A phone's
+     request never carries its own approval: an action that needs one waits,
+     and is released by the computer or by the owner's PIN (`confirmAction`).
+     An action planned by a model never carries it either. */
+  const confirmedOnDevice = Boolean(input.confirmed) && Boolean(input.originDeviceId) && input.originDeviceId === target;
 
   /* Started, not awaited. The caller is an HTTP request from a phone and must
      get its action id back immediately; everything after this point streams
@@ -284,23 +359,32 @@ export async function enqueue(input: EnqueueInput): Promise<RemoteActionView> {
 /**
  * Confirms a paused action and lets it proceed.
  *
- * Only the desktop, or the device that asked for the action, may answer: a
- * second phone on the same workspace cannot approve what the first one
- * queued. The confirmation is good for the action exactly as it is stored —
- * `run` re-derives the request from the row and the approval is spent
- * against that — and it lapses if nobody answers in time.
+ * Who may say yes is not who asked. The person at the computer may. A phone
+ * may only as the owner: it must hold the "manage security" permission and
+ * the owner's PIN must have been entered on it for this very action
+ * (`verifyOwner` spends that proof). The phone that queued the action is no
+ * exception — asking for something is not authority to approve it.
+ *
+ * Saying no needs none of that: the device that asked, the computer, or an
+ * overseeing phone may withdraw an action.
+ *
+ * The confirmation is good for the action exactly as it is stored — `run`
+ * re-derives the request from the row and the approval is spent against
+ * that — and it lapses if nobody answers in time.
  */
 export async function confirmAction(
   id: string,
   granted: boolean,
-  by?: { id: string; kind: string }
+  by?: Viewer,
+  verifyOwner?: () => boolean,
 ): Promise<RemoteActionView | null> {
   const row = await db.raw.remoteAction.findUnique({ where: { id } });
   if (!row || row.state !== 'waiting_for_permission') return null;
-  if (by && by.kind !== 'desktop' && by.id !== row.originDeviceId) return null;
+  if (!(await mayAccess(row, by))) return null;
 
   const ttl = getPolicy().approvalTtlSeconds * 1000;
   if (Date.now() - new Date(row.updatedAt).getTime() > ttl) {
+    approvalSettled(id);
     await audit({ kind: 'permission', summary: `Expired: ${row.action}` });
     return await transition(id, {
       state: 'cancelled',
@@ -310,6 +394,7 @@ export async function confirmAction(
   }
 
   if (!granted) {
+    approvalSettled(id);
     await audit({ kind: 'permission', summary: `Declined: ${row.action}` });
     return await transition(id, {
       state: 'cancelled',
@@ -318,6 +403,15 @@ export async function confirmAction(
     });
   }
 
+  if (by && by.kind !== 'desktop') {
+    if (!(await oversees(by.id))) {
+      throw new ActionRejected('This needs approval at the computer. To approve from this phone, turn on “Manage security” for it on the desktop — it then asks for the owner’s PIN here.', 'permission');
+    }
+    if (!verifyOwner?.()) throw new ActionRejected('Enter the owner’s PIN to approve this.', 'owner');
+    await audit({ deviceId: by.id, kind: 'permission', summary: `Approved with the PIN: ${row.action}` });
+  }
+
+  approvalSettled(id);
   void run(id, row.action, safeObject(row.params), true).catch(() => {});
   return toView(row);
 }
@@ -328,11 +422,13 @@ export async function confirmAction(
  * The answer must be one of the choices that were offered: the phone is
  * picking from a list the desktop wrote, not supplying a value of its own,
  * which keeps the "nothing executes that was not already in the registry"
- * property intact.
+ * property intact. Only the device that asked, the computer, or an overseeing
+ * phone may answer.
  */
-export async function answerAction(id: string, value: string): Promise<RemoteActionView | null> {
+export async function answerAction(id: string, value: string, by?: Viewer): Promise<RemoteActionView | null> {
   const row = await db.raw.remoteAction.findUnique({ where: { id } });
   if (!row || row.state !== 'waiting_for_input') return null;
+  if (!(await mayAccess(row, by))) return null;
   const prompt = safeObject(row.prompt) as { param?: string; choices?: { id: string }[] };
   if (!prompt.param || !Array.isArray(prompt.choices)) return null;
   if (!prompt.choices.some((c) => c && c.id === value)) return null;
@@ -345,18 +441,21 @@ export async function answerAction(id: string, value: string): Promise<RemoteAct
     prompt: null,
   });
   if (!view) return null;
-  /* Already past the permission gate once; answering a question is not a
-     reason to ask "are you sure?" a second time. */
-  void run(id, row.action, params, true).catch(() => {});
+  /* The answer changed the action, so it is judged again as it now stands.
+     One that needs a yes waits for it again: the approval it had was for the
+     action before the answer, and is spent. */
+  void run(id, row.action, params, false).catch(() => {});
   return view;
 }
 
-export async function cancelAction(id: string): Promise<boolean> {
-  const ctrl = inFlight.get(id);
-  if (ctrl) ctrl.abort();
+export async function cancelAction(id: string, by?: Viewer): Promise<boolean> {
   const row = await db.raw.remoteAction.findUnique({ where: { id } });
   if (!row) return false;
+  if (!(await mayAccess(row, by))) return false;
+  const ctrl = inFlight.get(id);
+  if (ctrl) ctrl.abort();
   if (['completed', 'failed', 'cancelled'].includes(row.state)) return false;
+  if (row.state === 'waiting_for_permission') approvalSettled(id);
   await transition(id, { state: 'cancelled', statusText: 'Cancelled', error: null });
   return true;
 }
@@ -418,8 +517,17 @@ async function run(
     if (ticket.decision.decision === 'REQUIRE_APPROVAL') {
       await transition(id, {
         state: 'waiting_for_permission',
-        statusText: `${def.title} — waiting for you to confirm`,
+        statusText: `${def.title} — waiting for the owner to approve`,
       });
+      if (request.principal?.kind === 'device') {
+        const asking = `${request.principal.label} is asking to: ${def.title}.`;
+        try {
+          hub.emit('notification', { level: 'warn', message: `${asking} Approve or deny it under Phone Connection.` });
+          /* Seen with Sakhi minimised or closed to the tray, too. */
+          toast('Sakhi needs your approval', `${asking} Open Sakhi → Phone Connection to answer.`);
+        } catch { /* a notice that cannot be shown does not change the wait */ }
+        void tellOverseers(id, asking, stored?.originDeviceId ?? null);
+      }
       return;
     }
     await transition(id, {
@@ -454,7 +562,9 @@ async function run(
   }
 
   try {
-    const result = await def.run(params, ctx);
+    /* Whatever the action does on the way — a screen task pressing buttons —
+       is judged for the device that asked for it. */
+    const result = await runInTurn({ channel: 'remote', correlationId: id, principal: request.principal }, () => def.run(params, ctx));
     if (abort.signal.aborted) {
       ticket.finish({ ok: false, cancelled: true });
       await transition(id, { state: 'cancelled', statusText: 'Cancelled', steps: JSON.stringify(steps) });
@@ -502,18 +612,23 @@ async function run(
   }
 }
 
-export async function getActionView(id: string): Promise<RemoteActionView | null> {
+export async function getActionView(id: string, by?: Viewer): Promise<RemoteActionView | null> {
   const row = await db.raw.remoteAction.findUnique({ where: { id } });
-  return row ? toView(row) : null;
+  if (!row || !(await mayAccess(row, by))) return null;
+  return toView(row);
 }
 
-export async function listActionsFor(filter: { state?: ActionState; limit?: number } = {}) {
+export async function listActionsFor(filter: { state?: ActionState; limit?: number; viewer?: Viewer } = {}) {
+  /* A phone sees what it asked for. The computer, and a phone allowed to
+     oversee, see everything. */
+  const by = filter.viewer;
+  const own = by && by.kind !== 'desktop' && !(await oversees(by.id)) ? { originDeviceId: by.id } : {};
   const rows = await db.raw.remoteAction.findMany({
-    where: { workspaceId: WORKSPACE_ID, ...(filter.state ? { state: filter.state } : {}) },
+    where: { workspaceId: WORKSPACE_ID, ...(filter.state ? { state: filter.state } : {}), ...own },
     orderBy: { createdAt: 'desc' },
     take: filter.limit ?? 50,
   });
-  return rows.map(toView);
+  return rows.filter((r: { originDeviceId?: string | null }) => !('originDeviceId' in own) || r.originDeviceId === by!.id).map(toView);
 }
 
 /**

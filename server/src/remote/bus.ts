@@ -102,6 +102,7 @@ class DeviceBus {
 
   private markOnline(deviceId: string) {
     this.onlineSince.set(deviceId, Date.now());
+    this.flushWaiting(deviceId);
   }
 
   /** Is this device holding a live connection right now? */
@@ -126,6 +127,39 @@ class DeviceBus {
       if (c.deviceId === deviceId) { this.write(c, event); delivered = true; }
     }
     return delivered;
+  }
+
+  /**
+   * Sends to one device now, or keeps it for when that device next connects.
+   *
+   * For the few things a phone should hear about even if it was in a pocket
+   * when they happened — a wrong PIN on the laptop. Held in memory only, a
+   * handful per device, for a day.
+   */
+  notify(deviceId: string, event: DeviceEvent, keepMs = 24 * 3_600_000) {
+    if (this.send(deviceId, event)) return;
+    const list = (this.waiting.get(deviceId) ?? []).filter((w) => Date.now() < w.until);
+    /* `keepMs` is how long the notice is still worth hearing: a day for a
+       wrong PIN, minutes for a question that stops waiting for its answer. */
+    list.push({ until: Date.now() + keepMs, event });
+    this.waiting.set(deviceId, list.slice(-8));
+  }
+
+  /** Drops notices that were kept for a device and no longer mean anything. */
+  forget(match: (event: DeviceEvent) => boolean) {
+    for (const [id, list] of this.waiting) this.waiting.set(id, list.filter((w) => !match(w.event)));
+  }
+
+  private waiting = new Map<string, { until: number; event: DeviceEvent }[]>();
+  private flushWaiting(deviceId: string) {
+    const list = this.waiting.get(deviceId);
+    if (!list?.length) return;
+    this.waiting.delete(deviceId);
+    /* A moment later: the phone's listeners are attached once it has read "hello". */
+    const t = setTimeout(() => {
+      for (const w of list) if (Date.now() < w.until) this.send(deviceId, w.event);
+    }, 1200);
+    t.unref?.();
   }
 
   sendTo(id: string, event: DeviceEvent) {

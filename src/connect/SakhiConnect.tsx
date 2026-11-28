@@ -1,5 +1,24 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import QRCode from 'qrcode';
+import { connectionCode } from './host';
+
+/**
+ * What the QR shows. The pairing link itself is `sakhi://pair?…`, which only
+ * the app's own scanner understands — a phone's camera shows it as loose text.
+ * So the QR carries the same link as a web address on this computer: the
+ * camera opens it, and the small page served there (connect/channel/lan.ts)
+ * hands the link to the Sakhi app. Everything secret-ish stays after the `#`,
+ * which a browser never sends over the network.
+ */
+function cameraLink(url: string): string {
+  const m = url.match(/^sakhi:\/\/pair\?(.+)$/);
+  if (!m) return url;
+  const q = new URLSearchParams(m[1]);
+  const host = (q.get('h') ?? '').split(',')[0];
+  const port = q.get('p');
+  if (!host || !port) return url;
+  return `http://${host.includes(':') ? `[${host}]` : host}:${port}/pair#${m[1]}`;
+}
 import { X, Check, Smartphone, Monitor, RefreshCw, MonitorPlay, HardDrive, Copy, Camera, ScanLine, MousePointerClick } from 'lucide-react';
 import { connect, type PairingSession } from './api';
 import ParticleOrb from '../components/originkit/ParticleOrb';
@@ -62,7 +81,7 @@ export function SakhiConnect({ onClose }: { onClose: () => void }) {
   useEffect(() => {
     if (!session?.url) { setQr(null); return; }
     let cancelled = false;
-    QRCode.toString(session.url, {
+    QRCode.toString(cameraLink(session.url), {
       type: 'svg',
       /* M, not Q: fewer, larger modules, which a phone camera locks onto
          faster from across a desk; and the standard four-module quiet zone. */
@@ -90,15 +109,19 @@ export function SakhiConnect({ onClose }: { onClose: () => void }) {
     let failures = 0;
     const tick = async () => {
       try {
-        let { session: s } = await connect.readPairing(session.id);
+        const { session: s } = await connect.readPairing(session.id);
         setSession((prev) => {
-          // Keep the encoded address stable even if network interface order changes.
-          if (prev?.id === s.id) s = { ...s, url: prev.url };
+          /* The address in the QR follows the network. It used to be frozen at
+             whatever the first answer said, so a code made while the wifi was
+             down stayed pointed at nowhere after the wifi came back. The
+             server lists addresses in a fixed order, so it does not flicker. */
           if (!prev) return s;
           if (
             prev.id === s.id &&
             prev.code === s.code &&
             prev.url === s.url &&
+            prev.network?.reach === s.network?.reach &&
+            prev.network?.vpn === s.network?.vpn &&
             prev.state === s.state &&
             prev.secondsRemaining === s.secondsRemaining &&
             prev.hostConfirmed === s.hostConfirmed &&
@@ -271,20 +294,49 @@ export function SakhiConnect({ onClose }: { onClose: () => void }) {
                 {qr ? (
                   <div className="sc-qr" role="img" aria-label="Pairing QR code" dangerouslySetInnerHTML={{ __html: qr }} />
                 ) : (
-                  <div className="sc-qr-empty">
-                    <p>No network address</p>
-                    <span>Connect this computer to wifi, then use the code below.</span>
+                  /* No code is better than one that cannot work: with no wifi
+                     address a QR would send the phone to a page that never
+                     loads. It appears by itself once the network is back. */
+                  <div className="sc-qr-empty" role="status">
+                    {!session ? (
+                      <p>Getting a code…</p>
+                    ) : session.network?.reach === 'vpn-only' ? (
+                      <>
+                        <p>This computer is not on wifi</p>
+                        <span>Only a VPN connection{session.network.vpn ? ` (${session.network.vpn})` : ''} is up, and a phone cannot reach that. Join the same wifi as your phone, or its hotspot — the code appears here by itself.</span>
+                      </>
+                    ) : (
+                      <>
+                        <p>This computer is not on wifi</p>
+                        <span>Join the same wifi as your phone, or its hotspot — the code appears here by itself.</span>
+                      </>
+                    )}
                   </div>
                 )}
                 <span className="sc-qr-corners" aria-hidden="true" />
               </div>
 
-              <p className="sc-or">Or enter this code in the Sakhi app</p>
-              <div className="sc-code" aria-label={`Pairing code ${session?.code ?? ''}`}>
-                {(session?.code ?? '······').slice(0, 3)}
-                <span className="sc-code-gap" />
-                {(session?.code ?? '······').slice(3)}
-              </div>
+              {qr && session?.network?.vpn ? (
+                <p className="sc-net-note" role="note">
+                  A VPN ({session.network.vpn}) is on. If the phone cannot open the code, turn the VPN off while you pair.
+                </p>
+              ) : null}
+
+              {session && session.network && session.network.reach !== 'lan' ? null : <p className="sc-or">Or type this code in the Sakhi app on your phone</p>}
+              {(() => {
+                /* The typed code carries the wifi address; without one there is nothing to type. */
+                if (session && session.network && session.network.reach !== 'lan') return null;
+                const full = connectionCode(session?.addresses?.[0], session?.code);
+                const [host, digits] = full ? full.split('-') : [null, session?.code ?? '······'];
+                return (
+                  <div className="sc-code" aria-label={`Connection code ${full ?? session?.code ?? ''}`}>
+                    {host ? <>{host}<span className="sc-code-gap" /></> : null}
+                    {digits.slice(0, 3)}
+                    <span className="sc-code-gap" />
+                    {digits.slice(3)}
+                  </div>
+                );
+              })()}
 
               <div className="sc-meta">
                 <span className={seconds <= 15 ? 'sc-clock sc-clock--low' : 'sc-clock'}>

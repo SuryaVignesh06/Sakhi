@@ -184,3 +184,4 @@
 .pm-item-text b { font-weight: 500; }
 .pm-item-text small { font-size: 11px; line-height: 1.35; opacity: 0.6; white-space: normal; }
 .pm-chip--image { border-color: rgba(176, 124, 255, 0.45); }
+.pm-root > input[type='file'][hidden] { display: none !important; }

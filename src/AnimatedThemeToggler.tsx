@@ -17,7 +17,7 @@ export const AnimatedThemeToggler: React.FC<AnimatedThemeTogglerProps> = ({ them
       onClick={onToggle}
       className={`animated-theme-toggler-btn ${isDark ? 'is-dark' : 'is-light'}`}
       title={`Switch to ${isDark ? 'Light' : 'Dark'} mode`}
-      aria-label="Toggle theme"
+      aria-label={`Theme: ${theme}. Switch to ${isDark ? 'light' : 'dark'}`}
     >
       <PixelSwap
         className="toggler-pixelswap"

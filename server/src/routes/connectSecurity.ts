@@ -1,4 +1,5 @@
 import { Router, type NextFunction, type Response } from 'express';
+import { AccessRejected, decideAccessRequest, listAccessRequests } from '../trust/accessRequests.js';
 import { hub } from '../events/emitter.js';
 import { queryAudit } from '../gateway/audit.js';
 import { hasScope, type DeviceRequest } from '../devices/registry.js';
@@ -63,7 +64,7 @@ connectSecurity.get('/status', (_req, res) => {
   res.json({ ...trustStatus(), guestOffer: GUEST_OFFERABLE, approvals: listPendingDetailed() });
 });
 
-const PURPOSE = /^(unlock|guest\.start|pending:[0-9a-f-]{36}|approval:[0-9a-f-]{36}|rule:[0-9a-f-]{36}:(approve|resume):\d{1,6})$/;
+const PURPOSE = /^(unlock|guest\.start|pending:[0-9a-f-]{36}|approval:[0-9a-f-]{36}|action:[0-9a-f-]{36}|access:[0-9a-f-]{36}|rule:[0-9a-f-]{36}:(approve|resume):\d{1,6})$/;
 
 /**
  * The PIN, entered on the phone. It is checked by the same function, against
@@ -140,13 +141,35 @@ connectSecurity.post('/approvals/:id', (req: DeviceRequest, res) => {
   const granted = req.body?.granted === true;
   const owner = granted && spendProof(proofOf(req), `approval:${req.params.id}`, by.id) === 'ok';
   if (granted && !owner) return needPin(res);
-  const out = answerPermission(req.params.id, granted, false, undefined, { via: 'device', owner, protection: authStatus().configured });
+  const out = answerPermission(req.params.id, granted, false, undefined, { via: 'device', deviceId: by.kind === 'device' ? by.id : undefined, owner, protection: authStatus().configured });
   if (!out.ok) return res.status(out.needsOwner ? 401 : 404).json({ ok: false, error: out.reason ?? 'That card is no longer waiting.' });
   hub.emit('permission.resolved', { id: req.params.id, granted }, out.channel);
   logTrust({ operation: granted ? 'approval.device-granted' : 'approval.device-denied', principal: by, deviceId: by.kind === 'device' ? by.id : undefined,
     requestId: req.params.id, decision: granted ? 'ALLOW' : 'DENY', reasonCode: granted ? 'ALLOWED_BY_APPROVAL' : 'APPROVAL_DENIED',
     message: `${by.label} ${granted ? 'approved' : 'declined'} a waiting action${granted ? ' with the PIN' : ''}.` });
   res.json({ ok: true });
+});
+
+/* ─── Access requests from the lock screen ──────────────────────────── */
+
+connectSecurity.get('/access-requests', (_req, res) => res.json({ requests: listAccessRequests() }));
+
+/**
+ * The administrator's answer, from this phone. No needs nothing more. Yes needs
+ * the owner's PIN entered on this phone for exactly this request — an SMS or a
+ * request id alone never opens anything.
+ */
+connectSecurity.post('/access-requests/:id', (req: DeviceRequest, res) => {
+  const by = actor(req);
+  const granted = req.body?.granted === true;
+  const owner = granted && spendProof(proofOf(req), `access:${req.params.id}`, by.id) === 'ok';
+  try {
+    const r = decideAccessRequest(req.params.id, granted, by, owner, Number(req.body?.minutes) || undefined);
+    res.json({ ok: true, status: r.status, grantUntil: r.grantUntil });
+  } catch (e) {
+    if (e instanceof AccessRejected) return res.status(e.code === 'owner' ? 401 : e.code === 'unknown' ? 404 : e.code === 'policy' ? 403 : 409).json({ ok: false, error: e.message, code: e.code });
+    fail(res, e);
+  }
 });
 
 /* ─── Rules ─────────────────────────────────────────────────────────── */

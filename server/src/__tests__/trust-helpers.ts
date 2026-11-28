@@ -64,7 +64,7 @@ export function resetTrust() {
   _resetPinMemory();
   _resetVoice();
   setTrustProtector(fakeSeal);
-  for (const f of ['owner-auth.vault', 'trust-state.json', 'voice-profile.vault', 'guest-session.json', 'rules.json', 'observations.jsonl']) {
+  for (const f of ['owner-auth.vault', 'owner-enrolled.vault', 'trust-state.json', 'protection.json', 'standing-approvals.json', 'access-grant.json', 'voice-profile.vault', 'guest-session.json', 'rules.json', 'observations.jsonl']) {
     try { fs.unlinkSync(trustFile(f)); } catch { /* not there */ }
   }
 }

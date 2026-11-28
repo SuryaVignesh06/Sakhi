@@ -267,13 +267,50 @@ export async function transcribe(
 /* ─── SYNTHESIS ───────────────────────────────────────────────────── */
 
 let current: HTMLAudioElement | null = null;
+/* ─── What is being read aloud, for the transcript player ──────────── */
+
+export interface SpeechSnapshot {
+  /** The words being read. Empty when nothing is. */
+  text: string;
+  /** The playing audio once synthesis is done: seekable, pausable. */
+  el: HTMLAudioElement | null;
+  /** Synthesis is still running. */
+  loading: boolean;
+  /** Char index in text being spoken right now. */
+  charIndex?: number;
+  /** Word index in text being spoken right now. */
+  wordIndex?: number;
+}
+let snapshot: SpeechSnapshot = { text: '', el: null, loading: false };
+const speechListeners = new Set<(s: SpeechSnapshot) => void>();
+function publishSpeech(next: SpeechSnapshot) {
+  snapshot = next;
+  speechListeners.forEach((fn) => { try { fn(next); } catch { /* a listener's problem */ } });
+}
+export const currentSpeech = () => snapshot;
+export function onSpeech(fn: (s: SpeechSnapshot) => void): () => void {
+  speechListeners.add(fn);
+  return () => { speechListeners.delete(fn); };
+}
+
 let synthesis: AbortController | null = null;
 let speechGeneration = 0;
 let finishSpeech: (() => void) | null = null;
 
+// Pre-warm voices
+if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+  window.speechSynthesis.onvoiceschanged = () => {
+    try { window.speechSynthesis.getVoices(); } catch {}
+  };
+  try { window.speechSynthesis.getVoices(); } catch {}
+}
+
 /** Stops whatever is being spoken right now. */
 export function stopSpeaking() {
   ++speechGeneration;
+  if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+    try { window.speechSynthesis.cancel(); } catch {}
+  }
   synthesis?.abort();
   synthesis = null;
   if (current) {
@@ -283,19 +320,112 @@ export function stopSpeaking() {
   }
   finishSpeech?.();
   finishSpeech = null;
+  if (snapshot.text || snapshot.el || snapshot.loading) {
+    publishSpeech({ text: '', el: null, loading: false, charIndex: -1, wordIndex: -1 });
+  }
 }
 
 /**
- * Speaks `text` through Kokoro and resolves when playback ends.
- *
- * Only one utterance plays at a time — starting a new one cuts the old one
- * off, which is what makes barge-in work.
+ * Speaks `text` instantly.
+ * Uses window.speechSynthesis for zero-latency instant playback and word-level
+ * tracking, falling back to Kokoro TTS on backend if speech API is unavailable.
  */
-export async function speak(text: string, opts: { voice?: string; speed?: number } = {}): Promise<void> {
+export async function speak(
+  text: string,
+  opts: {
+    voice?: string;
+    speed?: number;
+    onProgress?: (info: { charIndex: number; wordIndex: number }) => void;
+  } = {}
+): Promise<void> {
   stopSpeaking();
   if (!text.trim()) return;
-  const generation = speechGeneration;
+  const generation = ++speechGeneration;
+
+  if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+    return new Promise<void>((resolve) => {
+      const plain = text
+        .replace(/```[\s\S]*?```/g, ' ')
+        .replace(/!\[[^\]]*\]\([^)]*\)/g, ' ')
+        .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+        .replace(/^\s{0,3}#{1,6}\s+/gm, '')
+        .replace(/^\s*[-*+]\s+/gm, '')
+        .replace(/^\s*>\s?/gm, '')
+        .replace(/(\*\*|__|\*|_|~~|`)/g, '')
+        .replace(/\s+/g, ' ')
+        .trim();
+
+      if (!plain) { resolve(); return; }
+
+      const utterance = new SpeechSynthesisUtterance(plain);
+      utterance.rate = opts.speed || 1.0;
+
+      const voices = window.speechSynthesis.getVoices();
+      const preferred = voices.find(v => (v.lang.startsWith('en') || v.lang.startsWith('EN')) && 
+        (v.name.includes('Natural') || v.name.includes('Online') || v.name.includes('Neural') || v.name.includes('Guy') || v.name.includes('Jenny') || v.name.includes('Aria') || v.name.includes('David') || v.name.includes('Zira')))
+        || voices.find(v => v.lang.startsWith('en'))
+        || voices[0];
+      if (preferred) utterance.voice = preferred;
+
+      const words = plain.split(/\s+/).filter(Boolean);
+      let wordIdx = 0;
+      let cadenceTimer: number | null = null;
+
+      publishSpeech({ text, el: null, loading: false, charIndex: 0, wordIndex: 0 });
+      opts.onProgress?.({ charIndex: 0, wordIndex: 0 });
+
+      utterance.onboundary = (e) => {
+        if (generation !== speechGeneration) return;
+        const char = e.charIndex;
+        let sum = 0;
+        let w = 0;
+        for (let i = 0; i < words.length; i++) {
+          sum += words[i].length + 1;
+          if (char < sum) { w = i; break; }
+        }
+        wordIdx = w;
+        opts.onProgress?.({ charIndex: char, wordIndex: w });
+        publishSpeech({ text, el: null, loading: false, charIndex: char, wordIndex: w });
+      };
+
+      // Fallback cadence timer if onboundary is not fired by the OS synthesizer
+      const wpm = 160 * (opts.speed || 1.0);
+      const intervalMs = Math.round((60 / wpm) * 1000);
+      let estWord = 0;
+      cadenceTimer = window.setInterval(() => {
+        if (generation !== speechGeneration) {
+          if (cadenceTimer) clearInterval(cadenceTimer);
+          return;
+        }
+        if (estWord < words.length - 1) {
+          estWord++;
+          if (wordIdx === 0 || estWord > wordIdx) {
+            wordIdx = estWord;
+            opts.onProgress?.({ charIndex: -1, wordIndex: estWord });
+            publishSpeech({ text, el: null, loading: false, charIndex: -1, wordIndex: estWord });
+          }
+        }
+      }, intervalMs);
+
+      const done = () => {
+        if (cadenceTimer) clearInterval(cadenceTimer);
+        if (generation === speechGeneration) {
+          publishSpeech({ text: '', el: null, loading: false, charIndex: -1, wordIndex: -1 });
+        }
+        resolve();
+      };
+
+      finishSpeech = done;
+      utterance.onend = done;
+      utterance.onerror = done;
+
+      window.speechSynthesis.speak(utterance);
+    });
+  }
+
+  // Fallback to backend Kokoro if window.speechSynthesis does not exist
   const controller = synthesis = new AbortController();
+  publishSpeech({ text, el: null, loading: true });
 
   const r = await fetch(`${API_BASE}/api/tts`, {
     method: 'POST',
@@ -314,6 +444,7 @@ export async function speak(text: string, opts: { voice?: string; speed?: number
   const url = URL.createObjectURL(blob);
   const el = new Audio(url);
   current = el;
+  publishSpeech({ text, el, loading: false });
 
   await new Promise<void>((resolve) => {
     const done = () => {
@@ -322,6 +453,7 @@ export async function speak(text: string, opts: { voice?: string; speed?: number
         current = null;
       }
       if (finishSpeech === done) finishSpeech = null;
+      if (snapshot.el === el) publishSpeech({ text: '', el: null, loading: false });
       resolve();
     };
     finishSpeech = done;

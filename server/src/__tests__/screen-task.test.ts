@@ -405,13 +405,22 @@ test('a later accessibility timeout switches subsequent observations to screensh
   const reader = nativeSnapshotReader('window', true, async (op, args) => {
     assert.equal(op, 'snapshot'); calls.push(args);
     if (calls.length === 2) throw nativeFormFailure({ killed: true });
-    return { ok: true, window: 'window', controls: [], ...(args.visualOnly ? { via: 'windows-visual', image: { data: 'actual-frame' } } : {}) };
+    return { ok: true, window: 'window', controls: [{ id: 'name', type: 'text', label: 'Name' }], ...(args.visualOnly ? { via: 'windows-visual', image: { data: 'actual-frame' } } : {}) };
   });
   const signal = new AbortController().signal;
   await reader.read(signal);
   assert.equal((await reader.read(signal)).via, 'windows-visual');
   await reader.read(signal);
   assert.deepEqual(calls.map(c => c.visualOnly), [false, false, true, true]);
+});
+
+test('screenshot-only browsers expose a bounded page scroll probe', async () => {
+  const reader = nativeSnapshotReader('window', true, async () => ({ ok: true, browser: true, window: 'window', via: 'windows-visual', controls: [],
+    image: { mimeType: 'image/png', data: 'frame', width: 800, height: 600, bounds: { x: -800, y: 0, w: 800, h: 600 } } }));
+  const snapshot = await reader.read(new AbortController().signal);
+  assert.equal(snapshot.scrollTargets?.[0].probe, true);
+  assert.equal(snapshot.scrollTargets?.[0].canScrollDown, true);
+  assert.deepEqual(snapshot.scrollTargets?.[0].bounds, snapshot.image?.bounds);
 });
 
 test('a text-only native reader retries a smaller accessibility scan and never requests images', async () => {
@@ -872,4 +881,17 @@ test('keyword routing accurately directs questions on screen and click screen to
     const route = await routeByKeywords(text);
     assert.equal(route?.fallback?.args.action, 'screen_task', text);
   }
+});
+
+
+test('empty accessibility success retries local capture before reporting unreadable screen', async () => {
+  const calls: Record<string, unknown>[] = [];
+  const reader = nativeSnapshotReader('window', true, async (_op, args) => {
+    calls.push(args);
+    return args.visualOnly
+      ? { ok: true, window: 'window', controls: [], via: 'windows-visual', image: { data: 'frame' } }
+      : { ok: true, window: 'window', controls: [] };
+  });
+  assert.ok((await reader.read(new AbortController().signal)).image);
+  assert.deepEqual(calls.map(c => c.visualOnly), [false, true]);
 });

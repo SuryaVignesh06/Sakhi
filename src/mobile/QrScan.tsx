@@ -31,9 +31,11 @@ export function QrScan({ onResult, onClose }: { onResult: (text: string) => void
     let stopped = false;
     const canvas = document.createElement('canvas');
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
-    const BD = (window as unknown as { BarcodeDetector?: new (o: { formats: string[] }) => Detector }).BarcodeDetector;
-    let detector: Detector | null = null;
-    try { detector = BD ? new BD({ formats: ['qr_code'] }) : null; } catch { detector = null; }
+    /* Decoded in JavaScript only. The platform BarcodeDetector is not used:
+       inside an Android WebView it depends on a Google Play module that is
+       missing on many phones, and asking it to read a frame there can take
+       the whole app down the moment the camera opens. */
+    const detector = null as Detector | null;
 
     const found = (text: string) => {
       if (done.current || !text) return;
@@ -51,7 +53,7 @@ export function QrScan({ onResult, onClose }: { onResult: (text: string) => void
             const codes = await detector.detect(v);
             if (codes[0]?.rawValue) { found(codes[0].rawValue); return; }
           } else {
-            const scale = Math.min(1, 720 / v.videoWidth);
+            const scale = Math.min(1, 640 / v.videoWidth);
             canvas.width = Math.round(v.videoWidth * scale);
             canvas.height = Math.round(v.videoHeight * scale);
             ctx.drawImage(v, 0, 0, canvas.width, canvas.height);
@@ -109,7 +111,10 @@ export function QrScan({ onResult, onClose }: { onResult: (text: string) => void
  * connection afterwards must be proved against it.
  */
 export function readPairingLink(text: string): { origins: string[]; code: string; key: string } | null {
-  const m = text.trim().match(/^sakhi:\/\/pair\?(.+)$/);
+  /* Two spellings of the same link: the app's own, and the web address the QR
+     shows so that an ordinary phone camera has something to open. */
+  const t = text.trim();
+  const m = t.match(/^sakhi:\/\/pair\?(.+)$/) ?? t.match(/^https?:\/\/[^/\s]+\/pair[#?](.+)$/);
   if (!m) return null;
   const q = new URLSearchParams(m[1]);
   const code = (q.get('c') ?? '').replace(/\D/g, '');

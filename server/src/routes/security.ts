@@ -1,5 +1,6 @@
 import { Router, type NextFunction, type Request, type Response } from 'express';
 import { isLocalRequest } from '../gateway/principal.js';
+import { plainActivity } from '../gateway/plainLog.js';
 import { appendAudit, auditCounts, auditFacets, auditStatus, queryAudit, verifyChain } from '../gateway/audit.js';
 import { getPolicy, updatePolicy, PolicyRejected, type PolicyPatch } from '../gateway/policy.js';
 import { canLoosen, listOperations } from '../gateway/catalog.js';
@@ -9,6 +10,8 @@ import {
 } from '../tools/permissions.js';
 import { listAgents, grantFor } from '../agents/registry.js';
 import { tools } from '../tools/registry.js';
+import { screenMonitor, startScreenMonitor } from '../remote/monitor.js';
+import { isLocked } from '../trust/session.js';
 
 /**
  * The Secure Gateway's own API: the security log, the policy, and the demo.
@@ -29,6 +32,16 @@ export function localOnly(req: Request, res: Response, next: NextFunction) {
 }
 
 security.use(localOnly);
+
+security.get('/monitor', (_req, res) => res.json(screenMonitor.snapshot()));
+security.post('/monitor', (req, res) => {
+  if (typeof req.body?.enabled !== 'boolean') return res.status(400).json({ error: 'enabled must be a boolean.' });
+  try {
+    if (req.body.enabled) startScreenMonitor();
+    else screenMonitor.stop();
+    res.json(screenMonitor.snapshot());
+  } catch (e) { res.status(409).json({ error: (e as Error).message }); }
+});
 
 /** Records a change to the security configuration itself. */
 function logConfigChange(operation: string, message: string) {
@@ -62,10 +75,17 @@ security.get('/audit', (req, res) => {
   const s = (k: string) => (typeof req.query[k] === 'string' && req.query[k] ? String(req.query[k]) : undefined);
   const n = (k: string) => { const v = Number(req.query[k]); return Number.isFinite(v) ? v : undefined; };
   const result = queryAudit({
-    q: s('q'), outcome: s('outcome'), risk: s('risk'), agent: s('agent'), tool: s('tool'),
-    principal: s('principal'), from: s('from'), to: s('to'), limit: n('limit'), offset: n('offset'),
+    q: s('q'), outcome: s('outcome'), category: s('category'), risk: s('risk'), agent: s('agent'), tool: s('tool'),
+    principal: s('principal'), source: s('source'), app: s('app'), from: s('from'), to: s('to'), limit: n('limit'), offset: n('offset'),
   });
   res.json({ ...result, facets: auditFacets(), counts: auditCounts() });
+});
+
+/* The same log in plain words, for people who do not read reason codes (gateway/plainLog.ts). */
+security.get('/activity', (req, res) => {
+  const limit = Number(req.query.limit);
+  const since = typeof req.query.since === 'string' && req.query.since ? req.query.since : undefined;
+  res.json(plainActivity({ limit: Number.isFinite(limit) ? limit : undefined, since }));
 });
 
 security.get('/audit/verify', (_req, res) => res.json(verifyChain()));
@@ -85,6 +105,7 @@ security.get('/policy', (_req, res) => {
 });
 
 security.post('/policy', (req, res) => {
+  if (isLocked()) return res.status(423).json({ error: 'Sakhi is locked. Unlock it to change the security policy.', code: 'LOCKED' });
   try {
     /* Owner-only voice is switched from its own route (/api/trust/voice-only),
        which asks for the PIN before turning it off. It is not changeable here. */

@@ -1,0 +1,40 @@
+/* Sakhi's lock screen: always dark, whatever the theme, so it reads the same on every display. */
+html[data-sakhi-lock], html[data-sakhi-lock] body, html[data-sakhi-lock] #root { margin: 0; height: 100%; background: #050508; overflow: hidden; }
+.lk-root { position: fixed; inset: 0; display: grid; place-items: center; background: #050508; color: #f5f5f7;
+  font-family: 'SF Pro Rounded', 'Nunito', system-ui, sans-serif; user-select: none; }
+/* A thumbnail a few pixels wide, stretched and blurred: colour, never content. */
+.lk-bg { position: absolute; inset: -60px; width: calc(100% + 120px); height: calc(100% + 120px); object-fit: cover; filter: blur(48px) saturate(1.1) brightness(.55); transform: scale(1.08); }
+.lk-shade { position: absolute; inset: 0; background: radial-gradient(ellipse at center, rgba(5, 5, 8, .35), rgba(5, 5, 8, .82) 70%); }
+.lk-panel { position: relative; width: min(380px, calc(100vw - 48px)); display: flex; flex-direction: column; align-items: center; gap: 14px; text-align: center;
+  animation: lk-in 420ms cubic-bezier(.2, .8, .2, 1) both; }
+@keyframes lk-in { from { opacity: 0; transform: translateY(10px) scale(.98); } to { opacity: 1; transform: none; } }
+/* The mark is drawn dark; the app's dark-theme treatment (--logo-filter) makes it white. */
+.lk-logo { width: 84px; height: 84px; object-fit: contain; filter: brightness(0) invert(1) drop-shadow(0 12px 32px rgba(125, 211, 252, .35)); }
+.lk-state { display: inline-flex; align-items: center; gap: 6px; margin: 0; padding: 5px 12px; border-radius: 999px; font-size: 12px; font-weight: 700;
+  letter-spacing: .06em; text-transform: uppercase; color: #e9e9ef; background: rgba(255, 255, 255, .08); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .12); }
+.lk-title { margin: 6px 0 0; font-size: 24px; font-weight: 700; letter-spacing: -.01em; }
+.lk-sub { margin: 0; font-size: 14px; line-height: 1.5; color: rgba(235, 235, 245, .7); }
+.lk-form { width: 100%; display: flex; flex-direction: column; align-items: stretch; gap: 10px; margin-top: 4px; }
+.lk-input { width: 100%; box-sizing: border-box; border: 0; border-radius: 16px; padding: 14px 16px; font: inherit; font-size: 16px; color: #fff;
+  background: rgba(255, 255, 255, .08); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, .14); outline: none; }
+.lk-input:focus { box-shadow: inset 0 0 0 2px #7dd3fc; }
+.lk-pin { text-align: center; letter-spacing: .5em; font-size: 20px; }
+.lk-pin::placeholder { letter-spacing: normal; font-size: 15px; }
+.lk-reason { resize: none; font-size: 14px; line-height: 1.5; }
+.lk-actions { display: flex; gap: 10px; justify-content: center; margin-top: 4px; flex-wrap: wrap; }
+.lk-btn { display: inline-flex; align-items: center; justify-content: center; gap: 7px; border: 0; border-radius: 999px; padding: 12px 20px; font: inherit;
+  font-size: 14px; font-weight: 650; color: #f5f5f7; background: rgba(255, 255, 255, .1); cursor: pointer; transition: background 160ms ease, opacity 160ms ease; }
+.lk-btn:hover { background: rgba(255, 255, 255, .16); }
+.lk-btn.is-primary { color: #050508; background: #fff; }
+.lk-btn.is-primary:hover { background: #e7e7ee; }
+.lk-btn:disabled { opacity: .45; cursor: default; }
+.lk-btn:focus-visible, .lk-link:focus-visible { outline: 2px solid #7dd3fc; outline-offset: 3px; }
+.lk-unlock { width: 100%; }
+.lk-note { display: flex; align-items: center; justify-content: center; gap: 6px; margin: 0; font-size: 13px; line-height: 1.45; }
+.lk-note.is-error { color: #fca5a5; }
+.lk-note.is-info { color: rgba(235, 235, 245, .66); }
+.lk-link { align-self: center; margin-top: 4px; border: 0; background: none; padding: 4px; font: inherit; font-size: 13px; color: rgba(235, 235, 245, .7);
+  text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
+.lk-link:hover { color: #fff; }
+.lk-foot { margin: 10px 0 0; max-width: 340px; font-size: 11.5px; line-height: 1.5; color: rgba(235, 235, 245, .45); }
+@media (prefers-reduced-motion: reduce) { .lk-panel { animation: none; } }

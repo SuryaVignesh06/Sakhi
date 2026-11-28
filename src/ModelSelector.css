@@ -381,3 +381,6 @@
   .ms-overlay { animation: none; }
   .ms-spin { animation: none; }
 }
+.ms-smart { display: inline-flex; align-items: center; gap: 6px; padding: 2px 8px; border: 0; border-radius: 999px; background: transparent; font: inherit; cursor: pointer; }
+.ms-smart-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--text-faint, #777); }
+.ms-smart.is-on .ms-smart-dot { background: linear-gradient(135deg, #a9d8ff, #f3b8da); box-shadow: 0 0 6px rgba(169, 216, 255, 0.6); }

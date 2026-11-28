@@ -13,6 +13,7 @@ process.env.DATABASE_URL = `file:${path.join(root, 'test.db').replaceAll('\\', '
 process.env.SAKHI_DATA_DIR = path.join(root, 'data');
 process.env.SAKHI_SECURITY_DIR = path.join(root, 'security');
 process.env.SAKHI_JOBS_FILE = path.join(root, 'jobs.json');
+process.env.SAKHI_MEDIA_CONTROL = 'off';
 for (const name of Object.keys(process.env)) {
   if (/(API_KEY|ACCESS_TOKEN|SECRET)$/.test(name)) delete process.env[name];
 }

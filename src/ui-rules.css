@@ -1,0 +1,492 @@
+/* Canonical material finish. Contract: docs/UI_RULES.md.
+   Imported after legacy sheets; neutral glass follows the user's supplied specification. */
+:root {
+  color-scheme: light dark;
+  --glass-radius-lg: 36px;
+  --glass-radius-md: 28px;
+  --glass-radius-sm: 20px;
+  --glass-text: light-dark(rgba(0,0,0,0.88), #fff);
+  --glass-text-2: light-dark(rgba(0,0,0,0.62), rgba(255,255,255,0.72));
+  --glass-text-3: light-dark(rgba(0,0,0,0.42), rgba(255,255,255,0.5));
+  --glass-line: light-dark(rgba(0,0,0,0.12), rgba(255,255,255,0.22));
+
+  --ui-window-radius: 26px;
+  --ui-panel-radius: 28px;
+  --ui-field-radius: 9999px;
+  --ui-squircle-radius: 24px;
+  --ui-glass-rim: inset 0 1px 0 #ffffff57, inset 1px 0 0 #ffffff1c, inset 0 -1px 0 #ffffff26;
+  --ui-glass-caustic: inset 0 0 8px #ffffff08;
+  --ui-glass-shadow: 0 8px 24px #11111a0d, 0 16px 48px #11111a0d;
+  --ui-ease: cubic-bezier(.22, 1, .36, 1);
+  --ui-motion-fast: 160ms;
+  --ui-motion-enter: 240ms;
+}
+
+.glass-backdrop { position: fixed; inset: 0; z-index: -1; object-fit: cover; width: 100%; height: 100%; }
+
+html:not([data-sakhi-widget]):not([data-sakhi-mobile]):not([data-sakhi-glow]):not([data-sakhi-lock]) {
+  border-radius: var(--ui-window-radius);
+  overflow: clip;
+}
+
+html[data-maximized='true'] { --ui-window-radius: 0px; }
+
+/* Match the native window radius without adding a backdrop root above chat. */
+html[data-theme='glass'] .app-glass-backdrop { border-radius: var(--ui-window-radius); }
+
+html:root[data-theme='glass']:not(#sakhi-liquid),
+html[data-sakhi-widget] .di-root {
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Segoe UI Variable", "Segoe UI", sans-serif;
+  --font-ui: -apple-system, BlinkMacSystemFont, "SF Pro Display", "SF Pro Text", "Segoe UI Variable", "Segoe UI", sans-serif;
+  --font-sf: var(--font-ui);
+  --text-1: #f5f7fb; --text-2: #e7edf5; --text-3: #d2dbe7;
+  --pl-text-1: var(--text-1); --pl-text-2: var(--text-2); --pl-text-3: var(--text-3);
+  --pl-surface-0: #121a26; --pl-surface-1: #162130;
+  --pl-surface-2: #ffffff0d; --pl-surface-3: #ffffff18;
+  --line: rgba(255, 255, 255, 0.16); --line-2: rgba(255, 255, 255, 0.28);
+  --wg-shadow: var(--ui-glass-rim), var(--ui-glass-shadow);
+  --wg-edge: rgba(255, 255, 255, 0.24);
+}
+
+/* ─── Apple Liquid Glass Surface Foundations ─── */
+html .glass-surface,
+html .glass-surface__frame {
+  box-shadow: var(--ui-glass-rim), var(--ui-glass-shadow) !important;
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-sizing: border-box;
+}
+
+html[data-theme='glass'] [data-glass-mount] > .glass-surface {
+  background: rgba(0,0,0,.06);
+}
+
+html[data-theme='glass'] :is(.sknav,.composer,.ms-pop,.plus-menu,.profile-menu,.settings-modal-card) > [data-glass-mount] > .glass-surface {
+  background: rgba(0,0,0,.08);
+}
+
+html:root[data-theme='glass']:not(#sakhi-liquid) .sknav { border-radius: 28px !important; margin: 12px 0 12px 12px; height: calc(100% - 24px); width: 228px; }
+html:root[data-theme='glass']:not(#sakhi-liquid) .sknav.is-collapsed { width: 68px; }
+html:root[data-theme='glass']:not(#sakhi-liquid) .composer { border-radius: 34px !important; }
+html[data-theme='glass'] .composer > [data-glass-mount] { inset: 0; }
+html[data-theme='glass'] .app-glass-backdrop img { filter: blur(12px) brightness(.38); }
+
+html:root[data-theme='glass']:not([data-sakhi-widget]):not([data-sakhi-glow]) {
+  background: radial-gradient(ellipse at 12% 20%,#496277 0%,transparent 55%),
+    radial-gradient(ellipse at 90% 75%,#474f65 0%,transparent 65%),#151c25 !important;
+}
+html:root[data-theme='glass']:has(.app-glass-backdrop):not([data-sakhi-widget]):not([data-sakhi-glow]) { background: transparent !important; }
+
+html[data-theme='glass'] :is(.ag-tab-btn,.ag-badge,.ag-sub,.ag-card-desc,.ag-tile-desc,.ag-tag) { color: #d9e0ea; }
+html[data-theme='glass'] .ag-tab-btn.is-active { background: #ffffff1f; color: #fff; box-shadow: var(--ui-glass-rim); }
+html[data-theme='glass'] :is(.ag-title,.ag-heading) { color: #f5f7fb; -webkit-text-fill-color: #f5f7fb; background: none; }
+
+/* ─── Apple-Grade Form Styling ─── */
+html:root[data-theme='glass']:not(#sakhi-liquid) :is(input:not([type='checkbox']):not([type='radio']):not([type='range']), select) {
+  min-height: 44px;
+  height: 44px;
+  padding: 0 18px;
+  border-radius: var(--ui-field-radius);
+  color: #ffffff;
+  background-color: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.25), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  font: inherit;
+  font-size: 14.5px;
+  transition: border-color 180ms ease, background-color 180ms ease;
+  min-width: 0;
+}
+
+html:root[data-theme='glass']:not(#sakhi-liquid) textarea {
+  padding: 14px 18px;
+  border-radius: var(--ui-squircle-radius);
+  color: #ffffff;
+  background-color: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.25), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  backdrop-filter: none;
+  -webkit-backdrop-filter: none;
+  font: inherit;
+  font-size: 14.5px;
+  transition: border-color 180ms ease, background-color 180ms ease;
+  min-width: 0;
+}
+
+html:root[data-theme='glass']:not(#sakhi-liquid) :is(input, textarea, select):focus {
+  border-color: rgba(255, 255, 255, 0.48) !important;
+  background-color: rgba(255, 255, 255, 0.12) !important;
+  box-shadow: 0 0 0 3px rgba(125, 211, 252, 0.28), inset 0 1px 0 rgba(255, 255, 255, 0.22) !important;
+  outline: none !important;
+}
+
+html:root[data-theme='glass']:not(#sakhi-liquid) :is(.composer-input, .composer textarea, .di-input, .wl-pin-input) {
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+}
+
+html[data-theme='glass'] select {
+  appearance: none;
+  -webkit-appearance: none;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%23d9e0ea' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E") !important;
+  background-repeat: no-repeat !important;
+  background-position: right 16px center !important;
+  padding-right: 42px !important;
+}
+
+html[data-theme='glass'] select option { color: #f5f7fb; background: #162130; }
+
+/* Interactive Buttons */
+html[data-theme='glass'] :is(.btn, .btn-primary, .btn-secondary, button:not(.di-glyph):not(.di-clock-face):not(.di-clock-tick)) {
+  border-radius: 9999px;
+  transition: transform var(--ui-motion-fast) var(--ui-ease), scale var(--ui-motion-fast) var(--ui-ease), background-color var(--ui-motion-fast) ease, border-color var(--ui-motion-fast) ease, color var(--ui-motion-fast) ease, box-shadow var(--ui-motion-fast) ease;
+}
+
+html[data-theme='glass'] :is(.btn, .btn-primary, .btn-secondary, button):active:not(:disabled) {
+  scale: .98;
+}
+
+html[data-theme='glass'] :is(button, input, select, textarea, [role='slider']):focus-visible {
+  outline: 2px solid rgba(125, 211, 252, 0.8) !important;
+  outline-offset: 3px;
+}
+
+/* Range Sliders */
+html:root[data-theme='glass']:not(#sakhi-liquid) input[type='range'] {
+  appearance: none;
+  -webkit-appearance: none;
+  height: 6px;
+  border-radius: 9999px;
+  background: rgba(255, 255, 255, 0.22);
+  outline: none;
+}
+
+html:root[data-theme='glass']:not(#sakhi-liquid) input[type='range']::-webkit-slider-thumb {
+  appearance: none;
+  -webkit-appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #ffffff;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.12);
+  cursor: pointer;
+  transition: transform 120ms ease;
+}
+
+html:root[data-theme='glass']:not(#sakhi-liquid) input[type='range']::-webkit-slider-thumb:hover {
+  transform: scale(1.15);
+}
+
+html[data-theme='glass'] .settings-card :is(input:not([type='checkbox']):not([type='radio']), select) { min-height: 44px; }
+html[data-theme='glass'] .provider-grid { flex-wrap: wrap; }
+html[data-theme='glass'] .windows-appearance button { min-height: 44px; white-space: normal; }
+
+/* ─── Desktop Widget Liquid Glass Contract ─── */
+html[data-sakhi-widget] .di-island {
+  overflow: hidden;
+  max-width: min(calc(100vw - 16px), var(--di-available-width, 656px)) !important;
+  max-height: min(calc(100vh - 16px), var(--di-available-height, 496px)) !important;
+  border-radius: 9999px;
+  background: #090c12 !important;
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  border: 1px solid rgba(255, 255, 255, 0.18) !important;
+  box-shadow: var(--ui-glass-rim), var(--ui-glass-caustic), var(--ui-glass-shadow) !important;
+}
+
+html[data-sakhi-widget] .di-island.is-open {
+  border-radius: 32px !important;
+  display: flex;
+  flex-direction: column;
+}
+
+html[data-sakhi-widget] .di-island.is-open .di-body {
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+}
+
+html[data-sakhi-widget] .di-island.is-open .di-body-in {
+  min-height: 0;
+  overflow-y: auto !important;
+  overscroll-behavior: contain;
+}
+
+html:root[data-sakhi-widget]:not(#sakhi-liquid) .di-island:is(:hover, :focus-within) :is(.di-body-in, .di-bar) {
+  background: transparent;
+  border-radius: 0;
+}
+
+html[data-sakhi-widget] .desktop-glass-tint {
+  background: rgba(0,0,0,.06);
+  box-shadow: var(--ui-glass-rim);
+}
+
+html[data-sakhi-widget] .desktop-glass-material :is(.glass-surface, .glass-surface__frame) {
+  border: 0;
+  box-shadow: none !important;
+}
+html:root[data-sakhi-widget]:not(#sakhi-liquid) .di-root .di-island {
+  background: #090c12 !important;
+  backdrop-filter: none !important; -webkit-backdrop-filter: none !important;
+  box-shadow: var(--ui-glass-rim), var(--ui-glass-shadow) !important;
+  transition: background-color 180ms ease, transform 180ms ease;
+}
+html:root[data-sakhi-widget]:not(#sakhi-liquid) .di-root .di-island:is(:hover,:focus-within) {
+  background: rgba(0,0,0,.06) !important;
+  backdrop-filter: none !important; -webkit-backdrop-filter: none !important;
+  box-shadow: var(--ui-glass-rim), var(--ui-glass-shadow) !important;
+}
+html:root[data-sakhi-widget]:not(#sakhi-liquid) .di-island::before,
+html:root[data-sakhi-widget]:not(#sakhi-liquid) .di-island::after { display: none !important; }
+.glass-lite {
+  display: block; width: 100%; height: 100%; border-radius: inherit;
+  background: light-dark(#ffffff12,#0000000f);
+  box-shadow: var(--ui-glass-rim), var(--ui-glass-shadow);
+}
+html .app-shell .glass-lite { backdrop-filter: blur(12px) saturate(1.2) !important; -webkit-backdrop-filter: blur(12px) saturate(1.2) !important; }
+
+html[data-sakhi-widget] :is(.wl-tile, .wl-switch, .wl-btn) > [data-glass-mount] { display: none; }
+
+html:root:not(#rb-material):not(#rb-priority):not(#rb-final)[data-sakhi-widget] :is(.wl-tile, .wl-switch, .wl-btn) {
+  background: rgba(255, 255, 255, 0.08) !important;
+  border: 1px solid rgba(255, 255, 255, 0.16) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12) !important;
+  border-radius: 18px;
+}
+
+html:root:not(#rb-material):not(#rb-priority):not(#rb-final)[data-sakhi-widget] :is(.wl-tile, .wl-switch, .wl-btn):hover {
+  background: rgba(255, 255, 255, 0.18) !important;
+  border-color: rgba(255, 255, 255, 0.32) !important;
+}
+
+html[data-sakhi-widget] .wl-tile { gap: 10px; }
+html[data-sakhi-widget] .wl-tile svg { flex-shrink: 0; }
+html[data-sakhi-widget] :is(.wl-input, .wl-form) { border-radius: 9999px; }
+
+/* ─── Apple Media Widget Layout & Typography ─── */
+html:root[data-sakhi-widget]:not(#sakhi-liquid) .di-player-horizontal {
+  display: grid;
+  grid-template-columns: 92px minmax(0, 1fr);
+  grid-template-rows: auto auto auto auto;
+  gap: 16px 20px;
+  align-items: center;
+}
+
+html:root[data-sakhi-widget]:not(#sakhi-liquid) .di-player-cover {
+  grid-row: 1;
+  align-self: center;
+}
+
+html:root[data-sakhi-widget]:not(#sakhi-liquid) .di-player-cover .di-media-art {
+  width: 90px;
+  height: 90px;
+  border-radius: 20px !important;
+  overflow: hidden;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.1);
+}
+
+html:root[data-sakhi-widget]:not(#sakhi-liquid) .di-player-horizontal .di-music-info {
+  gap: 6px;
+  padding-right: 8px;
+}
+
+html:root[data-sakhi-widget]:not(#sakhi-liquid) .di-player-horizontal .di-music-title {
+  font-size: 21px !important;
+  font-weight: 700 !important;
+  letter-spacing: -0.4px !important;
+  color: #ffffff !important;
+}
+
+html:root[data-sakhi-widget]:not(#sakhi-liquid) .di-player-horizontal .di-music-artist {
+  font-size: 16px !important;
+  font-weight: 500 !important;
+  color: rgba(255, 255, 255, 0.82) !important;
+}
+
+html:root[data-sakhi-widget]:not(#sakhi-liquid) .di-player-timeline {
+  grid-column: 1 / -1;
+  grid-row: 2;
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  align-items: center;
+  gap: 14px;
+  font-size: 13.5px;
+  width: 100%;
+  color: #e8eef8;
+  margin: 12px 0 8px;
+}
+html[data-sakhi-widget] .di-player-timeline > span:first-child { grid-column: 1; grid-row: 1; }
+html[data-sakhi-widget] .di-player-timeline > span:last-child { grid-column: 2; grid-row: 1; text-align: right; }
+
+html:root[data-sakhi-widget]:not(#sakhi-liquid) .di-player-timeline .di-media-progress {
+  width: 100%;
+  height: 6px;
+  border-radius: 9999px;
+  overflow: visible;
+  grid-column: 1 / -1;
+  grid-row: 2;
+}
+
+html:root[data-sakhi-widget]:not(#sakhi-liquid) .di-player-horizontal .di-music-controls {
+  grid-column: 1 / -1;
+  grid-row: 3;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 4px 6px 0;
+}
+
+html:root[data-sakhi-widget]:not(#sakhi-liquid) .di-player-horizontal .di-music-controls button {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+}
+
+@container (max-width: 370px) {
+  html:root[data-sakhi-widget]:not(#sakhi-liquid) .di-player-horizontal { gap: 14px 12px; }
+  html:root[data-sakhi-widget]:not(#sakhi-liquid) .di-player-horizontal .di-music-title { font-size: 18px !important; }
+  html:root[data-sakhi-widget]:not(#sakhi-liquid) .di-player-horizontal .di-music-artist { font-size: 14px !important; }
+  html:root[data-sakhi-widget]:not(#sakhi-liquid) .di-player-horizontal .di-music-controls { gap: 4px; padding-inline: 0; }
+}
+
+@media (prefers-reduced-transparency: reduce) {
+  html .app-shell [data-glass-mount] > .glass-surface,
+  html[data-theme='glass'] [data-glass-mount] > .glass-surface {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+    background: #152033 !important;
+  }
+  html .app-glass-backdrop,
+  html .desktop-glass-photo,
+  html .desktop-glass-material > .glass-surface {
+    display: none;
+  }
+  html .app-shell .glass-lite { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; background: #152033 !important; }
+  html:root[data-sakhi-widget]:not(#sakhi-liquid) .di-root .di-island:is(:hover,:focus-within) { background: #152033 !important; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html .glass-surface,
+  html .di-island,
+  html .lg-button,
+  html .lg-btn-icon {
+    transition: none !important;
+  }
+  html[data-theme='glass'] :is(button,input,select,textarea), html .desktop-glass-material { transition: none !important; }
+}
+
+/* Shared content uses the already frosted desktop; avoid a blur pass per card. */
+html[data-theme='glass'] :is(.feature-glass-card,.settings-card,.ag-tile,.cal-panel,.cal-main,.metric-box,.retro-card) {
+  border-radius: 28px;
+  background: rgba(255,255,255,.06);
+  border-color: rgba(255,255,255,.18);
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+html[data-theme='glass'] :is(.feature-glass-card,.settings-card,.metric-box,.retro-card) .glass-lite {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+html[data-theme='glass'] :is(.sknav,.sknav-item,.sknav-link) { transition: background-color 160ms ease, color 160ms ease; }
+html[data-theme='glass'] :is(.section-header-block,.section-toolbar) { flex-wrap: wrap; }
+html[data-theme='glass'] .search-input-box { min-height: 48px; height: auto; min-width: min(240px,100%); }
+html:root[data-theme='glass']:not(#sakhi-liquid) .search-input-box input { background: transparent; border: 0; box-shadow: none; backdrop-filter: none; padding-inline: 0; }
+.memory-view .section-header-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.memory-view .section-header-actions button { min-height: 44px; }
+.memory-view .section-toolbar { align-items: stretch; flex-wrap: wrap; }
+.memory-view .filter-pills-row { flex-wrap: wrap; overflow: visible; }
+.memory-view .filter-pill { min-height: 40px; }
+.memory-view .feature-glass-card { padding: 24px; border-radius: 28px; }
+.memory-view .memory-grid { grid-template-columns: repeat(auto-fit,minmax(min(100%,300px),1fr)); gap: 20px; }
+.memory-view .card-top-row { flex-wrap: wrap; gap: 12px; }
+.memory-view .card-desc-text { line-height: 1.65; overflow-wrap: anywhere; }
+.memory-view .memory-delete { min-width: 44px; min-height: 44px; display: grid; place-items: center; }
+.memory-empty { color: var(--text-secondary); padding: 24px; line-height: 1.6; }
+html[data-theme='glass'] :is(.card-desc-text,.section-header-title p,.filter-pill,.calendar-date-badge) { color: #d9e0ea; }
+html:root[data-sakhi-widget]:not(#sakhi-liquid) :is(.di-calendar-widget,.di-clock-widget) { background: transparent !important; color: #f5f7fb; }
+html:root[data-sakhi-widget]:not(#sakhi-liquid) .di-clock-face {
+  background: rgba(255,255,255,.06) !important;
+  border: 1px solid #ffffff30;
+  box-shadow: var(--ui-glass-rim) !important;
+}
+html[data-sakhi-widget] :is(.di-cal-month,.di-cal-weekday,.di-cal-event,.di-cal-event-time,.di-cal-day) { color: #e7edf5; }
+html[data-sakhi-widget] .di-cal-day.is-today { background: #f5f7fb; color: #111827; box-shadow: 0 2px 8px #00000018; }
+html[data-sakhi-widget] .di-cal-left { border-right: 1px solid #ffffff20; padding-right: 20px; }
+html .app-glass-backdrop img, html .desktop-glass-photo { will-change: transform; }
+@media (max-width: 760px) {
+  .memory-view .section-header-block, .memory-view .section-scroll { padding: 20px 16px; }
+  .memory-view .section-header-block { flex-wrap: wrap; }
+}
+html[data-sakhi-widget] :is(.di-cal-header,.di-cal-events) { color: #d9e0ea; }
+@media (prefers-reduced-motion: reduce) {
+  html[data-theme='glass'] :is(.sknav,.sknav-item,.sknav-link) { transition: none; }
+}
+html[data-theme='glass'] :is(.ag-root,.ag-pop,.ag-tile) {
+  --g-ink-1: #f5f7fb; --g-ink-2: #e7edf5; --g-ink-3: #d2dbe7;
+}
+html[data-theme='glass'] .ag-pop { max-width: calc(100vw - 32px); border-radius: 28px; }
+html[data-theme='glass'] .ag-pop :is(.ag-pop-desc,.ag-pop-label,.ag-pop-tool,.ag-pop-tag) { color: #e7edf5; }
+html[data-theme='glass'] .ag-pop :is(.ag-pop-x,.ag-pop-examples button) { min-height: 44px; }
+html:root[data-theme='glass']:not(#sakhi-liquid) button.ag-tile { border-radius: 28px !important; text-align: left; padding: 24px; }
+html[data-theme='glass'] :is(.ag-tile-role,.ag-tile-more,.ag-tile-caps i) { color: #d9e0ea; }
+html[data-theme='glass'] :is(.sec-node-name,.sec-gate span,.sec-caption) { color: #d2dbe7; }
+html:root[data-sakhi-widget]:not(#sakhi-liquid) .di-root .di-cal-day.is-today { color: #111827 !important; }
+html[data-theme='glass'] :is(.ag-tile,.ag-empty-card) .glass-lite { backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
+html[data-theme='glass'] .cal-sheet { background: #ffffff06; backdrop-filter: none; -webkit-backdrop-filter: none; border-radius: 24px; }
+html:root[data-theme='glass']:not(#sakhi-liquid) .cal-search input { background: transparent; border: 0; box-shadow: none; backdrop-filter: none; padding: 0; }
+html[data-theme='glass'] .cal-viewseg [aria-checked='true'] { color: #111827 !important; }
+/* Floating detail panels must frost underlying text, not only desktop pixels. */
+html[data-theme='glass'] .ag-pop > [data-glass-mount] > .glass-lite {
+  background: rgba(0,0,0,.12);
+  backdrop-filter: blur(14px) brightness(.45) !important;
+  -webkit-backdrop-filter: blur(14px) brightness(.45) !important;
+}
+
+/* A static browser backdrop gives the material depth without idle GPU work.
+   Electron continues to supply its local desktop image in the same layer. */
+html .app-glass-backdrop--preview {
+  background:
+    radial-gradient(ellipse at 12% 18%, #607c8b88, transparent 55%),
+    radial-gradient(ellipse at 82% 78%, #86736755, transparent 52%),
+    radial-gradient(ellipse at 65% 8%, #59677855, transparent 48%),
+    #151c25;
+}
+
+/* Page changes fade once; controls retain their own transforms and layout. */
+html:not([data-theme='glass']) .app-shell [data-workspace] { animation: workspace-enter var(--ui-motion-enter) var(--ui-ease); }
+@keyframes workspace-enter { from { opacity: 0; } to { opacity: 1; } }
+html .cv-hero-logo { animation: none; }
+html .app-shell :is(button, a, input, textarea, select) { -webkit-tap-highlight-color: transparent; }
+html .app-shell button { touch-action: manipulation; }
+html[data-theme='glass'] .app-shell button:disabled {
+  cursor: not-allowed;
+  opacity: .45;
+  scale: 1;
+}
+html[data-theme='glass'] :is(.sknav-item,.sknav-link,.composer button,.ms-trigger,.plus-trigger) {
+  min-height: 44px;
+}
+html[data-theme='glass'] :is(.settings-card,.ag-tile,.cal-sheet) {
+  box-shadow: inset 0 1px 0 #ffffff18, 0 8px 28px #0000000a;
+}
+html .app-shell :is(input,textarea)::placeholder { opacity: 1; color: var(--text-3); }
+html[data-theme='glass'] .window-controls button:active { scale: 1; }
+html[data-animations='off'] .app-shell [data-workspace] { animation: none; }
+
+@media (prefers-reduced-motion: reduce) {
+  html *, html *::before, html *::after {
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+    transition-delay: 0ms !important;
+    scroll-behavior: auto !important;
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  html[data-theme='glass'] .ag-pop > [data-glass-mount] > .glass-lite { background: #152033; backdrop-filter: none !important; -webkit-backdrop-filter: none !important; }
+}

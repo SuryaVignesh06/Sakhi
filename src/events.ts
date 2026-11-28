@@ -58,6 +58,8 @@ export type AppEvent = ComputerUseEvents
   | Envelope<'conversation.started', { conversationId: string; provider: string; model: string }>
   | Envelope<'planner.stage', { stage: PlannerStage; description?: string }>
   | Envelope<'provider.selected', { provider: string; model: string }>
+  /** Sakhi picked a better model for this turn than the one chosen (server providers/autoRoute.ts). */
+  | Envelope<'model.switched', { from: { provider: string; model: string }; to: { provider: string; model: string }; need: 'vision' | 'tools' | 'reasoning'; reason: string }>
   | Envelope<'agent.selected', { agent: AgentName }>
   | Envelope<'tool.started', { tool: string; title?: string }>
   | Envelope<'tool.progress', { tool: string; progress: number; message?: string }>
@@ -222,6 +224,7 @@ export interface PermissionAsk {
 }
 
 export interface SessionState {
+  securityDecision?: Extract<AppEvent, { type: 'security.decision' }>['payload'];
   computerUse?: ComputerUseEvent;
   computerUseTrace?: { type: ComputerUseEventType; timestamp: number; payload: ComputerUseEvent }[];
   /** True between the first event of a turn and response.completed. */
@@ -253,6 +256,12 @@ export interface SessionState {
   artifacts: ArtifactInfo[];
   /** When the first word of the answer arrived, for the step timer. */
   respondedAt?: number;
+  /** When the turn began (conversation.started), for "Worked for 12 s". */
+  startedAt?: number;
+  /** Sakhi chose a better model than the one picked, and why. */
+  modelSwitch?: { from: { provider: string; model: string }; to: { provider: string; model: string }; need: string; reason: string; at: number };
+  /** Every agent the turn was handed to, in order. */
+  agentTrail: { agent: AgentName; at: number }[];
 }
 
 export interface ClarifyChoice {
@@ -345,6 +354,7 @@ export const emptySession = (): SessionState => ({
   permissions: [],
   crawl: { mode: null, phase: 'idle', query: '', sources: [], totalSources: 0, offlineSources: [] },
   artifacts: [],
+  agentTrail: [],
 });
 
 /**
@@ -375,6 +385,7 @@ export function reduce(s: SessionState, e: AppEvent): SessionState {
         conversationId: e.payload.conversationId,
         provider: e.payload.provider,
         model: e.payload.model,
+        startedAt: e.timestamp,
       };
 
     case 'planner.stage':
@@ -384,11 +395,21 @@ export function reduce(s: SessionState, e: AppEvent): SessionState {
         stages: [...s.stages, { stage: e.payload.stage, description: e.payload.description, at: e.timestamp }],
       };
 
+    case 'security.decision':
+      return { ...s, securityDecision: e.payload };
+
     case 'provider.selected':
       return { ...s, provider: e.payload.provider, model: e.payload.model };
 
-    case 'agent.selected':
-      return { ...s, agent: e.payload.agent };
+    case 'agent.selected': {
+      const trail = s.agentTrail ?? [];
+      const same = trail[trail.length - 1]?.agent === e.payload.agent;
+      return { ...s, agent: e.payload.agent, agentTrail: same ? trail : [...trail, { agent: e.payload.agent, at: e.timestamp }] };
+    }
+
+    case 'model.switched':
+      return { ...s, provider: e.payload.to.provider, model: e.payload.to.model,
+        modelSwitch: { ...e.payload, at: e.timestamp } };
 
     case 'tool.started': {
       const { tool, title } = e.payload;

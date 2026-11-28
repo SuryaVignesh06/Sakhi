@@ -1,3 +1,4 @@
+import { autoSwitchEnabled, setAutoSwitch } from '../providers/autoRoute.js';
 import os from 'node:os';
 import { desktopAuthenticated } from '../security/localAuth.js';
 import { authenticate, hasScope, tokenFrom } from '../devices/registry.js';
@@ -5,7 +6,7 @@ import path from 'node:path';
 import { execFile } from 'node:child_process';
 import { GENERATED_ROOT } from '../tools/create.js';
 import express, { Router, type Request, type Response } from 'express';
-import { speak, speakStream, toInt16, ttsDtype, ttsReady, voices, warmTts } from '../audio/tts.js';
+import { DEFAULT_VOICE, speak, speakStream, toInt16, ttsDtype, ttsReady, voices, warmTts } from '../audio/tts.js';
 import {
   bestOnlineEngine, deepgramSttReady, geminiSttReady, parakeetReady, sttReady, transcribe, useGeminiKey,
   warmStt, warmParakeet, localParakeetInstalled, type SttEngine,
@@ -35,7 +36,8 @@ import { analytics } from './analytics.js';
 import { connect } from './connect.js';
 import { brainGraph, defaultNewVault, isObsidianInstalled, loadVaultPath, obsidianVaults, setVaultPath, syncVault } from '../brain/brain.js';
 import { getUserProfile, setUserProfile } from '../profile/profile.js';
-import { listWindows, closeWindow, closeApplication } from '../remote/os.js';
+import { listWindows, closeWindow, closeApplication, screenshot } from '../remote/os.js';
+import { ocr, ocrText } from '../remote/ocr.js';
 import { browserBridge } from '../browser/bridge.js';
 import { jobs } from '../scheduler/jobs.js';
 import { announceUnseen, cancelJob, scheduleJob } from '../scheduler/runner.js';
@@ -43,7 +45,7 @@ import { security } from './security.js';
 import { trust } from './trust.js';
 import { startDesktopTurn } from './turns.js';
 import { admitDesktop, spokenAnswerTrust, supervised } from '../trust/supervisor.js';
-import { activeOwnerSession, ownerOnlyVoice, spendProof } from '../trust/session.js';
+import { activeOwnerSession, isLocked, ownerOnlyVoice, spendProof } from '../trust/session.js';
 import { registerUtterance, verifySpeaker, voiceStatus, type SpeakerVerdict } from '../trust/voice.js';
 import { logTrust } from '../trust/vault.js';
 import { isLocalRequest } from '../gateway/principal.js';
@@ -161,6 +163,39 @@ api.post('/windows/close-app', async (req, res) => {
   const application = typeof req.body?.application === 'string' ? req.body.application : '';
   if (!application) return res.status(400).json({ error: 'An application name is required.' });
   res.json(await closeApplication(application));
+});
+
+/* ─── ON-DEVICE LOCAL SCREEN OCR (0 AI Models Required) ───────────── */
+api.get('/screen/ocr-text', async (_req, res) => {
+  try {
+    const shot = await screenshot();
+    const base64Data = shot.dataUrl.replace(/^data:image\/\w+;base64,/, '');
+    const buf = Buffer.from(base64Data, 'base64');
+    const lines = await ocr.read(buf, 'png');
+    const text = lines ? ocrText(lines) : '';
+    res.json({ ok: true, text, lines: lines?.length ?? 0 });
+  } catch (err: any) {
+    res.status(500).json({ ok: false, error: err?.message || String(err) });
+  }
+});
+
+api.post('/screen/ocr-image', express.raw({ type: '*/*', limit: '30mb' }), async (req, res) => {
+  try {
+    let buf: Buffer;
+    if (Buffer.isBuffer(req.body) && req.body.length > 0) {
+      buf = req.body;
+    } else if (req.body?.image) {
+      const b64 = String(req.body.image).replace(/^data:image\/\w+;base64,/, '');
+      buf = Buffer.from(b64, 'base64');
+    } else {
+      return res.status(400).json({ ok: false, error: 'No image buffer provided' });
+    }
+    const lines = await ocr.read(buf, 'png');
+    const text = lines ? ocrText(lines) : '';
+    res.json({ ok: true, text, lines: lines?.length ?? 0 });
+  } catch (err: any) {
+    res.status(500).json({ ok: false, error: err?.message || String(err) });
+  }
 });
 
 /* ─── CUSTOM AGENTS & TOOLS ───────────────────────────────────────── */
@@ -548,6 +583,9 @@ api.get('/autonomy', (_req, res) => {
 });
 
 api.post('/autonomy', (req, res) => {
+  /* How much runs without asking is not something to change on a computer
+     its owner locked. */
+  if (isLocked()) return res.status(423).json({ error: 'Sakhi is locked. Unlock it to change this.', code: 'LOCKED' });
   const level = req.body?.level as Autonomy;
   if (!['manual', 'assisted', 'autonomous'].includes(level)) {
     return res.status(400).json({ error: 'level must be manual, assisted or autonomous.' });
@@ -639,6 +677,13 @@ api.get('/providers/:id/models', async (req, res) => {
 /* Fire-and-forget warm-up. Answers immediately and lets the load run in the
    background: the caller only needs to know the request was accepted, and
    holding the socket open for a multi-minute model load helps nobody. */
+/* Smart model switching (providers/autoRoute.ts): on unless the owner turns it off. */
+api.get('/models/auto-switch', async (_req, res) => { res.json({ on: await autoSwitchEnabled() }); });
+api.post('/models/auto-switch', async (req, res) => {
+  await setAutoSwitch(req.body?.on !== false);
+  res.json({ on: await autoSwitchEnabled() });
+});
+
 api.post('/providers/:id/preload', (req, res) => {
   const id = req.params.id as ProviderId;
   const { model } = req.body ?? {};
@@ -843,6 +888,10 @@ api.post('/tts/stream', async (req, res) => {
   } finally {
     res.end();
   }
+});
+
+api.get('/voices', async (_req, res) => {
+  res.json({ engine: 'kokoro-82m', default: DEFAULT_VOICE, voices: await voices() });
 });
 
 api.get('/speech/status', async (_req, res) => {
